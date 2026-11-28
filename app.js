@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -121,6 +121,7 @@ function defaultState() {
       alignment: 'Neutral Good',
       xp: 0,
       player: '',
+      campaign: '',
       ruleset: '2014',
     },
     abilities: { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 },
@@ -1200,6 +1201,9 @@ function renderIdentity(pb) {
           </label>
           <label class="field"><span class="label">Player</span>
             <input type="text" data-path="meta.player" data-focus-key="meta.player" value="${esc(meta.player)}" aria-label="Player name">
+          </label>
+          <label class="field"><span class="label">Campaign</span>
+            <input type="text" data-path="meta.campaign" data-focus-key="meta.campaign" value="${esc(meta.campaign)}" placeholder="Curse of Strahd" aria-label="Campaign">
           </label>
           <label class="field"><span class="label">Rules</span>
             <select data-path="meta.ruleset" data-focus-key="meta.ruleset" aria-label="Rules edition">
