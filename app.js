@@ -636,7 +636,7 @@ function srdRow(item, index) {
       ...(item.props || []),
       item.mastery ? `${item.mastery} mastery` : '',
       item.range === 'Ranged' && item.rangeNormal ? `${item.rangeNormal}${item.rangeLong ? `/${item.rangeLong}` : ''} ft` : '',
-      item.throw ? `thrown ${item.throw} ft` : '',
+      item.range !== 'Ranged' && item.throw ? `thrown ${item.throw} ft` : '',
     ].filter(Boolean).join(' · ');
     actions = `${addButton('attack', 'Add attack')}${addButton('pack', 'To pack', 'mini-btn')}`;
   } else if (srdTab === 'armor') {
@@ -932,9 +932,16 @@ function weaponMod(weapon) {
 
 function weaponDamageText(weapon) {
   const type = String(weapon.dtype || '').toLowerCase();
-  const parts = [`${weapon.dmg || '1d4'}${fmt(weaponMod(weapon))}${type ? ` ${type}` : ''}`];
+  const parts = [];
+  if (weapon.dmg) {
+    parts.push(`${weapon.dmg}${fmt(weaponMod(weapon))}${type ? ` ${type}` : ''}`);
+  } else {
+    // A few weapons (the net) deal no damage, so no ability modifier applies.
+    parts.push('No damage');
+  }
   if (weapon.versatile) parts.push(`${weapon.versatile} versatile`);
   if (weapon.mastery) parts.push(`${weapon.mastery} mastery`);
+  if ((weapon.props || []).includes('Special')) parts.push('Special');
   return parts.join(' · ');
 }
 

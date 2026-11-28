@@ -11,8 +11,8 @@ A single-page character sheet for one character. Plain HTML, CSS and JavaScript 
 | `app.js` | State, derived math, rendering, events, autosave. |
 | `srd-2014.js` | Bundled SRD 5.1 data (spells, weapons, armor, gear, features). |
 | `srd-2024.js` | Bundled SRD 5.2 data, corrected against the SRD 5.2.1 text. |
-| `shots/` | Reference screenshots (not used by the app). |
-| `DnD-Character-Sheets.bundle` | Git bundle holding the exact commit `6f024c0` on `main`. |
+| `tools/verify-srd.js` | Data validator. `node tools/verify-srd.js`. |
+| `DnD-Character-Sheets.bundle` | Git bundle preserving the original commit `6f024c0` and its history on `main`. |
 
 The two SRD files are loaded lazily by `app.js` — the sheet works without them, and the SRD library buttons appear once the data is available.
 
@@ -36,40 +36,50 @@ Then open http://localhost:8000.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
 
-## Pushing to GitHub
+## The SRD data
 
-Target: https://github.com/adambeltz2/DnD-Character-Sheets (public, currently empty).
+| | SRD 5.1 (2014) | SRD 5.2.1 (2024) |
+| --- | --- | --- |
+| Spells | 319 | 339 |
+| Weapons | 37 | 38 |
+| Armor and shields | 13 | 13 |
+| Gear | 187 | 131 |
+| Class features | 370 | 271 |
 
-### Option A — push the exact commit (recommended)
+Both files come from the open [5e-database](https://github.com/5e-bits/5e-database) dataset and are reshaped into one flat record per entry. The 2024 file is then diffed against the SRD 5.2.1 text. Corrections include:
 
-Keeps commit `6f024c0` with its history intact:
+- Weapon weights and costs: mace 4 lb, spear 3 lb / 1 gp, pike 18 lb, trident 1d8 versatile 1d10, sling bludgeoning, hand crossbow 3 lb / 75 gp, longbow 50 gp, javelin 5 sp, dart 5 cp. Musket (500 gp) and pistol (250 gp) are present; the net is no longer a weapon and appears under gear.
+- Armor: hide is Medium, chain shirt 20 lb, `Half Plate Armor`, shield as its own category.
+- 21 gear rows.
+- Nine spells (Guidance, Resistance, Sorcerous Burst, Divine Smite, Searing Smite, Find Steed, Contagion, Power Word Heal, Power Word Kill) whose components had been parsed into the range field.
+- Line-break artefacts from the PDF: `10foot` → `10-foot`, `lev- els` → `levels`, and similar splits.
+- Missing Ability Score Improvement features at the levels each class gains them (Barbarian/Bard/Cleric/Druid/Monk/Paladin/Ranger/Sorcerer/Warlock/Wizard 4/8/12/16, Fighter 4/6/8/12/14/16, Rogue 4/8/10/12/16).
+
+Two known limits of the source data, kept as-is:
+
+- **Subclass features sit in the class feature list.** Entries such as Frenzy or Improved Critical are subclass features with no subclass field to say so, so the library labels them with the base class and level only.
+- **Some 2024 cast times are full sentences** ("Reaction, which you take when…") rather than the normalised "Reaction". The text is accurate; it just makes those rows long.
+
+### Verifying the data
 
 ```
-git clone DnD-Character-Sheets.bundle DnD-Character-Sheets
-cd DnD-Character-Sheets
-git remote set-url origin https://github.com/adambeltz2/DnD-Character-Sheets.git
-git push -u origin main
+node tools/verify-srd.js
 ```
 
-Cloning a bundle points `origin` at the bundle file, which is why the remote is reset before pushing. Verify with:
+Checks the JSON payload, required fields per entry type, duplicate names, Ability Score Improvement coverage, and the scraped-text artefacts above. Exits non-zero and lists every problem it finds. It needs Node but no packages, and it reads the files directly without a browser.
+
+## Licensing
+
+The SRD 5.1 and SRD 5.2.1 text is © Wizards of the Coast LLC, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Attribution appears in the app footer and in the header of each data file. The application code in this repository has no separate license file.
+
+## Repository
+
+Target: https://github.com/adambeltz2/DnD-Character-Sheets (`main`).
+
+`DnD-Character-Sheets.bundle` holds the original commit `6f024c0`, which predates the current history. To read that history:
 
 ```
-git ls-remote origin main
+git clone DnD-Character-Sheets.bundle original-history
 ```
 
-### Option B — copy the files into a fresh clone
-
-Produces a new commit with a different SHA:
-
-```
-git clone https://github.com/adambeltz2/DnD-Character-Sheets.git
-cp -r app.js index.html styles.css srd-2014.js srd-2024.js shots README.md DnD-Character-Sheets/
-cd DnD-Character-Sheets
-git add -A
-git commit -m "Add solo D&D character sheet with SRD 2014/2024 library"
-git push origin main
-```
-
-## Notes on the SRD data
-
-The 2024 dataset was diffed field by field against the official SRD 5.2.1 PDF. Corrections include weapon weights and costs (mace 4 lb, spear 3 lb / 1 gp, pike 18 lb, trident 1d8 versatile 1d10, sling bludgeoning, hand crossbow 3 lb / 75 gp, longbow 50 gp, javelin 5 sp, dart 5 cp), armor (hide is Medium, chain shirt 20 lb, `Half Plate Armor`, shield category), and 21 gear rows. The 2014 dataset is still as published upstream and has not been audited the same way.
+Cloning a bundle points `origin` at the bundle file, so reset the remote before pushing anything from that clone.
