@@ -1074,28 +1074,80 @@ function longRest() {
   );
 }
 
-function exportSheet() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  const name = String(state.meta.name || 'character')
+function fileSlug() {
+  return String(state.meta.name || 'character')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'character';
+}
+
+/** A dated name keeps yesterday's export instead of overwriting it. */
+function dateStamp() {
   const now = new Date();
-  const stamp = [
+  return [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, '0'),
     String(now.getDate()).padStart(2, '0'),
   ].join('-');
+}
+
+function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
   link.href = url;
-  // A dated name keeps yesterday's export instead of overwriting it.
-  link.download = `${name}-sheet-${stamp}.json`;
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Sheet exported', link.download);
+  return filename;
+}
+
+function exportSheet() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  toast('Sheet exported', downloadBlob(`${fileSlug()}-sheet-${dateStamp()}.json`, blob));
+}
+
+/* CSV export: one row per item, filtered by the Type column. */
+const CSV_COLUMNS = [
+  'Type', 'Name', 'Qty', 'Weight (lb)', 'Total (lb)', 'Spell Level', 'Prepared', 'Attack Bonus', 'Damage',
+];
+
+function csvCell(value) {
+  const text = value === undefined || value === null ? '' : String(value);
+  // Spreadsheets run a leading = + - @ as a formula, so force those cells to text.
+  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
+}
+
+const round2 = (value) => Number(Number(value).toFixed(2));
+
+function csvRows(sheet) {
+  const rows = [CSV_COLUMNS];
+  sheet.inventory.forEach((item) => {
+    const qty = num(item.qty);
+    rows.push([
+      'Inventory', item.name, qty, round2(num(item.weight)), round2(qty * num(item.weight)), '', '', '', '',
+    ]);
+  });
+  sheet.attacks.forEach((attack) => {
+    rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, attack.damage]);
+  });
+  sheet.spellcasting.spells.forEach((spell) => {
+    rows.push([
+      'Spell', spell.name, '', '', '', num(spell.level), spell.prepared ? 'Yes' : 'No', '', '',
+    ]);
+  });
+  return rows;
+}
+
+function exportCsv() {
+  const rows = csvRows(state);
+  const body = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+  // The BOM makes Excel read UTF-8 rather than mangling accents and curly quotes.
+  const blob = new Blob(['\uFEFF', body, '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const filename = downloadBlob(`${fileSlug()}-sheet-${dateStamp()}.csv`, blob);
+  toast('CSV exported', `${rows.length - 1} rows · ${filename}`);
 }
 
 function newSheet() {
@@ -1533,6 +1585,8 @@ function view() {
         <button type="button" class="btn small" data-action="history">History</button>
         <button type="button" class="btn small" data-action="print">Print</button>
         <button type="button" class="btn small" data-action="export">Export</button>
+        <button type="button" class="btn small" data-action="export-csv"
+          title="Export inventory, spells and attacks as a CSV spreadsheet">CSV</button>
         <button type="button" class="btn small" data-action="import">Import</button>
         <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
       </div>
@@ -1692,6 +1746,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'export':
       exportSheet();
+      break;
+    case 'export-csv':
+      exportCsv();
       break;
     case 'import': {
       const fileInput = document.getElementById('import-file');

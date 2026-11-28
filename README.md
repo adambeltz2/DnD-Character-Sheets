@@ -37,10 +37,30 @@ Then open http://localhost:8000.
 - Everything autosaves to this browser's localStorage (key `solo-dnd-sheet-v1`), so it survives closing the tab but not clearing site data or switching browsers.
 - **Export** / **Import** move the sheet between browsers as JSON, and are the only thing that survives clearing site data. Exports are named `<character>-sheet-YYYY-MM-DD.json` so a new backup never overwrites an older one. Import asks before replacing the current sheet, keeps a restore point under **History**, and refuses files that are not a sheet.
 - **History** / **Undo** keeps the last 20 checkpoints; a checkpoint is taken before New sheet or an import, after 20 seconds idle, and every 60 seconds of editing.
+- **CSV** (next to Export) writes inventory, attacks and spells as one spreadsheet file — see [CSV export](#csv-export).
 - **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - The footer shows the app version (`v1.0.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
+
+## CSV export
+
+**CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the three lists apart. It opens as a single sheet with the same column order every time:
+
+```csv
+Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage
+Inventory,Explorer’s pack,1,59,59,,,,
+Inventory,"Rope, 50 ft",2,10.4,20.8,,,,
+Attack,Eldritch Blast,,,,,,'+7,1d10+4 force
+Spell,Hex,,,,1,Yes,,
+Spell,Eldritch Blast,,,,0,No,,
+```
+
+- `Total (lb)` is `Qty` × `Weight (lb)`, rounded to two decimals, matching the carried-weight maths on the sheet. `SUM` it for a total load.
+- `Spell Level` is numeric, `0` meaning cantrip, so it sorts and filters properly.
+- `Prepared` is `Yes`/`No` for spells and blank everywhere else.
+- Fields are quoted RFC 4180 style when they contain a comma, quote or newline, and the file starts with a UTF-8 BOM so Excel on Windows reads `’` and accented names correctly. Line endings are CRLF.
+- A cell starting with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet keeps it as text instead of running it as a formula. Excel and Sheets hide the apostrophe; it is visible if you open the file in a text editor.
 
 ## The SRD data
 
