@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -205,7 +205,23 @@ function looksLikeSheet(value) {
 }
 
 function normalize(sheet) {
+  if (!isObject(sheet.meta)) sheet.meta = {};
+  if (!isObject(sheet.abilities)) sheet.abilities = {};
+  if (!isObject(sheet.skillProfs)) sheet.skillProfs = {};
+  if (!isObject(sheet.combat)) sheet.combat = {};
+  if (!isObject(sheet.spellcasting)) sheet.spellcasting = {};
   sheet.meta.ruleset = RULESETS[sheet.meta.ruleset] ? sheet.meta.ruleset : '2014';
+  // An import or hand-edited storage can hold values the rules never produce,
+  // so clamp them here: every derived number (skills, saves, passive scores)
+  // is then legal no matter where the sheet came from.
+  sheet.meta.level = clamp(Math.round(num(sheet.meta.level, 1)), 1, 20);
+  ABILITIES.forEach((ability) => {
+    sheet.abilities[ability.key] = clamp(Math.round(num(sheet.abilities[ability.key], 10)), 1, 30);
+  });
+  SKILLS.forEach((skill) => {
+    // Truncate rather than round: a fractional rank must never become expertise.
+    sheet.skillProfs[skill.key] = clamp(Math.trunc(num(sheet.skillProfs[skill.key])), 0, 2);
+  });
   sheet.combat.exhaustion = clamp(num(sheet.combat.exhaustion), 0, 6);
   if (!Array.isArray(sheet.attacks)) sheet.attacks = [];
   if (!Array.isArray(sheet.inventory)) sheet.inventory = [];

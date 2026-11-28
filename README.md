@@ -16,6 +16,7 @@ Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** —
 | `srd-2014.js` | Bundled SRD 5.1 data (spells, weapons, armor, gear, features). |
 | `srd-2024.js` | Bundled SRD 5.2 data, corrected against the SRD 5.2.1 text. |
 | `tools/verify-srd.js` | Data validator. `node tools/verify-srd.js`. |
+| `tools/test-rules.js` | Rules-maths test. `node tools/test-rules.js`. |
 | `DnD-Character-Sheets.bundle` | Git bundle preserving the original commit `6f024c0` and its history on `main`. |
 
 The two SRD files are loaded lazily by `app.js` — the sheet works without them, and the SRD library buttons appear once the data is available.
@@ -41,7 +42,8 @@ Then open http://localhost:8000.
 - **CSV** (next to Export) writes inventory, attacks and spells as one spreadsheet file — see [CSV export](#csv-export).
 - **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
-- The footer shows the app version (`v1.1.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- Sheets are clamped to legal ranges on load and import — level 1–20, ability scores 1–30, skill ranks 0–2 — so a hand-edited or older backup can't produce triple proficiency or a +15 modifier.
+- The footer shows the app version (`v1.1.1`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
 
 ## CSV export
@@ -94,6 +96,14 @@ node tools/verify-srd.js
 ```
 
 Checks the JSON payload, required fields per entry type, duplicate names, Ability Score Improvement coverage, and the scraped-text artefacts above. Exits non-zero and lists every problem it finds. It needs Node but no packages, and it reads the files directly without a browser.
+
+### Verifying the maths
+
+```
+node tools/test-rules.js
+```
+
+Checks every skill against every level, ability score and proficiency rank (32,400 combinations) against an independent oracle written from the rules, then adds the skill→ability mapping, the proficiency-bonus bands, passive Perception, and the `normalize()` clamps. The functions are read out of `app.js` at run time, so the test cannot drift from the shipped code; if a function it needs is renamed or restructured the test fails loudly instead of passing empty. Exits non-zero, needs Node but no packages.
 
 ## Licensing
 
