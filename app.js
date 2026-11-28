@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.5';
+const APP_VERSION = '1.9.6';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -2999,7 +2999,7 @@ function alignmentPicker(meta) {
   const current = String(meta.alignment || '').trim();
   const options = !current || SRD_ALIGNMENTS.includes(current) ? SRD_ALIGNMENTS : [...SRD_ALIGNMENTS, current];
   return `<select data-alignment-picker data-focus-key="meta.alignment" aria-label="Alignment">
-    ${current ? '' : '<option value="" selected>Choose an alignment…</option>'}
+    <option value="" ${current ? '' : 'selected'}>— none —</option>
     ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
     <option value="__other">Other…</option>
   </select>`;
@@ -3019,8 +3019,8 @@ function pickAlignment(value) {
     commit();
     return;
   }
-  if (!value) return;
-  state.meta.alignment = value;
+  // "— none —" clears the field: alignment is optional in both editions.
+  state.meta.alignment = value || '';
   commit();
 }
 
