@@ -44,7 +44,9 @@ Then open http://localhost:8000.
 - **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - Sheets are clamped to legal ranges on load and import — level 1–20, ability scores 1–30, skill ranks 0–2 — so a hand-edited or older backup can't produce triple proficiency or a +15 modifier.
-- The footer shows the app version (`v1.2.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- **Click a skill or a save to roll it.** One d20 plus that skill or save's bonus is pinned in the bottom-right corner with the die and the arithmetic (`d20 11 +3`), and stays there until you dismiss it with × or roll again — so you can read it out mid-turn without it vanishing. Natural 20s and 1s are labelled. The roll also lands in the Dice log.
+- Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
+- The footer shows the app version (`v1.3.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
 
 ## CSV export and import

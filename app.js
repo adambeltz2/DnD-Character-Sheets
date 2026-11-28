@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -313,6 +313,8 @@ let lastEditAt = Date.now();
 let lastCheckpointAt = 0;
 let diceExpr = '1d20';
 let rolls = [];
+/* The last skill or save roll, kept on screen until the reader dismisses it. */
+let lastRoll = null;
 let saveTimer = null;
 let toastTimer = null;
 let pendingFocus = null;
@@ -995,6 +997,46 @@ function addRoll(label, expression, detailPrefix = '') {
   toast(`${label}: ${result.total}`, result.parts.join(' · '));
 }
 
+/**
+ * Roll one d20 against a modifier and pin the result on screen.
+ * The card stays until dismissed, so it can be read out at the table.
+ */
+function rollCheck(label, modifier, focusKey) {
+  const die = 1 + Math.floor(Math.random() * 20);
+  const bonus = Math.round(num(modifier));
+  const total = die + bonus;
+  lastRoll = {
+    label,
+    die,
+    modifier: bonus,
+    total,
+    note: die === 20 ? 'natural 20' : die === 1 ? 'natural 1' : '',
+  };
+  rolls.unshift({
+    id: uid(),
+    label,
+    expr: `1d20${fmt(bonus)}`,
+    total,
+    detail: `d20 ${die}${bonus ? ` ${fmt(bonus)}` : ''}`,
+  });
+  rolls = rolls.slice(0, 8);
+  if (focusKey) pendingFocus = focusKey;
+  render();
+}
+
+function rollSkill(key) {
+  const skill = SKILLS.find((entry) => entry.key === key);
+  if (!skill) return;
+  rollCheck(skill.label, skillBonus(skill), `roll-skill-${skill.key}`);
+}
+
+function rollSave(key) {
+  const ability = ABILITIES.find((entry) => entry.key === key);
+  if (!ability) return;
+  const modifier = abilityMod(state.abilities[key]) + (state.saveProfs[key] ? profBonus(state.meta.level) : 0);
+  rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`);
+}
+
 function rollInitiative() {
   addRoll('Initiative', `1d20${fmt(abilityMod(state.abilities.dex))}`);
 }
@@ -1424,7 +1466,7 @@ function renderAbilities(pb) {
     <section class="card" aria-label="Ability scores">
       <div class="card-head">
         <h2>Ability Scores</h2>
-        <span class="hint">Modifiers update automatically</span>
+        <span class="hint">Click a save to roll · dot sets proficiency</span>
       </div>
       <div class="ability-grid">
         ${ABILITIES.map((ability) => {
@@ -1441,12 +1483,20 @@ function renderAbilities(pb) {
                   value="${esc(score)}" aria-label="${ability.label} score">
                 <span class="mod-badge" title="${ability.label} modifier">${fmt(modifier)}</span>
               </div>
-              <button type="button" class="save-toggle ${prof ? 'on' : ''}"
-                data-action="toggle-save" data-ability="${ability.key}"
-                aria-pressed="${prof}" title="Toggle ${ability.label} saving throw proficiency">
-                <span class="save-dot" aria-hidden="true"></span>
-                <span>Save ${fmt(save)}</span>
-              </button>
+              <div class="save-row">
+                <button type="button" class="save-prof ${prof ? 'on' : ''}"
+                  data-action="toggle-save" data-ability="${ability.key}" data-focus-key="prof-save-${ability.key}"
+                  aria-pressed="${prof}" aria-label="${ability.label} saving throw proficiency: ${prof ? 'proficient' : 'none'}"
+                  title="${ability.label} save proficiency: ${prof ? 'proficient' : 'none'} — click to change">
+                  <span class="save-dot" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="save-toggle"
+                  data-action="roll-save" data-ability="${ability.key}" data-focus-key="roll-save-${ability.key}"
+                  aria-label="Roll a ${ability.label} saving throw, ${fmt(save)}"
+                  title="Roll a ${ability.label} save">
+                  <span>Save ${fmt(save)}</span>
+                </button>
+              </div>
             </div>`;
         }).join('')}
       </div>
@@ -1458,20 +1508,30 @@ function renderSkills() {
     <section class="card" aria-label="Skills">
       <div class="card-head">
         <h2>Skills</h2>
-        <span class="hint">Click to cycle proficiency</span>
+        <span class="hint">Click to roll · ○ ● ★ sets proficiency</span>
       </div>
       <div class="skill-list">
         ${SKILLS.map((skill) => {
           const rank = num(state.skillProfs[skill.key]);
           const mark = rank === 2 ? '★' : rank === 1 ? '●' : '○';
+          const bonus = skillBonus(skill);
+          const rankLabel = rank === 2 ? 'expertise' : rank === 1 ? 'proficient' : 'none';
           return `
-            <button type="button" class="skill-row prof-${rank}" data-action="cycle-skill" data-skill="${skill.key}"
-              aria-label="${skill.label} ${skill.ability.toUpperCase()} ${fmt(skillBonus(skill))}">
-              <span class="skill-mark" aria-hidden="true">${mark}</span>
-              <span class="skill-name">${skill.label}</span>
-              <span class="skill-ability">${skill.ability.toUpperCase()}</span>
-              <span class="skill-bonus">${fmt(skillBonus(skill))}</span>
-            </button>`;
+            <div class="skill-line prof-${rank}">
+              <button type="button" class="skill-prof" data-action="cycle-skill" data-skill="${skill.key}"
+                data-focus-key="prof-skill-${skill.key}"
+                aria-label="${skill.label} proficiency: ${rankLabel}. Click to change."
+                title="${skill.label}: ${rankLabel} — click to change proficiency">
+                <span class="skill-mark" aria-hidden="true">${mark}</span>
+              </button>
+              <button type="button" class="skill-row" data-action="roll-skill" data-skill="${skill.key}"
+                data-focus-key="roll-skill-${skill.key}"
+                aria-label="Roll ${skill.label}, ${skill.ability.toUpperCase()} ${fmt(bonus)}">
+                <span class="skill-name">${skill.label}</span>
+                <span class="skill-ability">${skill.ability.toUpperCase()}</span>
+                <span class="skill-bonus">${fmt(bonus)}</span>
+              </button>
+            </div>`;
         }).join('')}
       </div>
       <div class="legend">
@@ -1818,7 +1878,24 @@ function view() {
       </footer>
     </main>
     <input type="file" id="import-file" accept="application/json,.json,text/csv,.csv" hidden>
+    ${renderRollCard()}
   `;
+}
+
+/** The pinned result of the last skill/save roll. */
+function renderRollCard() {
+  if (!lastRoll) return '';
+  const { label, die, modifier, total, note } = lastRoll;
+  return `
+    <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${total}">
+      <div class="roll-card-text">
+        <span class="roll-card-label">${esc(label)}</span>
+        <span class="roll-card-total">${total}</span>
+        <span class="roll-card-break">d20 ${die}${modifier ? ` ${fmt(modifier)}` : ''}${note ? ` · ${note}` : ''}</span>
+      </div>
+      <button type="button" class="icon-btn" data-action="dismiss-roll"
+        title="Dismiss" aria-label="Dismiss the roll result">×</button>
+    </div>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1890,6 +1967,16 @@ app.addEventListener('click', (event) => {
       break;
     case 'cycle-skill':
       cycleSkill(skill);
+      break;
+    case 'roll-skill':
+      rollSkill(skill);
+      break;
+    case 'roll-save':
+      rollSave(ability);
+      break;
+    case 'dismiss-roll':
+      lastRoll = null;
+      render();
       break;
     case 'add-row':
       addRow(list);
