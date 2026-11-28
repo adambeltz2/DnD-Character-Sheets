@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1421,7 +1421,7 @@ function renderIdentity(pb) {
         </label>
         <div class="identity-grid">
           <label class="field"><span class="label">Class</span>
-            <input type="text" data-path="meta.className" data-focus-key="meta.className" value="${esc(meta.className)}" aria-label="Class">
+            ${classPicker(meta)}
           </label>
           <label class="field"><span class="label">Level</span>
             <input type="number" min="1" max="20" data-path="meta.level" data-focus-key="meta.level" value="${esc(meta.level)}" aria-label="Level">
@@ -1459,6 +1459,47 @@ function renderIdentity(pb) {
         <div class="stat"><span class="stat-label">Spell Save DC</span><span class="stat-value">${spell.dc}</span></div>
       </div>
     </section>`;
+}
+
+/* The twelve classes in SRD 5.1 and 5.2 — the same list in both editions. */
+const SRD_CLASSES = [
+  'Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk',
+  'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard',
+];
+
+/**
+ * A class picker rather than a free-text box: the sheet shipped as "Fighter",
+ * which read as if Fighter were the only class on offer. A class that is not
+ * one of the twelve (homebrew, or an older import) is kept as an option so
+ * switching to the picker can never quietly rename anyone.
+ */
+function classPicker(meta) {
+  const current = String(meta.className || '').trim();
+  const options = !current || SRD_CLASSES.includes(current) ? SRD_CLASSES : [...SRD_CLASSES, current];
+  return `<select data-class-picker data-focus-key="meta.className" aria-label="Class">
+    ${current ? '' : '<option value="" selected>Choose a class…</option>'}
+    ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+    <option value="__other">Other…</option>
+  </select>`;
+}
+
+function pickClass(value) {
+  if (value === '__other') {
+    const entered = window.prompt('Class name', String(state.meta.className || ''));
+    const name = String(entered || '').trim();
+    // Cancelled or blank: re-render so the picker falls back to the real class
+    // instead of sitting on "Other…".
+    if (!name) {
+      render();
+      return;
+    }
+    state.meta.className = name;
+    commit();
+    return;
+  }
+  if (!value) return;
+  state.meta.className = value;
+  commit();
 }
 
 function renderAbilities(pb) {
@@ -1952,6 +1993,10 @@ app.addEventListener('input', (event) => {
 
 app.addEventListener('change', (event) => {
   const target = event.target;
+  if (target.dataset && target.dataset.classPicker !== undefined) {
+    pickClass(target.value);
+    return;
+  }
   if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;
   handleField(target);
 });
