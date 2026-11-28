@@ -78,6 +78,7 @@ const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
+  'classFeaturesUpTo', 'featureNameKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
 ];
 
 const code = [
@@ -88,6 +89,7 @@ const code = [
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
+  '  classFeaturesUpTo, featureNameKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -383,6 +385,67 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('an empty class matches nothing', api.classFeaturesAt(features, '', 5).length, 0);
   eq('an unknown class matches nothing', api.classFeaturesAt(features, 'Wizard', 5).length, 0);
   eq('a level with nothing new is empty', api.classFeaturesAt(features, 'Fighter', 3).length, 0);
+
+  eq('level 1 needs one hit die', api.hitDiceForLevel(1), 1);
+  eq('level 5 needs five hit dice', api.hitDiceForLevel(5), 5);
+  eq('level 0 cannot go below one hit die', api.hitDiceForLevel(0), 1);
+  eq('level 99 is clamped to 20 hit dice', api.hitDiceForLevel(99), 20);
+  eq('a missing level still needs one hit die', api.hitDiceForLevel(undefined), 1);
+
+  eq('name keys ignore case', api.featureNameKey('Action Surge'), api.featureNameKey('action surge'));
+  eq('name keys ignore extra spaces', api.featureNameKey('Action  Surge '), 'action surge');
+  eq('a blank name has no key', api.featureNameKey(null), '');
+
+  const progression = [
+    { name: 'Rage', className: 'Barbarian', level: 1 },
+    { name: 'Reckless Attack', className: 'Barbarian', level: 2 },
+    { name: 'Extra Attack', className: 'Barbarian', level: 5 },
+    { name: 'Primal Champion', className: 'Barbarian', level: 20 },
+    { name: 'Action Surge', className: 'Fighter', level: 2 },
+    { name: 'Ability Score Improvement', className: 'Fighter', level: 4 },
+    { name: 'Ability Score Improvement', className: 'Fighter', level: 6 },
+    { name: 'Extra Attack', className: 'Fighter', level: 5 },
+  ];
+  const namesOf = (list) => list.map((f) => f.name).join(',');
+
+  eq('up to level 2 stops at level 2', namesOf(api.classFeaturesUpTo(progression, 'Barbarian', 2)), 'Rage,Reckless Attack');
+  eq('up to level 5 includes everything below', namesOf(api.classFeaturesUpTo(progression, 'Barbarian', 5)), 'Rage,Reckless Attack,Extra Attack');
+  eq('up to level 20 reaches the capstone', namesOf(api.classFeaturesUpTo(progression, 'Barbarian', 20)).split(',').pop(), 'Primal Champion');
+  eq('up to level 0 is empty', api.classFeaturesUpTo(progression, 'Barbarian', 0).length, 0);
+  eq('up-to matching ignores case', api.classFeaturesUpTo(progression, 'barbarian', 2).length, 2);
+  eq('up-to with no class is empty', api.classFeaturesUpTo(progression, '', 5).length, 0);
+
+  eq('an empty sheet is missing everything up to the level', namesOf(api.missingClassFeatures(progression, 'Barbarian', 2, [])), 'Rage,Reckless Attack');
+  eq('a recorded feature is not missing', namesOf(api.missingClassFeatures(progression, 'Barbarian', 2, ['Rage'])), 'Reckless Attack');
+  eq('recorded names ignore case and spacing', namesOf(api.missingClassFeatures(progression, 'Barbarian', 2, ['  rage '])), 'Reckless Attack');
+  eq('a blank known name is ignored', namesOf(api.missingClassFeatures(progression, 'Barbarian', 2, ['', 'Reckless Attack'])), 'Rage');
+  eq('repeats are listed once', namesOf(api.missingClassFeatures(progression, 'Fighter', 20, [])), 'Action Surge,Ability Score Improvement,Extra Attack');
+  eq('repeats collapse to their first level', api.missingClassFeatures(progression, 'Fighter', 20, []).find((f) => f.name === 'Ability Score Improvement').level, 4);
+  eq('catch-up never reaches the new level', api.missingClassFeatures(progression, 'Barbarian', 4, []).length, 2);
+  eq('nothing recorded is nothing missing', api.missingClassFeatures(progression, 'Barbarian', 5, ['Rage', 'Reckless Attack', 'Extra Attack']).length, 0);
+  eq('an unknown class has no gaps', api.missingClassFeatures(progression, 'Wizard', 20, []).length, 0);
+
+  eq('an option group keys to its base', api.featureGroupKey('Fighting Style: Archery'), 'fighting style');
+  eq('a plain feature is its own group', api.featureGroupKey('Action Surge'), 'action surge');
+  eq('a blank name has no group', api.featureGroupKey(''), '');
+
+  const styles = [
+    { name: 'Fighting Style', className: 'Fighter', level: 1 },
+    { name: 'Fighting Style: Archery', className: 'Fighter', level: 1 },
+    { name: 'Fighting Style: Defense', className: 'Fighter', level: 1 },
+    { name: 'Action Surge', className: 'Fighter', level: 2 },
+  ];
+  eq('option groups collapse to the base feature', namesOf(api.missingClassFeatures(styles, 'Fighter', 2, [])), 'Fighting Style,Action Surge');
+  eq('a recorded option covers its whole group', namesOf(api.missingClassFeatures(styles, 'Fighter', 2, ['Fighting Style: Defense'])), 'Action Surge');
+  eq('a recorded base covers its options', namesOf(api.missingClassFeatures(styles, 'Fighter', 2, ['fighting style'])), 'Action Surge');
+
+  const invocations = [
+    { name: 'Eldritch Invocation: Agonizing Blast', className: 'Warlock', level: 2 },
+    { name: 'Eldritch Invocation: Devil’s Sight', className: 'Warlock', level: 2 },
+    { name: 'Eldritch Invocation: Mask of Many Faces', className: 'Warlock', level: 2 },
+  ];
+  eq('an option-only group lists one entry', api.missingClassFeatures(invocations, 'Warlock', 2, []).length, 1);
+  eq('the first option represents the group', api.missingClassFeatures(invocations, 'Warlock', 2, [])[0].name, 'Eldritch Invocation: Agonizing Blast');
 }
 
 /* ---------------------------------------------------------------- */
@@ -400,5 +463,6 @@ console.log(`PASS — ${checks.toLocaleString('en-US')} checks`);
 console.log(`  grid: ${(api.SKILLS.length * 20 * 30 * 3).toLocaleString('en-US')} skill/level/score/rank combinations vs an independent oracle`);
 console.log(`  ${api.SKILLS.length} skills mapped to the right ability, proficiency bands 1-20, passive Perception`);
 console.log('  2024 exhaustion −2 per level, 2014 exhaustion disadvantage by check/save, advantage keeps the right die');
-console.log('  hit-die averages and per-level hit points, class features filtered by class and level');
+console.log('  hit-die averages and per-level hit points, hit dice reconciled with level');
+console.log('  class features filtered by class and level, catch-up gaps collapsed by option group');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');

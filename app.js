@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1474,9 +1474,75 @@ function classFeaturesAt(features, className, level) {
     && num(feature.level) === num(level));
 }
 
+/** Every SRD feature for one class at or below a level, oldest first. */
+function classFeaturesUpTo(features, className, level) {
+  const wanted = String(className || '').trim().toLowerCase();
+  if (!wanted) return [];
+  return (features || [])
+    .filter((feature) => String(feature.className || '').trim().toLowerCase() === wanted && num(feature.level) <= num(level))
+    .sort((a, b) => num(a.level) - num(b.level) || String(a.name).localeCompare(String(b.name)));
+}
+
+/** A loose name key, so "Action  Surge" and "action surge" are the same feature. */
+function featureNameKey(value) {
+  return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * SRD features at or below a level that the sheet does not record yet.
+ * Repeats (Ability Score Improvement, Expertise) are listed once, at the level
+ * they first appear, and option groups such as "Fighting Style: Archery" or
+ * "Eldritch Invocation: Agonizing Blast" collapse to one entry — the base
+ * feature when the SRD has one, otherwise the first option — so a catch-up
+ * list stays short and applying it doesn't add every choice at once.
+ */
+function featureGroupKey(name) {
+  const key = featureNameKey(name);
+  const cut = key.indexOf(':');
+  return cut > 0 ? key.slice(0, cut).trim() : key;
+}
+
+function missingClassFeatures(features, className, level, known) {
+  const seen = new Set();
+  (known || []).forEach((name) => {
+    const key = featureNameKey(name);
+    if (key) seen.add(key);
+    const group = featureGroupKey(name);
+    if (group) seen.add(group);
+  });
+  const missing = [];
+  classFeaturesUpTo(features, className, level).forEach((feature) => {
+    const key = featureNameKey(feature.name);
+    const group = featureGroupKey(feature.name);
+    if (!key || seen.has(key) || seen.has(group)) return;
+    seen.add(key);
+    seen.add(group);
+    missing.push(feature);
+  });
+  return missing;
+}
+
+/** Hit Dice total a character of this level should have; levelling repairs drift. */
+function hitDiceForLevel(level) {
+  return clamp(num(level), 1, 20);
+}
+
 function levelUpLabel(meta) {
   const level = clamp(num(meta.level, 1), 1, 20);
   return level >= 20 ? 'Level 20 · maximum' : `Level up to ${level + 1}`;
+}
+
+function featureListMarkup(list, group) {
+  return list.map((feature, index) => `
+    <li>
+      <label>
+        <input type="checkbox" data-level-feature="${group}:${index}" checked>
+        <span>
+          <strong>${esc(feature.name)}${group === 'catchup' ? ` <span class="levelup-level">L${num(feature.level)}</span>` : ''}</strong>
+          <p>${esc(String(feature.desc || '').slice(0, 240))}${String(feature.desc || '').length > 240 ? '…' : ''}</p>
+        </span>
+      </label>
+    </li>`).join('');
 }
 
 function renderLevelUp() {
@@ -1484,7 +1550,7 @@ function renderLevelUp() {
     levelOverlay.innerHTML = '';
     return;
   }
-  const { from, to, features, loading } = levelDraft;
+  const { from, to, features, missing, loading } = levelDraft;
   const typed = document.getElementById('levelup-hp');
   const hp = typed ? typed.value : levelDraft.hp;
   const con = abilityMod(state.abilities.con);
@@ -1492,7 +1558,8 @@ function renderLevelUp() {
   const after = profBonus(to);
   const className = String(state.meta.className || '').trim() || 'your class';
   const hasAsi = features.some((feature) => /ability score improvement/i.test(feature.name));
-  const dice = [num(state.combat.hitDiceTotal), num(state.combat.hitDiceTotal) + 1];
+  const diceNow = num(state.combat.hitDiceTotal);
+  const diceNext = hitDiceForLevel(to);
 
   levelOverlay.innerHTML = `
     <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
@@ -1506,8 +1573,9 @@ function renderLevelUp() {
       <div class="levelup-body">
         <ul class="levelup-changes">
           ${before !== after ? `<li><span>Proficiency bonus</span><strong>${fmt(before)} → ${fmt(after)}</strong></li>` : ''}
-          <li><span>Hit dice</span><strong>${dice[0]} → ${dice[1]}</strong></li>
+          <li><span>Hit dice</span><strong>${diceNow} → ${diceNext}</strong></li>
         </ul>
+        ${diceNow === from ? '' : `<p class="hint levelup-fix">This sheet had ${diceNow} Hit ${diceNow === 1 ? 'Die' : 'Dice'} at level ${from}; levelling sets the total to your level, ${diceNext}.</p>`}
         <label class="levelup-hp">
           <span class="label">Hit points gained</span>
           <input type="number" id="levelup-hp" min="1" step="1" value="${esc(hp)}" aria-label="Hit points gained">
@@ -1515,22 +1583,18 @@ function renderLevelUp() {
         </label>
         <div>
           <h3>New at level ${to}</h3>
-          ${features.length ? `
-            <ul class="levelup-features">
-              ${features.map((feature, index) => `
-                <li>
-                  <label>
-                    <input type="checkbox" data-level-feature="${index}" checked>
-                    <span>
-                      <strong>${esc(feature.name)}</strong>
-                      <p>${esc(String(feature.desc || '').slice(0, 240))}${String(feature.desc || '').length > 240 ? '…' : ''}</p>
-                    </span>
-                  </label>
-                </li>`).join('')}
-            </ul>`
+          ${features.length
+    ? `<ul class="levelup-features">${featureListMarkup(features, 'new')}</ul>`
     : `<p class="hint">${loading ? 'Looking up your class features…' : `The SRD has nothing for ${esc(className)} at level ${to} — add anything else on the sheet.`}</p>`}
           ${hasAsi ? '<p class="levelup-note">Ability Score Improvement: raise two abilities by 1, or one by 2, in Ability Scores.</p>' : ''}
         </div>
+        ${missing.length
+    ? `<div class="levelup-catchup">
+          <h3>Catch-up · levels 1–${from}</h3>
+          <p class="hint">SRD features for ${esc(className)} you haven't recorded yet. Untick any you don't use.</p>
+          <ul class="levelup-features">${featureListMarkup(missing, 'catchup')}</ul>
+        </div>`
+    : (loading ? '' : `<p class="hint">Nothing missing at or below level ${from}.</p>`)}
       </div>
       <div class="levelup-foot">
         <button type="button" class="btn small" data-level-action="close">Cancel</button>
@@ -1551,6 +1615,7 @@ function openLevelUp() {
     to: from + 1,
     hp: levelUpHp(state.combat.hitDie, abilityMod(state.abilities.con)),
     features: [],
+    missing: [],
     loading: true,
   };
   renderLevelUp();
@@ -1561,6 +1626,17 @@ function openLevelUp() {
     const data = srdData();
     if (!levelDraft) return;
     levelDraft.features = data ? classFeaturesAt(data.features, state.meta.className, levelDraft.to) : [];
+    // Anything the sheet already records — by SRD tag or typed name — is not a gap.
+    // Features arriving at the new level count as known so they are never listed twice.
+    const known = [];
+    state.features.forEach((feature) => {
+      if (feature.srd) known.push(feature.srd);
+      if (feature.name) known.push(feature.name);
+    });
+    levelDraft.features.forEach((feature) => known.push(feature.name));
+    levelDraft.missing = data
+      ? missingClassFeatures(data.features, state.meta.className, levelDraft.from, known)
+      : [];
     levelDraft.loading = false;
     if (!levelOverlay.hidden) renderLevelUp();
   }).catch(() => {
@@ -1579,22 +1655,35 @@ function closeLevelUp() {
   if (trigger) trigger.focus();
 }
 
+/** Every ticked feature in the dialog, from the new level and the catch-up list. */
+function levelUpPicked() {
+  if (!levelDraft) return [];
+  const picked = [];
+  levelOverlay.querySelectorAll('[data-level-feature]').forEach((box) => {
+    if (!box.checked) return;
+    const [group, index] = String(box.dataset.levelFeature || '').split(':');
+    const list = group === 'catchup' ? levelDraft.missing : levelDraft.features;
+    const feature = list[num(index)];
+    if (feature) picked.push(feature);
+  });
+  return picked;
+}
+
 function applyLevelUp() {
   if (!levelDraft) return;
-  const { to, features } = levelDraft;
+  const { to } = levelDraft;
   const hpField = document.getElementById('levelup-hp');
   const hp = Math.max(1, Math.round(num(hpField ? hpField.value : levelDraft.hp, levelDraft.hp)));
-  const picked = features.filter((feature, index) => {
-    const box = levelOverlay.querySelector(`[data-level-feature="${index}"]`);
-    return box && box.checked;
-  });
+  const picked = levelUpPicked();
 
   pushRestorePoint('Before level up', state);
   lastEditAt = Date.now();
   state.meta.level = to;
   state.combat.maxHp = Math.max(0, num(state.combat.maxHp) + hp);
   state.combat.curHp = Math.max(0, num(state.combat.curHp) + hp);
-  state.combat.hitDiceTotal = Math.max(1, num(state.combat.hitDiceTotal) + 1);
+  // Hit Dice track character level, so a sheet that drifted is repaired here.
+  state.combat.hitDiceTotal = hitDiceForLevel(to);
+  state.combat.hitDiceUsed = clamp(num(state.combat.hitDiceUsed), 0, state.combat.hitDiceTotal);
   picked.forEach((feature) => {
     state.features.push({
       id: uid(),

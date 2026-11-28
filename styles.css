@@ -1232,6 +1232,24 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
 .levelup-note { margin: 10px 0 0; font-size: 12px; color: var(--gold); }
 
+.levelup-fix { margin: -6px 0 0; }
+
+.levelup-catchup .levelup-features { max-height: 26vh; }
+
+.levelup-level {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--gold-soft);
+  background: rgba(212, 175, 55, 0.12);
+  border: 1px solid rgba(212, 175, 55, 0.3);
+  border-radius: 5px;
+  vertical-align: 1px;
+}
+
 .levelup-foot {
   display: flex;
   justify-content: flex-end;
