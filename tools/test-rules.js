@@ -73,12 +73,15 @@ function functionDeclaration(name) {
   throw new Error(`unterminated "${marker}" in app.js`);
 }
 
-const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus'];
+const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
+  'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
+  'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
+  'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
 ];
 
 const code = [
@@ -87,9 +90,12 @@ const code = [
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize,',
+  '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
+  '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
+  '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -449,6 +455,67 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
 }
 
 /* ---------------------------------------------------------------- */
+/* 8. Building ability scores                                        */
+/* ---------------------------------------------------------------- */
+
+{
+  eq('8 costs nothing', api.pointBuyCost(8), 0);
+  eq('13 costs 5', api.pointBuyCost(13), 5);
+  eq('14 jumps to 7', api.pointBuyCost(14), 7);
+  eq('15 costs 9', api.pointBuyCost(15), 9);
+  eq('7 is outside point buy', api.pointBuyCost(7), undefined);
+  eq('16 is outside point buy', api.pointBuyCost(16), undefined);
+  eq('a non-number is outside point buy', api.pointBuyCost('x'), undefined);
+  eq('numeric strings are read as scores', api.pointBuyCost('12'), 4);
+
+  eq('all 8s cost nothing', api.pointBuySpent([8, 8, 8, 8, 8, 8]), 0);
+  eq('a maxed spread costs 54', api.pointBuySpent([15, 15, 15, 15, 15, 15]), 54);
+  eq('the standard array costs 27', api.pointBuySpent([15, 14, 13, 12, 10, 8]), 27);
+  eq('a mix adds up', api.pointBuySpent([15, 13, 12, 10, 8, 8]), 20);
+
+  eq('the standard array is a legal point buy', api.pointBuyValid([15, 14, 13, 12, 10, 8]), true);
+  eq('all 8s is legal and unspent', api.pointBuyValid([8, 8, 8, 8, 8, 8]), true);
+  eq('a 54-point spread is not legal', api.pointBuyValid([15, 15, 15, 15, 15, 15]), false);
+  eq('a score above 15 is not legal', api.pointBuyValid([16, 8, 8, 8, 8, 8]), false);
+  eq('a score below 8 is not legal', api.pointBuyValid([7, 9, 9, 9, 9, 9]), false);
+  eq('five scores are not legal', api.pointBuyValid([8, 8, 8, 8, 8]), false);
+  eq('a fractional score is not legal', api.pointBuyValid([8.5, 8, 8, 8, 8, 8]), false);
+
+  eq('the standard array is valid', api.standardArrayValid([15, 14, 13, 12, 10, 8]), true);
+  eq('the array can be in any order', api.standardArrayValid([8, 10, 12, 13, 14, 15]), true);
+  eq('a duplicated array value is invalid', api.standardArrayValid([15, 15, 13, 12, 10, 8]), false);
+  eq('a point-buy spread is not the array', api.standardArrayValid([13, 13, 13, 12, 10, 8]), false);
+  eq('an empty array is invalid', api.standardArrayValid([]), false);
+
+  const sheetScores = { str: 8, dex: 16, con: 14, int: 10, wis: 12, cha: 13 };
+  eq('scores list in ability order', api.abilityScoreList(sheetScores).join(','), '8,16,14,10,12,13');
+  const array = api.standardArrayFor(sheetScores);
+  eq('the highest score keeps the best array value', array.dex, 15);
+  eq('the lowest score keeps the worst', array.str, 8);
+  eq('the array assignment uses every value', api.standardArrayValid(api.abilityScoreList(array)), true);
+  const tied = api.standardArrayFor({ str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 });
+  eq('ties fall back to ability order', [tied.str, tied.dex, tied.con, tied.int, tied.wis, tied.cha].join(','), '15,14,13,12,10,8');
+  eq('an empty sheet still gets a full array', api.standardArrayValid(api.abilityScoreList(api.standardArrayFor({}))), true);
+
+  eq('point buy clamps a 20 down to 15', api.buildDraftFor('pointbuy', sheetScores).dex, 15);
+  eq('point buy lifts a 3 up to 8', api.buildDraftFor('pointbuy', { str: 3 }).str, 8);
+  eq('manual keeps scores above 15', api.buildDraftFor('manual', sheetScores).dex, 16);
+  eq('array prefill ignores the sheet numbers', api.buildDraftFor('array', sheetScores).dex, 15);
+
+  const legalPointBuy = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
+  eq('a legal point-buy draft is valid', api.buildValid({ method: 'pointbuy', scores: legalPointBuy }), true);
+  eq('an over-budget draft is invalid', api.buildValid({ method: 'pointbuy', scores: { str: 15, dex: 15, con: 15, int: 15, wis: 15, cha: 8 } }), false);
+  eq('an over-budget draft is flagged', api.buildOverBudget({ method: 'pointbuy', scores: { str: 15, dex: 15, con: 15, int: 15, wis: 15, cha: 8 } }), true);
+  eq('a legal draft is not flagged', api.buildOverBudget({ method: 'pointbuy', scores: legalPointBuy }), false);
+  eq('an array draft is never over budget', api.buildOverBudget({ method: 'array', scores: { str: 15, dex: 15, con: 15, int: 15, wis: 15, cha: 8 } }), false);
+  eq('an unassigned array draft is invalid', api.buildValid({ method: 'array', scores: { str: 15, dex: '', con: 13, int: 12, wis: 10, cha: 8 } }), false);
+  eq('a whole array draft is valid', api.buildValid({ method: 'array', scores: legalPointBuy }), true);
+  eq('a manual score over 30 is invalid', api.buildValid({ method: 'manual', scores: { str: 31, dex: 14, con: 13, int: 12, wis: 10, cha: 8 } }), false);
+  eq('a manual draft of legal scores is valid', api.buildValid({ method: 'manual', scores: { str: 18, dex: 14, con: 13, int: 12, wis: 10, cha: 8 } }), true);
+  eq('a draft with no method is invalid', api.buildValid(null), false);
+}
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -465,4 +532,5 @@ console.log(`  ${api.SKILLS.length} skills mapped to the right ability, proficie
 console.log('  2024 exhaustion −2 per level, 2014 exhaustion disadvantage by check/save, advantage keeps the right die');
 console.log('  hit-die averages and per-level hit points, hit dice reconciled with level');
 console.log('  class features filtered by class and level, catch-up gaps collapsed by option group');
+console.log('  point-buy costs and budget, standard-array validity, builder drafts and prefills');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');

@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -827,7 +827,8 @@ srdOverlay.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (!levelOverlay.hidden) closeLevelUp();
+  if (!buildOverlay.hidden) closeBuild();
+  else if (!levelOverlay.hidden) closeLevelUp();
   else if (!srdOverlay.hidden) closeSrd();
   else if (!historyOverlay.hidden) closeHistory();
 });
@@ -1442,6 +1443,306 @@ function importCsv(text, filename) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Building ability scores                                            */
+/* ------------------------------------------------------------------ */
+
+const POINT_BUY_TOTAL = 27;
+const POINT_BUY_MIN = 8;
+const POINT_BUY_MAX = 15;
+const POINT_BUY_COSTS = { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 };
+const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
+
+const BUILD_METHODS = [
+  { id: 'pointbuy', label: 'Point buy' },
+  { id: 'array', label: 'Standard array' },
+  { id: 'manual', label: 'Manual' },
+];
+
+const buildOverlay = document.createElement('div');
+buildOverlay.className = 'history-overlay build-overlay';
+buildOverlay.hidden = true;
+document.body.append(buildOverlay);
+
+let buildDraft = null;
+let buildFocus = '';
+
+/** Point-buy cost of one score, or undefined when it is outside 8–15. */
+function pointBuyCost(score) {
+  const value = Number(score);
+  if (!Number.isInteger(value) || value < POINT_BUY_MIN || value > POINT_BUY_MAX) return undefined;
+  return POINT_BUY_COSTS[value];
+}
+
+/** Points spent across a set of scores; scores outside the range count for nothing. */
+function pointBuySpent(scores) {
+  return (scores || []).reduce((total, score) => total + (pointBuyCost(score) || 0), 0);
+}
+
+/** Six scores, each 8–15, adding up to no more than the point-buy budget. */
+function pointBuyValid(scores) {
+  const list = scores || [];
+  if (list.length !== ABILITIES.length) return false;
+  if (list.some((score) => pointBuyCost(score) === undefined)) return false;
+  return pointBuySpent(list) <= POINT_BUY_TOTAL;
+}
+
+/** Six scores that use each standard-array value exactly once. */
+function standardArrayValid(scores) {
+  const list = (scores || []).map((score) => Number(score)).sort((a, b) => a - b);
+  const wanted = [...STANDARD_ARRAY].sort((a, b) => a - b);
+  return list.length === wanted.length && list.every((score, index) => score === wanted[index]);
+}
+
+/** Scores in ability order, so the helpers do not care how the sheet keys them. */
+function abilityScoreList(scores) {
+  return ABILITIES.map((ability) => Number(scores && scores[ability.key]));
+}
+
+/** Gives the array's best values to the abilities that already rank highest. */
+function standardArrayFor(scores) {
+  const ranked = ABILITIES
+    .map((ability, index) => ({ key: ability.key, index, score: num(scores && scores[ability.key]) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  const draft = {};
+  ranked.forEach((entry, rank) => {
+    draft[entry.key] = STANDARD_ARRAY[rank];
+  });
+  return draft;
+}
+
+/** Draft scores as numbers for the validators. */
+function buildDraftScores(draft) {
+  return ABILITIES.map((ability) => num(draft && draft.scores ? draft.scores[ability.key] : 0));
+}
+
+function buildValid(draft) {
+  if (!draft) return false;
+  if (draft.method === 'array') return standardArrayValid(buildDraftScores(draft));
+  if (draft.method === 'manual') {
+    return ABILITIES.every((ability) => {
+      const score = draft.scores[ability.key];
+      return Number.isInteger(score) && score >= 1 && score <= 30;
+    });
+  }
+  return pointBuyValid(buildDraftScores(draft));
+}
+
+function buildOverBudget(draft) {
+  return Boolean(draft) && draft.method === 'pointbuy' && pointBuySpent(buildDraftScores(draft)) > POINT_BUY_TOTAL;
+}
+
+function buildSummary(draft) {
+  const scores = buildDraftScores(draft);
+  if (draft.method === 'array') {
+    return standardArrayValid(scores)
+      ? '15, 14, 13, 12, 10, 8 — all six assigned.'
+      : '15, 14, 13, 12, 10, 8 — assign every value once.';
+  }
+  if (draft.method === 'manual') return 'Any whole number from 1 to 30 — no budget is checked.';
+  const spent = pointBuySpent(scores);
+  return spent > POINT_BUY_TOTAL
+    ? `${spent} of ${POINT_BUY_TOTAL} points · ${spent - POINT_BUY_TOTAL} over`
+    : `${spent} of ${POINT_BUY_TOTAL} points · ${POINT_BUY_TOTAL - spent} left`;
+}
+
+function buildError(draft) {
+  if (draft.method === 'array') return 'Assign all six values from the array before applying.';
+  if (draft.method === 'manual') return 'Every score must be a whole number from 1 to 30.';
+  const spent = pointBuySpent(buildDraftScores(draft));
+  if (spent > POINT_BUY_TOTAL) return `That is ${spent - POINT_BUY_TOTAL} points over the ${POINT_BUY_TOTAL}-point budget.`;
+  return 'Point buy allows scores from 8 to 15.';
+}
+
+/** Prefill a draft from the sheet, keeping the character's shape where the rules allow. */
+function buildDraftFor(method, abilities) {
+  if (method === 'array') return standardArrayFor(abilities);
+  const draft = {};
+  ABILITIES.forEach((ability) => {
+    const value = clamp(Math.round(num(abilities && abilities[ability.key], 10)), 1, 30);
+    draft[ability.key] = method === 'manual' ? value : clamp(value, POINT_BUY_MIN, POINT_BUY_MAX);
+  });
+  return draft;
+}
+
+function buildRow(ability, draft) {
+  const score = draft.scores[ability.key];
+  let controls = '';
+  if (draft.method === 'pointbuy') {
+    const value = num(score);
+    const cost = pointBuyCost(value);
+    const left = POINT_BUY_TOTAL - pointBuySpent(buildDraftScores(draft));
+    const canRaise = value < POINT_BUY_MAX && (pointBuyCost(value + 1) - cost) <= left;
+    controls = `
+      <div class="build-steps">
+        <button type="button" class="build-step" data-build-action="step" data-ability="${ability.key}" data-delta="-1"
+          ${value <= POINT_BUY_MIN ? 'disabled' : ''} aria-label="Lower ${ability.label}">−</button>
+        <span class="build-value">${value}</span>
+        <button type="button" class="build-step" data-build-action="step" data-ability="${ability.key}" data-delta="1"
+          ${canRaise ? '' : 'disabled'} aria-label="Raise ${ability.label}">+</button>
+        <span class="build-cost">${cost} pt${cost === 1 ? '' : 's'}</span>
+      </div>`;
+  } else if (draft.method === 'array') {
+    const used = ABILITIES
+      .filter((other) => other.key !== ability.key)
+      .map((other) => num(draft.scores[other.key]));
+    controls = `
+      <select data-build-ability="${ability.key}" aria-label="${ability.label} array value">
+        <option value="" ${score === '' ? 'selected' : ''}>—</option>
+        ${STANDARD_ARRAY.map((value) => `<option value="${value}" ${num(score) === value ? 'selected' : ''} ${used.includes(value) ? 'disabled' : ''}>${value}</option>`).join('')}
+      </select>`;
+  } else {
+    controls = `<input type="number" min="1" max="30" step="1" data-build-ability="${ability.key}"
+      value="${esc(score)}" aria-label="${ability.label} score">`;
+  }
+  return `
+    <div class="build-row">
+      <span class="build-label">${ability.label}<small>${ability.short}</small></span>
+      ${controls}
+      <span class="build-mod" data-build-mod="${ability.key}">${fmt(abilityMod(num(score)))}</span>
+    </div>`;
+}
+
+function renderBuild() {
+  if (!buildDraft) {
+    buildOverlay.innerHTML = '';
+    return;
+  }
+  const valid = buildValid(buildDraft);
+  buildOverlay.innerHTML = `
+    <div class="history-panel build-panel" role="dialog" aria-modal="true" aria-labelledby="build-title">
+      <div class="history-head">
+        <div>
+          <h2 id="build-title">Build ability scores</h2>
+          <p class="hint">Point buy or the standard array. Saving throws, skills and everything else on the sheet stay as they are.</p>
+        </div>
+        <button type="button" class="icon-btn" data-build-action="close" aria-label="Close ability builder">×</button>
+      </div>
+      <div class="build-body">
+        <div class="build-methods" role="group" aria-label="Score generation method">
+          ${BUILD_METHODS.map((method) => `
+            <button type="button" class="chip ${buildDraft.method === method.id ? 'active' : ''}"
+              data-build-action="method" data-method="${method.id}"
+              aria-pressed="${buildDraft.method === method.id}">${method.label}</button>`).join('')}
+        </div>
+        <p class="hint build-summary ${buildOverBudget(buildDraft) ? 'is-over' : ''}" id="build-summary">${esc(buildSummary(buildDraft))}</p>
+        <div class="build-rows">${ABILITIES.map((ability) => buildRow(ability, buildDraft)).join('')}</div>
+        <p class="hint" id="build-error">${valid ? '' : esc(buildError(buildDraft))}</p>
+        <p class="hint">Racial or background bonuses are not added for you — type them over a score afterwards.</p>
+      </div>
+      <div class="levelup-foot">
+        <button type="button" class="btn small" data-build-action="close">Cancel</button>
+        <button type="button" class="btn primary" data-build-action="apply" ${valid ? '' : 'disabled'}>Apply scores</button>
+      </div>
+    </div>`;
+  if (buildFocus) {
+    const target = buildOverlay.querySelector(buildFocus);
+    if (target) target.focus();
+  }
+}
+
+function updateBuildStatus() {
+  if (!buildDraft) return;
+  const valid = buildValid(buildDraft);
+  const summary = buildOverlay.querySelector('#build-summary');
+  if (summary) {
+    summary.textContent = buildSummary(buildDraft);
+    summary.classList.toggle('is-over', buildOverBudget(buildDraft));
+  }
+  const error = buildOverlay.querySelector('#build-error');
+  if (error) error.textContent = valid ? '' : buildError(buildDraft);
+  const apply = buildOverlay.querySelector('[data-build-action="apply"]');
+  if (apply) apply.disabled = !valid;
+}
+
+function switchBuildMethod(method) {
+  if (!buildDraft || buildDraft.method === method) return;
+  if (!BUILD_METHODS.some((entry) => entry.id === method)) return;
+  buildDraft.method = method;
+  buildDraft.scores = buildDraftFor(method, buildDraft.scores);
+  buildFocus = `[data-build-action="method"][data-method="${method}"]`;
+  renderBuild();
+}
+
+function openBuild() {
+  const scores = abilityScoreList(state.abilities);
+  const method = standardArrayValid(scores) ? 'array' : 'pointbuy';
+  buildDraft = { method, scores: buildDraftFor(method, state.abilities) };
+  buildFocus = '[data-build-action="method"][data-method="' + method + '"]';
+  renderBuild();
+  buildOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeBuild() {
+  if (buildOverlay.hidden) return;
+  buildOverlay.hidden = true;
+  document.body.style.overflow = '';
+  buildDraft = null;
+  buildFocus = '';
+  const trigger = document.querySelector('[data-action="build-abilities"]');
+  if (trigger) trigger.focus();
+}
+
+function applyBuild() {
+  if (!buildDraft || !buildValid(buildDraft)) return;
+  const scores = buildDraftScores(buildDraft);
+  pushRestorePoint('Before ability build', state);
+  lastEditAt = Date.now();
+  ABILITIES.forEach((ability, index) => {
+    state.abilities[ability.key] = scores[index];
+  });
+  commit();
+  closeBuild();
+  toast('Ability scores built', ABILITIES.map((ability, index) => `${ability.short} ${scores[index]}`).join(' · '));
+}
+
+buildOverlay.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-build-action]');
+  if (!action) {
+    if (event.target === buildOverlay) closeBuild();
+    return;
+  }
+  const kind = action.dataset.buildAction;
+  if (kind === 'close') closeBuild();
+  else if (kind === 'apply') applyBuild();
+  else if (kind === 'method') switchBuildMethod(action.dataset.method);
+  else if (kind === 'step' && buildDraft && buildDraft.method === 'pointbuy') {
+    const ability = action.dataset.ability;
+    const delta = num(action.dataset.delta);
+    const next = clamp(num(buildDraft.scores[ability]) + delta, POINT_BUY_MIN, POINT_BUY_MAX);
+    buildDraft.scores[ability] = next;
+    buildFocus = `[data-build-action="step"][data-ability="${ability}"][data-delta="${delta}"]`;
+    renderBuild();
+  }
+});
+
+buildOverlay.addEventListener('change', (event) => {
+  const field = event.target.closest('[data-build-ability]');
+  if (!field || !buildDraft) return;
+  const ability = field.dataset.buildAbility;
+  if (buildDraft.method === 'array') {
+    buildDraft.scores[ability] = field.value === '' ? '' : num(field.value);
+    buildFocus = `[data-build-ability="${ability}"]`;
+    renderBuild();
+  } else if (buildDraft.method === 'manual') {
+    buildDraft.scores[ability] = field.value === '' ? '' : num(field.value);
+    const mod = buildOverlay.querySelector(`[data-build-mod="${ability}"]`);
+    if (mod) mod.textContent = fmt(abilityMod(num(buildDraft.scores[ability])));
+    updateBuildStatus();
+  }
+});
+
+buildOverlay.addEventListener('input', (event) => {
+  const field = event.target.closest('[data-build-ability]');
+  if (!field || !buildDraft || buildDraft.method !== 'manual') return;
+  const ability = field.dataset.buildAbility;
+  buildDraft.scores[ability] = field.value === '' ? '' : num(field.value);
+  const mod = buildOverlay.querySelector(`[data-build-mod="${ability}"]`);
+  if (mod) mod.textContent = fmt(abilityMod(num(buildDraft.scores[ability])));
+  updateBuildStatus();
+});
+
+/* ------------------------------------------------------------------ */
 /* Levelling up                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -1827,7 +2128,10 @@ function renderAbilities(pb) {
     <section class="card" aria-label="Ability scores">
       <div class="card-head">
         <h2>Ability Scores</h2>
-        <span class="hint">Click a save to roll · dot sets proficiency</span>
+        <div class="head-actions">
+          <span class="hint">Click a save to roll · dot sets proficiency</span>
+          <button type="button" class="btn small" data-action="build-abilities" title="Point buy, standard array or manual scores">Build scores</button>
+        </div>
       </div>
       <div class="ability-grid">
         ${ABILITIES.map((ability) => {
@@ -2363,6 +2667,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'level-up':
       openLevelUp();
+      break;
+    case 'build-abilities':
+      openBuild();
       break;
     case 'add-row':
       addRow(list);

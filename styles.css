@@ -1250,6 +1250,87 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   vertical-align: 1px;
 }
 
+/* ----------------------------- ability builder ----------------------------- */
+
+.build-panel { width: min(520px, 100%); }
+
+.build-body { display: grid; gap: 12px; padding-top: 14px; }
+
+.build-methods { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.build-summary { margin: 0; }
+.build-summary.is-over { color: #e09a8f; }
+
+.build-rows { display: grid; gap: 6px; }
+
+.build-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 42px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  background: rgba(20, 17, 27, 0.5);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+
+.build-label { font-size: 13px; line-height: 1.2; }
+.build-label small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.build-steps { display: flex; align-items: center; gap: 6px; }
+
+.build-step {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.build-step:hover:not(:disabled) { color: var(--gold-soft); border-color: rgba(217, 184, 119, 0.45); }
+.build-step:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.build-value {
+  min-width: 26px;
+  text-align: center;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold-soft);
+}
+
+.build-cost { min-width: 40px; font-size: 11px; color: var(--muted); }
+
+.build-row select,
+.build-row input { width: 86px; }
+
+.build-mod {
+  text-align: right;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.btn:disabled { opacity: 0.45; cursor: not-allowed; filter: none; }
+
+@media (max-width: 420px) {
+  .build-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
+  .build-row select,
+  .build-row input { width: 68px; }
+}
+
 .levelup-foot {
   display: flex;
   justify-content: flex-end;

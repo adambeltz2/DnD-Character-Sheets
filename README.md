@@ -48,10 +48,23 @@ Then open http://localhost:8000.
 - **Exhaustion is applied to those rolls**, not just tracked. 2024 charges −2 per level on d20 tests, so exhaustion 3 rolls skills and saves at −6; 2014 instead imposes disadvantage on ability checks from level 1 and on saving throws from level 3. The pinned card shows the deduction and the mode it rolled in.
 - **Advantage and disadvantage** sit on the Dice card as Normal / Advantage / Disadvantage and apply to the next skill and save rolls; Shift-click gives advantage for a single roll and Alt-click disadvantage. The kept die is bold and the discarded one struck through, and an advantage plus a disadvantage cancel back to a single die. Attack rolls and initiative are separate rolls and do not yet include exhaustion.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
+- **Build scores** on the Ability Scores card is the stat builder: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up).
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- The footer shows the app version (`v1.7.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.8.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
+
+## Building ability scores
+
+**Build scores** on the Ability Scores card opens a builder with three methods:
+
+- **Point buy** — 27 points, scores 8–15, with the standard costs (each step from 8 to 13 costs 1 point, 14 costs 7 in total and 15 costs 9). The dialog shows points spent and left, refuses to apply while you are over budget, and stops the `+` button when the next point can't be afforded.
+- **Standard array** — 15, 14, 13, 12, 10, 8, one dropdown per ability. A value already used elsewhere is disabled, so the array can't be duplicated, and Apply stays disabled until all six are assigned.
+- **Manual** — any whole number from 1 to 30, for rolled scores or table rules.
+
+Switching method keeps the character's shape: the array gives its best values to your highest current scores, and point buy prefills from the sheet clamped into 8–15. Nothing is written until **Apply scores**, which takes a restore point first; saving throws, skill proficiencies, hit points and everything else stay as they are. Racial and background bonuses are not added for you — type them over the score afterwards.
+
+Both editions use the same point-buy table and standard array, so the builder does not change when you switch ruleset.
 
 ## Levelling up
 
