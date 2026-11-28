@@ -54,7 +54,8 @@ Then open http://localhost:8000.
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up).
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
 - **Race** is a picker too, from the SRD's own list for the current edition: nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc). **Other…** names a homebrew race, and a value the list doesn't know — an older import, or a race from the other edition — is kept as an option rather than dropped.
-- The footer shows the app version (`v1.9.3`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
+- The footer shows the app version (`v1.9.4`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 
 ## Building a whole character

@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.3';
+const APP_VERSION = '1.9.4';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -2829,7 +2829,7 @@ function renderIdentity(pb) {
             <input type="text" data-path="meta.background" data-focus-key="meta.background" value="${esc(meta.background)}" aria-label="Background">
           </label>
           <label class="field"><span class="label">Alignment</span>
-            <input type="text" data-path="meta.alignment" data-focus-key="meta.alignment" value="${esc(meta.alignment)}" aria-label="Alignment">
+            ${alignmentPicker(meta)}
           </label>
           <label class="field"><span class="label">Experience</span>
             <input type="number" min="0" step="100" data-path="meta.xp" data-focus-key="meta.xp" value="${esc(meta.xp)}" aria-label="Experience points">
@@ -2946,6 +2946,49 @@ function pickRace(value) {
   }
   if (!value) return;
   state.meta.race = value;
+  commit();
+}
+
+/*
+ * Alignment is the standard nine in the order the 2014 rules print them, plus
+ * Unaligned. SRD 5.2.1 drops alignment as a rule but the field stays, and the
+ * same list serves both editions: it records the character rather than driving
+ * a 2024 mechanic. As with class and race, a value the list does not know is
+ * kept as an option so an import or a homebrew label is never renamed.
+ */
+const SRD_ALIGNMENTS = [
+  'Lawful Good', 'Neutral Good', 'Chaotic Good',
+  'Lawful Neutral', 'Neutral', 'Chaotic Neutral',
+  'Lawful Evil', 'Neutral Evil', 'Chaotic Evil',
+  'Unaligned',
+];
+
+function alignmentPicker(meta) {
+  const current = String(meta.alignment || '').trim();
+  const options = !current || SRD_ALIGNMENTS.includes(current) ? SRD_ALIGNMENTS : [...SRD_ALIGNMENTS, current];
+  return `<select data-alignment-picker data-focus-key="meta.alignment" aria-label="Alignment">
+    ${current ? '' : '<option value="" selected>Choose an alignment…</option>'}
+    ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+    <option value="__other">Other…</option>
+  </select>`;
+}
+
+function pickAlignment(value) {
+  if (value === '__other') {
+    const entered = window.prompt('Alignment', String(state.meta.alignment || ''));
+    const name = String(entered || '').trim();
+    // Cancelled or blank: re-render so the picker falls back to the real
+    // alignment instead of sitting on "Other…".
+    if (!name) {
+      render();
+      return;
+    }
+    state.meta.alignment = name;
+    commit();
+    return;
+  }
+  if (!value) return;
+  state.meta.alignment = value;
   commit();
 }
 
@@ -3470,6 +3513,10 @@ app.addEventListener('change', (event) => {
   }
   if (target.dataset && target.dataset.racePicker !== undefined) {
     pickRace(target.value);
+    return;
+  }
+  if (target.dataset && target.dataset.alignmentPicker !== undefined) {
+    pickAlignment(target.value);
     return;
   }
   if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;

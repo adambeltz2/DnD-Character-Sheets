@@ -75,7 +75,7 @@ function functionDeclaration(name) {
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
-  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES'];
+  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
@@ -94,7 +94,7 @@ const code = [
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
-  '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES,',
+  '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
@@ -601,6 +601,16 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     ['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Halfling', 'Human', 'Tiefling']
       .every((name) => api.srdRaces('2014').includes(name) && api.srdRaces('2024').includes(name)), true);
   eq('an unknown edition falls back to the 2014 list', api.srdRaces('bogus').join(), api.srdRaces('2014').join());
+
+  // Alignment: the nine the 2014 rules print, plus Unaligned.
+  eq('alignment lists the nine values plus Unaligned',
+    api.SRD_ALIGNMENTS.length, 10);
+  eq('the nine run Lawful Good to Chaotic Evil',
+    `${api.SRD_ALIGNMENTS[0]} ${api.SRD_ALIGNMENTS[8]}`, 'Lawful Good Chaotic Evil');
+  eq('Unaligned is offered for characters with no alignment',
+    api.SRD_ALIGNMENTS[9], 'Unaligned');
+  eq('every axis appears in the list',
+    ['Lawful', 'Neutral', 'Chaotic', 'Good', 'Evil'].every((word) => api.SRD_ALIGNMENTS.join(' ').includes(word)), true);
 }
 
 /* ---------------------------------------------------------------- */
