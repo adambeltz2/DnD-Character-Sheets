@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.9.1';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1797,6 +1797,9 @@ const CLASS_BUILD = {
 
 const BUILDER_STEPS = ['Class & level', 'Ability scores', 'Skills', 'Kit', 'Review'];
 
+/** A new draft always starts here: level 1 and a legal 27-point spread. */
+const BUILDER_SCORES = { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 };
+
 const builderOverlay = document.createElement('div');
 builderOverlay.className = 'history-overlay builder-overlay';
 builderOverlay.hidden = true;
@@ -1857,20 +1860,54 @@ function weaponDamageFor(scores, weapon, magic) {
   return `${weapon.dmg}${fmt(weaponModFor(scores, weapon) + num(magic))}${type ? ` ${type}` : ''}`;
 }
 
+/** The attack row an SRD weapon makes at these scores and level. */
+function builderAttackFor(scores, level, weapon, magic) {
+  const bonus = clamp(Math.round(num(magic)), 0, 10);
+  return {
+    name: bonus ? `${weapon.name} +${bonus}` : weapon.name,
+    bonus: fmt(weaponModFor(scores, weapon) + profBonus(level)),
+    magic: bonus,
+    damage: weaponDamageFor(scores, weapon, bonus),
+    srd: weapon.name,
+  };
+}
+
+/**
+ * Rebuilds drafted attacks' bonus and damage from the class, level and scores
+ * the draft has now, so stepping back to change any of them cannot leave the
+ * kit showing the numbers from the old choice.
+ */
+function builderSyncAttacks(draft) {
+  if (!draft || !draft.attacks || !draft.attacks.length) return;
+  const data = (window.SRD && window.SRD[draft.ruleset]) || null;
+  if (!data || !data.weapons) return;
+  draft.attacks.forEach((attack) => {
+    if (!attack.srd) return;
+    const weapon = data.weapons.find((item) => item.name === attack.srd);
+    if (!weapon) return;
+    Object.assign(attack, builderAttackFor(draft.abilities.scores, draft.level, weapon, attack.magic));
+  });
+}
+
 function builderData() {
   const edition = builderDraft ? builderDraft.ruleset : rulesetKey();
   return (window.SRD && window.SRD[edition]) || null;
 }
 
+/**
+ * A blank draft, so the wizard always opens the same way: an unnamed level 1
+ * Fighter with a legal point-buy spread. It never half-copies the sheet you
+ * already have (a kept race or scores beside a reset name and level).
+ */
 function builderDraftSheet() {
   return {
     step: 0,
-    name: state.meta.name === 'New Adventurer' ? '' : String(state.meta.name || ''),
-    className: CLASS_BUILD[state.meta.className] ? state.meta.className : 'Fighter',
+    name: '',
+    className: 'Fighter',
     level: 1,
-    race: state.meta.race || '',
+    race: '',
     ruleset: rulesetKey(),
-    abilities: { method: 'pointbuy', scores: buildDraftFor('pointbuy', state.abilities) },
+    abilities: { method: 'pointbuy', scores: { ...BUILDER_SCORES } },
     skills: {},
     attacks: [],
     inventory: [],
@@ -2131,6 +2168,7 @@ function renderBuilder() {
     return;
   }
   const draft = builderDraft;
+  builderSyncAttacks(draft);
   const step = clamp(num(draft.step), 0, BUILDER_STEPS.length - 1);
   const canNext = step !== 1 || buildValid(draft.abilities);
   const scrollTop = builderOverlay.querySelector('.builder-body')?.scrollTop || 0;
@@ -2235,16 +2273,7 @@ function builderAdd(kind, name, magic) {
   if (kind === 'weapon') {
     const weapon = data.weapons.find((item) => item.name === name);
     if (!weapon || draft.attacks.some((attack) => attack.srd === weapon.name)) return;
-    const bonus = weaponModFor(draft.abilities.scores, weapon) + profBonus(draft.level);
-    const magicBonus = clamp(Math.round(num(magic)), 0, 10);
-    draft.attacks.push({
-      id: uid(),
-      name: magicBonus ? `${weapon.name} +${magicBonus}` : weapon.name,
-      bonus: fmt(bonus),
-      magic: magicBonus,
-      damage: weaponDamageFor(draft.abilities.scores, weapon, magicBonus),
-      srd: weapon.name,
-    });
+    draft.attacks.push({ id: uid(), ...builderAttackFor(draft.abilities.scores, draft.level, weapon, magic) });
     builderFocus = '[data-builder-field="wq"]';
   } else if (kind === 'armor') {
     const item = data.armor.find((entry) => entry.name === name);
@@ -2318,6 +2347,7 @@ function applyBuilder() {
     toast('Fix the ability scores', buildError(draft.abilities));
     return;
   }
+  builderSyncAttacks(draft);
   const info = classBuild(draft.className);
   const scores = {};
   ABILITIES.forEach((ability) => {

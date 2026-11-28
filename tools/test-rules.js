@@ -75,7 +75,7 @@ function functionDeclaration(name) {
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
-  'CLASS_BUILD'];
+  'CLASS_BUILD', 'BUILDER_SCORES'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
@@ -84,7 +84,7 @@ const functions = [
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
-  'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'classBuild',
+  'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
 ];
 
 const code = [
@@ -93,7 +93,7 @@ const code = [
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
-  '  CLASS_BUILD,',
+  '  CLASS_BUILD, BUILDER_SCORES,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
@@ -101,7 +101,7 @@ const code = [
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
-  '  armorClassFor, weaponModFor, weaponDamageFor, classBuild,',
+  '  armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -565,11 +565,27 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('damage includes the magic bonus', api.weaponDamageFor(scores, { dmg: '1d8', dtype: 'Slashing' }, 1), '1d8+4 slashing');
   eq('a net deals no damage', api.weaponDamageFor(scores, { dmg: '', dtype: 'Bludgeoning' }, 1), 'No damage');
 
+  const sword = { name: 'Longsword', dmg: '1d8', dtype: 'Slashing', range: 'Melee', props: [] };
+  const drafted = api.builderAttackFor(scores, 1, sword, 0);
+  eq('a drafted attack uses the score modifier and proficiency', `${drafted.name} ${drafted.bonus} ${drafted.damage}`, 'Longsword +5 1d8+3 slashing');
+  eq('a drafted attack remembers its SRD weapon', drafted.srd, 'Longsword');
+  const magicSword = api.builderAttackFor(scores, 5, sword, 1);
+  eq('a higher level raises the drafted bonus', magicSword.bonus, '+6');
+  eq('a magic drafted attack names itself and adds magic to damage', `${magicSword.name} ${magicSword.damage}`, 'Longsword +1 1d8+4 slashing');
+  const stronger = api.builderAttackFor({ ...scores, str: 20 }, 1, sword, 0);
+  eq('raising Strength raises the drafted bonus and damage', `${stronger.bonus} ${stronger.damage}`, '+7 1d8+5 slashing');
+  const finesse = api.builderAttackFor({ str: 8, dex: 18 }, 1, { ...sword, props: ['Finesse'] }, 0);
+  eq('a finesse weapon follows Dexterity in the draft', finesse.bonus, '+6');
+  eq('the drafted magic bonus is clamped to 10', api.builderAttackFor(scores, 1, sword, 99).magic, 10);
+  eq('the drafted attack starts with that same magic bonus', api.builderAttackFor(scores, 1, sword, 0).magic, 0);
+
   eq('the wizard is a d6 with INT and WIS saves', `${api.classBuild('Wizard').die} ${api.classBuild('Wizard').saves.join(',')}`, 'd6 int,wis');
   eq('the rogue picks four skills', api.classBuild('Rogue').choose, 4);
   eq('the bard can pick any skill', api.classBuild('Bard').skills.length, api.SKILLS.length);
   eq('an unknown class falls back to a d10', api.classBuild('Homebrew').die, 'd10');
   eq('only casters get a spell ability', `${Boolean(api.classBuild('Fighter').spellAbility)} ${api.classBuild('Cleric').spellAbility}`, 'false wis');
+  eq('a new builder draft spends the whole 27-point budget', api.pointBuySpent(api.abilityScoreList(api.BUILDER_SCORES)), 27);
+  eq('a new builder draft is a legal point buy', api.pointBuyValid(api.abilityScoreList(api.BUILDER_SCORES)), true);
   eq('every SRD class has a build entry', api.SKILLS.length > 0 && ['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard'].every((name) => api.CLASS_BUILD[name] !== undefined), true);
 }
 
@@ -592,4 +608,5 @@ console.log('  hit-die averages and per-level hit points, hit dice reconciled wi
 console.log('  class features filtered by class and level, catch-up gaps collapsed by option group');
 console.log('  point-buy costs and budget, standard-array validity, builder drafts and prefills');
 console.log('  magic weapon bonuses in attacks and damage, builder HP, AC and weapon maths');
+console.log('  drafted attacks rebuilt from the class, level and scores they were built with');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');
