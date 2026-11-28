@@ -53,20 +53,21 @@ Then open http://localhost:8000.
 - **Build scores** on the Ability Scores card is the stat builder on its own: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up).
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- The footer shows the app version (`v1.9.2`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- **Race** is a picker too, from the SRD's own list for the current edition: nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc). **Other…** names a homebrew race, and a value the list doesn't know — an older import, or a race from the other edition — is kept as an option rather than dropped.
+- The footer shows the app version (`v1.9.3`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 
 ## Building a whole character
 
 **Build character**, beside **Level up**, opens a five-step wizard built from the bundled SRD and the sheet's own model. It always opens the same way — a blank name and race, Fighter, level 1 and a legal 27-point spread — rather than half-copying the sheet you already have:
 
-1. **Class & level** — the twelve SRD classes, level 1–20, character name, a free-text race and the rules edition. Hit die, saving throws, skill picks and spellcasting are shown as you choose; hit points (full hit die at level 1, average after that, plus CON) and proficiency update live.
+1. **Class & level** — the twelve SRD classes, level 1–20, character name, the SRD race list for the chosen edition and the rules edition. Hit die, saving throws, skill picks and spellcasting are shown as you choose; hit points (full hit die at level 1, average after that, plus CON) and proficiency update live.
 2. **Ability scores** — the same point buy / standard array / manual controls as the Ability Scores card, with the budget enforced.
 3. **Skills** — your class's own list with its pick count, and the other skills under a fold for a background or homebrew. Bonuses update as you pick, and extra picks are allowed.
 4. **Kit** — SRD weapons (each with a magic-bonus box), armour and shields with a live AC, gear, the class's spells filtered by level, and every class feature at or below your level, ticked by default. Weapons you have added are rebuilt from the class, level and scores the draft has when you next see them, so going back to change a level or a score updates their attack bonus and damage instead of leaving the old numbers behind.
 5. **Review** — the whole character at a glance: scores, HP, AC, saves, skills, attacks with their totals, features and spells. **Create character** confirms first, takes a restore point, and replaces the sheet; the previous one stays under History.
 
-What the wizard deliberately leaves out: the bundled SRD has no races, backgrounds or subclass data, so race is free text and subclass features appear in the ticked list for you to untick. Spell slots are not computed — the same reason level-up doesn't compute them — and are set on the Spellcasting card.
+What the wizard deliberately leaves out: the bundled data holds no racial traits, backgrounds or subclass data, so the race name comes from the SRD list but its traits are homebrew, and subclass features appear in the ticked list for you to untick. Spell slots are not computed — the same reason level-up doesn't compute them — and are set on the Spellcasting card.
 
 ## Homebrew and magic items
 

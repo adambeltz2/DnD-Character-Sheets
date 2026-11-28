@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.2';
+const APP_VERSION = '1.9.3';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1924,6 +1924,16 @@ function builderDraftSheet() {
 
 /* ----------------------------- steps ----------------------------- */
 
+/** The SRD race options for a draft, keeping a homebrew or imported value as one. */
+function builderRaceOptions(draft) {
+  const current = String(draft.race || '').trim();
+  const races = srdRaces(draft.ruleset);
+  const options = !current || races.includes(current) ? races : [...races, current];
+  return `${current ? '' : '<option value="" selected>Choose a race…</option>'}`
+    + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
+    + '<option value="__other">Other…</option>';
+}
+
 function builderCharacterStep(draft) {
   const info = classBuild(draft.className);
   const con = abilityMod(draft.abilities.scores.con);
@@ -1933,7 +1943,9 @@ function builderCharacterStep(draft) {
         <input type="text" data-builder-field="name" value="${esc(draft.name)}" placeholder="Name your adventurer" aria-label="Character name">
       </label>
       <label class="field"><span class="label">Race or species</span>
-        <input type="text" data-builder-field="race" value="${esc(draft.race)}" placeholder="Free text" aria-label="Race or species">
+        <select data-builder-field="race" aria-label="Race or species">
+          ${builderRaceOptions(draft)}
+        </select>
       </label>
       <label class="field"><span class="label">Level</span>
         <input type="number" min="1" max="20" step="1" data-builder-field="level" value="${esc(draft.level)}" aria-label="Level">
@@ -1959,7 +1971,7 @@ function builderCharacterStep(draft) {
         <div class="builder-summary-row"><span>Proficiency bonus</span><strong>${fmt(profBonus(draft.level))}</strong></div>
         <div class="builder-summary-row"><span>Hit dice</span><strong>${clamp(num(draft.level, 1), 1, 20)}${esc(info.die)}</strong></div>
       </div>
-      <p class="hint">Races, backgrounds and subclasses are not in the bundled SRD, so they are free text here — add their features on the sheet as homebrew.</p>
+      <p class="hint">The race list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — but the bundled data carries no racial traits, so add those on the sheet as homebrew. Backgrounds and subclasses are free text.</p>
     </section>`;
 }
 
@@ -2436,8 +2448,21 @@ builderOverlay.addEventListener('input', (event) => {
   const field = event.target.closest('[data-builder-field]');
   if (field) {
     const key = field.dataset.builderField;
-    if (key === 'name' || key === 'race') {
+    if (key === 'name') {
       draft[key] = field.value;
+      return;
+    }
+    if (key === 'race') {
+      if (field.value !== '__other') {
+        draft.race = field.value;
+        return;
+      }
+      const entered = window.prompt('Race or species', draft.race || '');
+      const name = String(entered || '').trim();
+      if (name) draft.race = name;
+      // Re-render so the select shows the typed name instead of "Other…".
+      builderFocus = '[data-builder-field="race"]';
+      renderBuilder();
       return;
     }
     if (key === 'wq' || key === 'gq' || key === 'sq' || key === 'sl') {
@@ -2798,7 +2823,7 @@ function renderIdentity(pb) {
             <input type="number" min="1" max="20" data-path="meta.level" data-focus-key="meta.level" value="${esc(meta.level)}" aria-label="Level">
           </label>
           <label class="field"><span class="label">Race</span>
-            <input type="text" data-path="meta.race" data-focus-key="meta.race" value="${esc(meta.race)}" aria-label="Race">
+            ${racePicker(meta)}
           </label>
           <label class="field"><span class="label">Background</span>
             <input type="text" data-path="meta.background" data-focus-key="meta.background" value="${esc(meta.background)}" aria-label="Background">
@@ -2874,6 +2899,53 @@ function pickClass(value) {
   }
   if (!value) return;
   state.meta.className = value;
+  commit();
+}
+
+/*
+ * Race is the same kind of picker as class, from the SRD's own list: nine races
+ * in SRD 5.1, and the nine species SRD 5.2.1 names in their place — Goliath and
+ * Orc in, Half-Elf and Half-Orc out, because the 2024 core rules dropped them.
+ * A value the list does not know is kept as an option, so switching editions or
+ * opening an older import can never quietly rename anyone.
+ */
+const SRD_RACES = {
+  '2014': ['Dwarf', 'Elf', 'Halfling', 'Human', 'Dragonborn', 'Gnome', 'Half-Elf', 'Half-Orc', 'Tiefling'],
+  '2024': ['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Goliath', 'Halfling', 'Human', 'Orc', 'Tiefling'],
+};
+
+/** The SRD race list for an edition; an unknown edition falls back to 2014. */
+function srdRaces(ruleset) {
+  return SRD_RACES[ruleset] || SRD_RACES['2014'];
+}
+
+function racePicker(meta) {
+  const current = String(meta.race || '').trim();
+  const races = srdRaces(rulesetKey());
+  const options = !current || races.includes(current) ? races : [...races, current];
+  return `<select data-race-picker data-focus-key="meta.race" aria-label="Race">
+    ${current ? '' : '<option value="" selected>Choose a race…</option>'}
+    ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+    <option value="__other">Other…</option>
+  </select>`;
+}
+
+function pickRace(value) {
+  if (value === '__other') {
+    const entered = window.prompt('Race or species', String(state.meta.race || ''));
+    const name = String(entered || '').trim();
+    // Cancelled or blank: re-render so the picker falls back to the real race
+    // instead of sitting on "Other…".
+    if (!name) {
+      render();
+      return;
+    }
+    state.meta.race = name;
+    commit();
+    return;
+  }
+  if (!value) return;
+  state.meta.race = value;
   commit();
 }
 
@@ -3394,6 +3466,10 @@ app.addEventListener('change', (event) => {
   const target = event.target;
   if (target.dataset && target.dataset.classPicker !== undefined) {
     pickClass(target.value);
+    return;
+  }
+  if (target.dataset && target.dataset.racePicker !== undefined) {
+    pickRace(target.value);
     return;
   }
   if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;

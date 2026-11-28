@@ -75,7 +75,7 @@ function functionDeclaration(name) {
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
-  'CLASS_BUILD', 'BUILDER_SCORES'];
+  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
@@ -85,6 +85,7 @@ const functions = [
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
   'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
+  'srdRaces',
 ];
 
 const code = [
@@ -93,7 +94,7 @@ const code = [
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
-  '  CLASS_BUILD, BUILDER_SCORES,',
+  '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
@@ -101,7 +102,7 @@ const code = [
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
-  '  armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild,',
+  '  armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -587,6 +588,19 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a new builder draft spends the whole 27-point budget', api.pointBuySpent(api.abilityScoreList(api.BUILDER_SCORES)), 27);
   eq('a new builder draft is a legal point buy', api.pointBuyValid(api.abilityScoreList(api.BUILDER_SCORES)), true);
   eq('every SRD class has a build entry', api.SKILLS.length > 0 && ['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard'].every((name) => api.CLASS_BUILD[name] !== undefined), true);
+
+  // Race lists, straight from SRD 5.1 and SRD 5.2.1.
+  eq('SRD 5.1 lists nine races', api.srdRaces('2014').length, 9);
+  eq('SRD 5.2.1 lists nine species', api.srdRaces('2024').length, 9);
+  eq('the 2014 list keeps Half-Elf and Half-Orc',
+    ['Half-Elf', 'Half-Orc'].every((name) => api.srdRaces('2014').includes(name)), true);
+  eq('the 2024 list has Goliath and Orc instead',
+    api.srdRaces('2024').includes('Goliath') && api.srdRaces('2024').includes('Orc'), true);
+  eq('Half-Elf is not a 2024 species', api.srdRaces('2024').includes('Half-Elf'), false);
+  eq('the seven shared races appear in both lists',
+    ['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Halfling', 'Human', 'Tiefling']
+      .every((name) => api.srdRaces('2014').includes(name) && api.srdRaces('2024').includes(name)), true);
+  eq('an unknown edition falls back to the 2014 list', api.srdRaces('bogus').join(), api.srdRaces('2014').join());
 }
 
 /* ---------------------------------------------------------------- */
