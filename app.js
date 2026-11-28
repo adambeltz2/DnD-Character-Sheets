@@ -1530,6 +1530,7 @@ function view() {
         <span class="save-state ${saveStatus.saving ? 'is-saving' : ''}" id="save-state">${esc(saveStatus.text)}</span>
         <button type="button" class="btn small" data-action="undo">Undo</button>
         <button type="button" class="btn small" data-action="history">History</button>
+        <button type="button" class="btn small" data-action="print">Print</button>
         <button type="button" class="btn small" data-action="export">Export</button>
         <button type="button" class="btn small" data-action="import">Import</button>
         <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
@@ -1683,6 +1684,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'history':
       openHistory();
+      break;
+    case 'print':
+      window.print();
       break;
     case 'export':
       exportSheet();

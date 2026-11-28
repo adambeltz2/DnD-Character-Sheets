@@ -33,6 +33,7 @@ Then open http://localhost:8000.
 - Everything autosaves to this browser's localStorage (key `solo-dnd-sheet-v1`), so it survives closing the tab but not clearing site data or switching browsers.
 - **Export** / **Import** move the sheet between browsers as JSON, and are the only thing that survives clearing site data. Exports are named `<character>-sheet-YYYY-MM-DD.json` so a new backup never overwrites an older one. Import asks before replacing the current sheet, keeps a restore point under **History**, and refuses files that are not a sheet.
 - **History** / **Undo** keeps the last 20 checkpoints; a checkpoint is taken before New sheet or an import, after 20 seconds idle, and every 60 seconds of editing.
+- **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
 

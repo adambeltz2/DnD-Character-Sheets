@@ -1065,3 +1065,156 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   * { scroll-behavior: auto !important; }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* =========================================================
+   Print — the sheet on paper
+   Ink-light, no controls, ruled inputs, cards that avoid
+   splitting across a page break.
+   ========================================================= */
+
+@media print {
+  /* No paper size: print on whatever the printer is loaded with. */
+  @page { margin: 12mm 11mm; }
+
+  :root {
+    --bg: #fff;
+    --panel: #fff;
+    --panel-2: #fff;
+    --panel-3: #fff;
+    --border: #b0b0b0;
+    --border-soft: #cfcfcf;
+    --text: #111;
+    --muted: #454545;
+    --gold: #6b4f14;
+    --gold-soft: #6b4f14;
+    --gold-dim: transparent;
+    --radius: 4px;
+  }
+
+  html, body {
+    background: #fff !important;
+    color: var(--text);
+    font-size: 9pt;
+    line-height: 1.25;
+  }
+
+  /* Screen-only chrome. */
+  .topbar,
+  .toast,
+  .srd-overlay,
+  .hint,
+  .legend,
+  .head-actions,
+  .btn, .mini-btn, .icon-btn, .link-btn, .chip { display: none !important; }
+  .card[aria-label="Dice roller"] { display: none !important; }
+
+  .sheet { width: auto; max-width: none; margin: 0; padding: 0; display: block; }
+  /* Balanced columns: cards flow in reading order and break at card edges,
+     instead of each screen column becoming one tall fragment. */
+  .columns { display: block; column-count: 2; column-gap: 12pt; }
+  .col { display: contents; }
+
+  .card {
+    background: #fff !important;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: none;
+    padding: 6pt 7pt;
+    margin: 0 0 6pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .card-head {
+    margin-bottom: 6pt;
+    padding-bottom: 4pt;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .card-head h2 { font-size: 10.5pt; letter-spacing: 0.12em; color: #111; }
+
+  .identity { background: #fff !important; gap: 12pt; }
+  .identity-grid { gap: 6pt 10pt; margin-top: 8pt; }
+  .quick-stats { gap: 6pt; }
+  .ruleset-note { font-size: 8pt; margin-top: 6pt; }
+  .name-input {
+    font-size: 20pt;
+    padding: 0 0 2pt;
+    border-bottom: 1px solid var(--border) !important;
+  }
+
+  /* Form controls read as ruled lines instead of boxes. */
+  input, select, textarea {
+    background: transparent !important;
+    border: 0 !important;
+    border-bottom: 1px solid var(--border) !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    color: #111 !important;
+    font-size: 9.5pt !important;
+    padding: 1pt 0 !important;
+  }
+  textarea { border: 1px solid var(--border) !important; padding: 3pt !important; resize: none; }
+  select { appearance: none; }
+  input[type="number"] { appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { display: none; }
+
+  .label { font-size: 7.5pt; color: var(--muted); margin-bottom: 2pt; }
+  .score-input { width: 44pt; font-size: 16pt !important; }
+
+  .stat, .ability, .derived { background: #fff !important; border-color: var(--border-soft); }
+  .stat { padding: 4pt 6pt; border-radius: 4px; }
+  .stat-label { font-size: 7pt; }
+  .stat-value { font-size: 14pt; color: #111; }
+  .ability { padding: 6pt; border-radius: 4px; }
+  .ability-label { font-size: 7.5pt; margin-bottom: 4pt; }
+  .mod-badge {
+    background: #f1f1f1;
+    color: #111;
+    border: 1px solid var(--border);
+    font-size: 10pt;
+    min-width: 30pt;
+    border-radius: 4px;
+  }
+
+  .save-toggle {
+    background: #fff;
+    color: var(--muted);
+    border: 1px solid var(--border-soft);
+    font-size: 8pt;
+    margin-top: 5pt;
+    padding: 2pt 5pt;
+  }
+  .save-toggle.on { background: #f1f1f1; border-color: var(--border); color: #111; font-weight: 600; }
+  .save-toggle.on .save-dot { background: #111; }
+
+  .skill-row { padding: 1.5pt 2pt; font-size: 9pt; color: #111; }
+  .skill-ability { background: #f1f1f1; color: #333; font-size: 7pt; }
+  .skill-mark { color: #888; }
+  .skill-row.prof-1 .skill-mark, .skill-row.prof-2 .skill-mark { color: #111; }
+  .skill-row.prof-1 .skill-name { font-weight: 600; }
+  .skill-row.prof-2 .skill-name { font-weight: 700; color: #111; }
+  .skill-bonus { color: #111; }
+
+  .derived { color: #111; font-size: 12pt; min-height: auto; padding: 3pt 5pt; border-radius: 4px; }
+  .hp-bar { background: #fff; border: 1px solid var(--border); height: 16pt; border-radius: 4px; }
+  .hp-fill { background: #b9b9b9 !important; }
+  .hp-text { color: #111; text-shadow: none; font-size: 9pt; }
+  .combat-grid { gap: 6pt; margin-bottom: 8pt; }
+  .hp-numbers { gap: 6pt; }
+
+  .empty { font-size: 9pt; margin: 3pt 0 5pt; }
+
+  .footer {
+    border-top: 1px solid var(--border-soft);
+    padding-top: 4pt;
+    font-size: 7.5pt;
+    color: var(--muted);
+  }
+  .footer span:first-child { display: none; }
+
+  /* Meaning-bearing fills must print even with "background graphics" off. */
+  .card, .stat, .ability, .skill-ability, .mod-badge, .hp-fill, .save-toggle.on, .hp-bar {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
