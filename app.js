@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.4';
+const APP_VERSION = '1.9.5';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1906,6 +1906,7 @@ function builderDraftSheet() {
     className: 'Fighter',
     level: 1,
     race: '',
+    alignment: '',
     ruleset: rulesetKey(),
     abilities: { method: 'pointbuy', scores: { ...BUILDER_SCORES } },
     skills: {},
@@ -1934,6 +1935,15 @@ function builderRaceOptions(draft) {
     + '<option value="__other">Other…</option>';
 }
 
+/** The alignment options for a draft, with a homebrew or imported value kept as one. */
+function builderAlignmentOptions(draft) {
+  const current = String(draft.alignment || '').trim();
+  const options = !current || SRD_ALIGNMENTS.includes(current) ? SRD_ALIGNMENTS : [...SRD_ALIGNMENTS, current];
+  return `${current ? '' : '<option value="" selected>Choose an alignment…</option>'}`
+    + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
+    + '<option value="__other">Other…</option>';
+}
+
 function builderCharacterStep(draft) {
   const info = classBuild(draft.className);
   const con = abilityMod(draft.abilities.scores.con);
@@ -1945,6 +1955,11 @@ function builderCharacterStep(draft) {
       <label class="field"><span class="label">Race or species</span>
         <select data-builder-field="race" aria-label="Race or species">
           ${builderRaceOptions(draft)}
+        </select>
+      </label>
+      <label class="field"><span class="label">Alignment</span>
+        <select data-builder-field="alignment" aria-label="Alignment">
+          ${builderAlignmentOptions(draft)}
         </select>
       </label>
       <label class="field"><span class="label">Level</span>
@@ -2160,6 +2175,7 @@ function builderReviewStep(draft) {
       ${row('Name', esc(draft.name || 'New Adventurer'))}
       ${row('Class &amp; level', `${esc(draft.className)} ${clamp(num(draft.level, 1), 1, 20)}`)}
       ${row('Race', esc(draft.race || '—'))}
+      ${row('Alignment', esc(draft.alignment || '—'))}
       ${row('Scores', ABILITIES.map((ability) => `${ability.short} ${num(scores[ability.key])} (${fmt(abilityMod(scores[ability.key]))})`).join(' · '))}
       ${row('Hit points', String(hp))}
       ${row('Armour Class', String(ac))}
@@ -2375,6 +2391,9 @@ function applyBuilder() {
   sheet.meta.className = draft.className;
   sheet.meta.level = clamp(num(draft.level, 1), 1, 20);
   sheet.meta.race = draft.race;
+  // A draft opened before alignment was asked for has no value: leave the
+  // sheet's own blank rather than writing "undefined" into the field.
+  sheet.meta.alignment = String(draft.alignment || '').trim();
   sheet.meta.ruleset = RULESETS[draft.ruleset] ? draft.ruleset : '2014';
   sheet.abilities = scores;
   ABILITIES.forEach((ability) => {
@@ -2462,6 +2481,19 @@ builderOverlay.addEventListener('input', (event) => {
       if (name) draft.race = name;
       // Re-render so the select shows the typed name instead of "Other…".
       builderFocus = '[data-builder-field="race"]';
+      renderBuilder();
+      return;
+    }
+    if (key === 'alignment') {
+      if (field.value !== '__other') {
+        draft.alignment = field.value;
+        return;
+      }
+      const entered = window.prompt('Alignment', draft.alignment || '');
+      const name = String(entered || '').trim();
+      if (name) draft.alignment = name;
+      // Re-render so the select shows the typed alignment instead of "Other…".
+      builderFocus = '[data-builder-field="alignment"]';
       renderBuilder();
       return;
     }
