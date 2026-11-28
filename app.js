@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.9.2';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },

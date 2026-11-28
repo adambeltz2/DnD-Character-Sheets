@@ -41,7 +41,7 @@ Then open http://localhost:8000.
 - **History** / **Undo** keeps the last 20 checkpoints; a checkpoint is taken before New sheet or an import, after 20 seconds idle, and every 60 seconds of editing.
 - The identity block carries a **Campaign** field, saved, exported and printed with the rest of the sheet.
 - **Export CSV** writes inventory, attacks and spells as one spreadsheet file; edit it and hand it back with **Import**, which accepts either format. See [CSV export and import](#csv-export-and-import).
-- **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too.
+- **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too. The screen sheet is the same plain black on white as the paper one — no colour anywhere, so what you see is what prints and nothing depends on a colour cue.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - Sheets are clamped to legal ranges on load and import — level 1–20, ability scores 1–30, skill ranks 0–2 — so a hand-edited or older backup can't produce triple proficiency or a +15 modifier.
 - **Click a skill or a save to roll it.** One d20 plus that skill or save's bonus is pinned in the bottom-right corner with the die and the arithmetic (`d20 11 +3`), and stays there until you dismiss it with × or roll again — so you can read it out mid-turn without it vanishing. Natural 20s and 1s are labelled. The roll also lands in the Dice log.
@@ -53,8 +53,8 @@ Then open http://localhost:8000.
 - **Build scores** on the Ability Scores card is the stat builder on its own: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up).
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- The footer shows the app version (`v1.9.1`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
-- SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
+- The footer shows the app version (`v1.9.2`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 
 ## Building a whole character
 
