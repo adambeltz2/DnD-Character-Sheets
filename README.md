@@ -2,6 +2,10 @@
 
 A single-page character sheet for one character. Plain HTML, CSS and JavaScript — no build step, no dependencies, no server required.
 
+### ▶ [Open the sheet](https://adambeltz2.github.io/DnD-Character-Sheets/)
+
+Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** — nothing to install. Your character is saved in your own browser, not uploaded anywhere.
+
 ## Files
 
 | File | What it is |
@@ -18,7 +22,7 @@ The two SRD files are loaded lazily by `app.js` — the sheet works without them
 
 ## Running it
 
-Simplest: double-click `index.html`.
+Either open the [hosted copy](https://adambeltz2.github.io/DnD-Character-Sheets/) above, or run it locally. Simplest local option: double-click `index.html`.
 
 If your browser is strict about local files, serve the folder instead:
 
@@ -75,7 +79,10 @@ The SRD 5.1 and SRD 5.2.1 text is © Wizards of the Coast LLC, licensed under [C
 
 ## Repository
 
-Target: https://github.com/adambeltz2/DnD-Character-Sheets (`main`).
+- Source: https://github.com/adambeltz2/DnD-Character-Sheets (`main`)
+- Hosted: https://adambeltz2.github.io/DnD-Character-Sheets/ (GitHub Pages, published from `main` / repo root)
+
+Every push to `main` republishes the site within a minute or two. Pages caches `app.js` and `styles.css` for several minutes, so if a change seems to be missing, hard-refresh with Ctrl/Cmd+Shift+R. Nothing needs building — the committed files are the site.
 
 `DnD-Character-Sheets.bundle` holds the original commit `6f024c0`, which predates the current history. To read that history:
 
