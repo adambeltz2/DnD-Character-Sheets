@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -224,6 +224,11 @@ function normalize(sheet) {
   });
   sheet.combat.exhaustion = clamp(num(sheet.combat.exhaustion), 0, 6);
   if (!Array.isArray(sheet.attacks)) sheet.attacks = [];
+  // Magic bonuses are a homebrew hook: a +1 sword is magic 1 on the attack row.
+  sheet.attacks.forEach((attack) => {
+    if (!attack || typeof attack !== 'object') return;
+    attack.magic = clamp(Math.round(num(attack.magic)), 0, 10);
+  });
   if (!Array.isArray(sheet.inventory)) sheet.inventory = [];
   if (!Array.isArray(sheet.features)) sheet.features = [];
   if (!Array.isArray(sheet.spellcasting.spells)) sheet.spellcasting.spells = [];
@@ -574,9 +579,8 @@ function srdData() {
 }
 
 /** The bundled data files are only fetched the first time the library opens. */
-function loadSrdData() {
-  const edition = rulesetKey();
-  if (srdData()) return Promise.resolve(true);
+function loadSrdData(edition = rulesetKey()) {
+  if (window.SRD && window.SRD[edition]) return Promise.resolve(true);
   if (!srdLoads[edition]) {
     srdLoads[edition] = new Promise((resolve, reject) => {
       const script = document.createElement('script');
@@ -772,7 +776,7 @@ function addFromSrd(mode, item) {
     state.spellcasting.spells.push({ id: uid(), name: item.name, level: num(item.level), prepared: true, srd: item.name });
   } else if (mode === 'attack') {
     const bonus = weaponMod(item) + profBonus(state.meta.level);
-    state.attacks.push({ id: uid(), name: item.name, bonus: fmt(bonus), damage: weaponDamageText(item), srd: item.name });
+    state.attacks.push({ id: uid(), name: item.name, bonus: fmt(bonus), magic: 0, damage: weaponDamageText(item), srd: item.name });
   } else if (mode === 'pack') {
     state.inventory.push({ id: uid(), name: item.name, qty: num(item.qty, 1) || 1, weight: num(item.weight), srd: item.name });
   } else if (mode === 'feature') {
@@ -827,7 +831,8 @@ srdOverlay.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (!buildOverlay.hidden) closeBuild();
+  if (!builderOverlay.hidden) closeBuilder();
+  else if (!buildOverlay.hidden) closeBuild();
   else if (!levelOverlay.hidden) closeLevelUp();
   else if (!srdOverlay.hidden) closeSrd();
   else if (!historyOverlay.hidden) closeHistory();
@@ -920,6 +925,23 @@ function carriedWeight() {
 function attackBonusNumber(bonus) {
   const match = String(bonus || '').match(/[+-]?\d+/);
   return match ? Number(match[0]) : 0;
+}
+
+/** The bonus actually rolled: the typed bonus plus the item's magic bonus. */
+function attackTotal(attack) {
+  return attackBonusNumber(attack && attack.bonus) + num(attack && attack.magic);
+}
+
+/** Adds a flat number to a dice formula's modifier: '1d8+2' with +1 becomes '1d8+3'. */
+function withFlatBonus(formula, flat) {
+  const text = String(formula || '');
+  const bonus = Math.round(num(flat));
+  if (!bonus) return text;
+  const dice = text.match(/^\s*(\d*d\d+)(?:\s*([+-])\s*(\d+))?/i);
+  if (!dice) return text;
+  const modifier = dice[2] ? (dice[2] === '-' ? -1 : 1) * Number(dice[3]) : 0;
+  const next = modifier + bonus;
+  return `${dice[1]}${next > 0 ? `+${next}` : next < 0 ? `${next}` : ''}`;
 }
 
 function extractDamageFormula(damage) {
@@ -1096,7 +1118,7 @@ function rollInitiative() {
 function rollAttack(id) {
   const attack = state.attacks.find((item) => item.id === id);
   if (!attack) return;
-  addRoll(`${attack.name || 'Attack'} attack`, `1d20${fmt(attackBonusNumber(attack.bonus))}`);
+  addRoll(`${attack.name || 'Attack'} attack`, `1d20${fmt(attackTotal(attack))}`);
 }
 
 function rollDamage(id) {
@@ -1108,7 +1130,9 @@ function rollDamage(id) {
     return;
   }
   const flavour = String(attack.damage).replace(formula, '').replace(/[,\s]+/g, ' ').trim();
-  addRoll(`${attack.name || 'Attack'} damage`, formula, flavour);
+  const magic = num(attack.magic);
+  const detail = [flavour, magic ? `includes ${fmt(magic)} magic` : ''].filter(Boolean).join(' · ');
+  addRoll(`${attack.name || 'Attack'} damage`, withFlatBonus(formula, magic), detail);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1116,7 +1140,7 @@ function rollDamage(id) {
 /* ------------------------------------------------------------------ */
 
 const ADD_ROW_FACTORIES = {
-  attacks: () => ({ id: uid(), name: 'New attack', bonus: '+0', damage: '1d6' }),
+  attacks: () => ({ id: uid(), name: 'New attack', bonus: '+0', magic: 0, damage: '1d6' }),
   spells: () => ({ id: uid(), name: 'New spell', level: 1, prepared: true }),
   inventory: () => ({ id: uid(), name: 'New item', qty: 1, weight: 0 }),
   features: () => ({ id: uid(), name: 'New feature', notes: '' }),
@@ -1221,7 +1245,7 @@ function exportSheet() {
 
 /* CSV export: one row per item, filtered by the Type column. */
 const CSV_COLUMNS = [
-  'Type', 'Name', 'Qty', 'Weight (lb)', 'Total (lb)', 'Spell Level', 'Prepared', 'Attack Bonus', 'Damage',
+  'Type', 'Name', 'Qty', 'Weight (lb)', 'Total (lb)', 'Spell Level', 'Prepared', 'Attack Bonus', 'Magic', 'Damage',
 ];
 
 function csvCell(value) {
@@ -1242,7 +1266,7 @@ function csvRows(sheet) {
     ]);
   });
   sheet.attacks.forEach((attack) => {
-    rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, attack.damage]);
+    rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, num(attack.magic) || '', attack.damage]);
   });
   sheet.spellcasting.spells.forEach((spell) => {
     rows.push([
@@ -1342,6 +1366,7 @@ function applyCsv(sheet, rows) {
     level: header.indexOf('spell level'),
     prepared: header.indexOf('prepared'),
     bonus: header.indexOf('attack bonus'),
+    magic: header.indexOf('magic'),
     damage: header.indexOf('damage'),
   };
 
@@ -1382,9 +1407,13 @@ function applyCsv(sheet, rows) {
         : Math.max(0, num(weight, 0));
     } else if (type === 'attack') {
       const bonus = cell('bonus');
+      const magic = cell('magic');
       const damage = cell('damage');
       // Text clears on a blank cell, because "no bonus" is meaningful.
       target.bonus = bonus === undefined ? (existing ? target.bonus : '') : bonus;
+      target.magic = magic === '' || magic === undefined
+        ? (existing ? clamp(Math.round(num(target.magic)), 0, 10) : 0)
+        : clamp(Math.round(num(magic, 0)), 0, 10);
       target.damage = damage === undefined ? (existing ? target.damage : '') : damage;
     } else {
       const level = cell('level');
@@ -1743,6 +1772,700 @@ buildOverlay.addEventListener('input', (event) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Character builder                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The class facts a builder needs that the bundled SRD data does not carry:
+ * hit die, saving-throw proficiencies and the class skill list. All of it is
+ * SRD rules data, and it is identical in the 2014 and 2024 editions.
+ */
+const CLASS_BUILD = {
+  Barbarian: { die: 'd12', saves: ['str', 'con'], choose: 2, skills: ['animal-handling', 'athletics', 'intimidation', 'nature', 'perception', 'survival'] },
+  Bard: { die: 'd8', saves: ['dex', 'cha'], choose: 3, spellAbility: 'cha', skills: SKILLS.map((skill) => skill.key) },
+  Cleric: { die: 'd8', saves: ['wis', 'cha'], choose: 2, spellAbility: 'wis', skills: ['history', 'insight', 'medicine', 'persuasion', 'religion'] },
+  Druid: { die: 'd8', saves: ['int', 'wis'], choose: 2, spellAbility: 'wis', skills: ['arcana', 'animal-handling', 'insight', 'medicine', 'nature', 'perception', 'religion', 'survival'] },
+  Fighter: { die: 'd10', saves: ['str', 'con'], choose: 2, skills: ['acrobatics', 'animal-handling', 'athletics', 'history', 'insight', 'intimidation', 'perception', 'survival'] },
+  Monk: { die: 'd8', saves: ['str', 'dex'], choose: 2, skills: ['acrobatics', 'athletics', 'history', 'insight', 'religion', 'stealth'] },
+  Paladin: { die: 'd10', saves: ['wis', 'cha'], choose: 2, spellAbility: 'cha', skills: ['athletics', 'insight', 'intimidation', 'medicine', 'persuasion', 'religion'] },
+  Ranger: { die: 'd10', saves: ['str', 'dex'], choose: 3, spellAbility: 'wis', skills: ['animal-handling', 'athletics', 'insight', 'investigation', 'nature', 'perception', 'stealth', 'survival'] },
+  Rogue: { die: 'd8', saves: ['dex', 'int'], choose: 4, skills: ['acrobatics', 'athletics', 'deception', 'insight', 'intimidation', 'investigation', 'perception', 'performance', 'persuasion', 'sleight-of-hand', 'stealth'] },
+  Sorcerer: { die: 'd6', saves: ['con', 'cha'], choose: 2, spellAbility: 'cha', skills: ['arcana', 'deception', 'insight', 'intimidation', 'persuasion', 'religion'] },
+  Warlock: { die: 'd8', saves: ['wis', 'cha'], choose: 2, spellAbility: 'cha', skills: ['arcana', 'deception', 'history', 'intimidation', 'investigation', 'nature', 'religion'] },
+  Wizard: { die: 'd6', saves: ['int', 'wis'], choose: 2, spellAbility: 'int', skills: ['arcana', 'history', 'insight', 'investigation', 'medicine', 'religion'] },
+};
+
+const BUILDER_STEPS = ['Class & level', 'Ability scores', 'Skills', 'Kit', 'Review'];
+
+const builderOverlay = document.createElement('div');
+builderOverlay.className = 'history-overlay builder-overlay';
+builderOverlay.hidden = true;
+document.body.append(builderOverlay);
+
+let builderDraft = null;
+let builderFocus = '';
+
+function classBuild(className) {
+  return CLASS_BUILD[String(className || '').trim()]
+    || { die: 'd10', saves: [], choose: 2, skills: SKILLS.map((skill) => skill.key) };
+}
+
+/** Level 1 takes the full hit die; later levels take the average, both plus CON. */
+function builderMaxHp(die, conModifier, level) {
+  const con = Math.round(num(conModifier));
+  const levels = clamp(num(level, 1), 1, 20);
+  return Math.max(1, hitDieFaces(die) + con) + (levels - 1) * Math.max(1, hitDieAverage(die) + con);
+}
+
+/** Reads an armour AC string: '14', '11 + Dex', '12 + Dex (max 2)'. */
+function armorClassValue(ac, dexModifier) {
+  const text = String(ac || '');
+  const match = text.match(/\d+/);
+  const dex = num(dexModifier);
+  if (!match) return 10 + dex;
+  const base = Number(match[0]);
+  if (!/dex/i.test(text)) return base;
+  const cap = text.match(/max\s*(\d+)/i);
+  return base + (cap ? Math.min(dex, Number(cap[1])) : dex);
+}
+
+/** Body armour is the best single piece; shields stack on top; no armour is 10 + Dex. */
+function armorClassFor(armor, dexModifier) {
+  const items = (armor || []).filter((item) => item && String(item.ac || '').trim() !== '');
+  const isShield = (item) => /shield/i.test(`${item.category || ''} ${item.name || ''}`);
+  const shields = items.filter(isShield);
+  const worn = items.filter((item) => !isShield(item));
+  const base = worn.length
+    ? Math.max(...worn.map((item) => armorClassValue(item.ac, dexModifier)))
+    : 10 + num(dexModifier);
+  const shieldBonus = shields.reduce((sum, item) => sum + num(String(item.ac).replace(/[^0-9]/g, '')), 0);
+  return base + shieldBonus;
+}
+
+/** The attack modifier a draft's scores give a weapon, before proficiency or magic. */
+function weaponModFor(scores, weapon) {
+  const str = abilityMod(scores && scores.str);
+  const dex = abilityMod(scores && scores.dex);
+  if (weapon.range === 'Ranged') return dex;
+  if ((weapon.props || []).includes('Finesse')) return Math.max(str, dex);
+  return str;
+}
+
+function weaponDamageFor(scores, weapon, magic) {
+  if (!weapon.dmg) return 'No damage';
+  const type = String(weapon.dtype || '').toLowerCase();
+  return `${weapon.dmg}${fmt(weaponModFor(scores, weapon) + num(magic))}${type ? ` ${type}` : ''}`;
+}
+
+function builderData() {
+  const edition = builderDraft ? builderDraft.ruleset : rulesetKey();
+  return (window.SRD && window.SRD[edition]) || null;
+}
+
+function builderDraftSheet() {
+  return {
+    step: 0,
+    name: state.meta.name === 'New Adventurer' ? '' : String(state.meta.name || ''),
+    className: CLASS_BUILD[state.meta.className] ? state.meta.className : 'Fighter',
+    level: 1,
+    race: state.meta.race || '',
+    ruleset: rulesetKey(),
+    abilities: { method: 'pointbuy', scores: buildDraftFor('pointbuy', state.abilities) },
+    skills: {},
+    attacks: [],
+    inventory: [],
+    armor: [],
+    spells: [],
+    features: [],
+    featureKey: '',
+    wq: '',
+    gq: '',
+    sq: '',
+    sl: 'all',
+  };
+}
+
+/* ----------------------------- steps ----------------------------- */
+
+function builderCharacterStep(draft) {
+  const info = classBuild(draft.className);
+  const con = abilityMod(draft.abilities.scores.con);
+  return `
+    <div class="builder-fields">
+      <label class="field"><span class="label">Character name</span>
+        <input type="text" data-builder-field="name" value="${esc(draft.name)}" placeholder="Name your adventurer" aria-label="Character name">
+      </label>
+      <label class="field"><span class="label">Race or species</span>
+        <input type="text" data-builder-field="race" value="${esc(draft.race)}" placeholder="Free text" aria-label="Race or species">
+      </label>
+      <label class="field"><span class="label">Level</span>
+        <input type="number" min="1" max="20" step="1" data-builder-field="level" value="${esc(draft.level)}" aria-label="Level">
+      </label>
+      <label class="field"><span class="label">Rules</span>
+        <select data-builder-field="ruleset" aria-label="Rules edition">
+          ${Object.entries(RULESETS).map(([value, ruleset]) => `<option value="${value}" ${draft.ruleset === value ? 'selected' : ''}>${ruleset.label}</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    <section class="builder-section">
+      <h3>Class</h3>
+      <div class="builder-classes">
+        ${SRD_CLASSES.map((name) => `<button type="button" class="chip ${draft.className === name ? 'active' : ''}"
+          data-builder-class="${name}" aria-pressed="${draft.className === name}">${name}</button>`).join('')}
+      </div>
+      <p class="hint">${esc(draft.className)} · ${esc(info.die)} hit die · ${info.saves.length ? `saves ${info.saves.map((key) => key.toUpperCase()).join(' and ')}` : 'no SRD saves'} · ${info.choose} skills · ${info.spellAbility ? `${info.spellAbility.toUpperCase()} spellcasting` : 'no SRD spell list'}</p>
+    </section>
+    <section class="builder-section">
+      <h3>At a glance</h3>
+      <div class="builder-summary-list">
+        <div class="builder-summary-row"><span>Hit points</span><strong>${builderMaxHp(info.die, con, draft.level)}</strong></div>
+        <div class="builder-summary-row"><span>Proficiency bonus</span><strong>${fmt(profBonus(draft.level))}</strong></div>
+        <div class="builder-summary-row"><span>Hit dice</span><strong>${clamp(num(draft.level, 1), 1, 20)}${esc(info.die)}</strong></div>
+      </div>
+      <p class="hint">Races, backgrounds and subclasses are not in the bundled SRD, so they are free text here — add their features on the sheet as homebrew.</p>
+    </section>`;
+}
+
+function builderAbilitiesStep(draft) {
+  return `
+    <div class="build-methods" role="group" aria-label="Score generation method">
+      ${BUILD_METHODS.map((method) => `<button type="button" class="chip ${draft.abilities.method === method.id ? 'active' : ''}"
+        data-build-action="method" data-method="${method.id}" aria-pressed="${draft.abilities.method === method.id}">${method.label}</button>`).join('')}
+    </div>
+    <p class="hint build-summary ${buildOverBudget(draft.abilities) ? 'is-over' : ''}" id="build-summary">${esc(buildSummary(draft.abilities))}</p>
+    <div class="build-rows">${ABILITIES.map((ability) => buildRow(ability, draft.abilities)).join('')}</div>
+    <p class="hint" id="build-error">${buildValid(draft.abilities) ? '' : esc(buildError(draft.abilities))}</p>
+    <p class="hint">Racial bonuses are not added for you — type them over a score afterwards.</p>`;
+}
+
+function builderSkillsStep(draft) {
+  const info = classBuild(draft.className);
+  const classSkills = SKILLS.filter((skill) => info.skills.includes(skill.key));
+  const otherSkills = SKILLS.filter((skill) => !info.skills.includes(skill.key));
+  const chosen = classSkills.filter((skill) => draft.skills[skill.key]).length;
+  const row = (skill) => {
+    const on = Boolean(draft.skills[skill.key]);
+    const ability = ABILITIES.find((entry) => entry.key === skill.ability);
+    const bonus = abilityMod(draft.abilities.scores[skill.ability]) + (on ? profBonus(draft.level) : 0);
+    return `<button type="button" class="builder-skill ${on ? 'on' : ''}" data-builder-skill="${skill.key}" aria-pressed="${on}">
+      <span>${esc(skill.label)}<small>${ability ? ability.short : ''}</small></span>
+      <strong>${on ? '●' : '○'} ${fmt(bonus)}</strong>
+    </button>`;
+  };
+  return `
+    <p class="hint">${esc(draft.className)} chooses ${info.choose} skills. Pick ${info.choose}; extra picks are allowed for a background or homebrew and are counted separately.</p>
+    <div class="builder-skills">${classSkills.map(row).join('')}</div>
+    <p class="hint">${chosen} of ${info.choose} class skills chosen${chosen > info.choose ? ` · ${chosen - info.choose} extra` : ''}</p>
+    <details class="builder-other">
+      <summary>Other skills</summary>
+      <div class="builder-skills">${otherSkills.map(row).join('')}</div>
+    </details>`;
+}
+
+function builderPickRow(kind, name, title, detail, available, magic) {
+  return `<div class="builder-pick">
+    <span class="builder-pick-name"><strong>${esc(title)}</strong><small>${esc(detail)}</small></span>
+    ${kind === 'weapon' ? `<label class="builder-magic" title="Magic bonus — +1 for a +1 sword">+<input type="number" min="0" max="10" step="1" data-builder-magic="weapon" value="${esc(magic || 0)}" aria-label="Magic bonus for ${esc(title)}"></label>` : ''}
+    <button type="button" class="btn small" data-builder-${available ? 'add' : 'remove'}="${kind}" data-name="${esc(name)}">${available ? 'Add' : 'Remove'}</button>
+  </div>`;
+}
+
+function builderWeaponPicks(draft, data) {
+  if (!data) return '<p class="hint">SRD data is still loading…</p>';
+  const query = String(draft.wq || '').trim().toLowerCase();
+  const weapons = data.weapons.filter((weapon) => !query || weapon.name.toLowerCase().includes(query));
+  if (!weapons.length) return '<p class="hint">No weapon matches that search.</p>';
+  return weapons.slice(0, 40).map((weapon) => {
+    const added = draft.attacks.some((attack) => attack.srd === weapon.name);
+    return builderPickRow('weapon', weapon.name, weapon.name, `${weapon.dmg || '—'} ${String(weapon.dtype || '').toLowerCase()} · ${weapon.category || ''}`, !added);
+  }).join('');
+}
+
+function builderWeaponSection(draft, data) {
+  return `
+    <section class="builder-section">
+      <h3>Weapons <span class="builder-count">${draft.attacks.length} added</span></h3>
+      <input type="search" class="builder-search" data-builder-field="wq" value="${esc(draft.wq)}" placeholder="Search weapons" aria-label="Search weapons">
+      <div class="builder-picks" data-builder-list="wq">${builderWeaponPicks(draft, data)}</div>
+      <p class="hint">Set the magic bonus before adding a +1 sword — it is rolled with the attack and the damage.</p>
+    </section>`;
+}
+
+function builderArmorSection(draft, data) {
+  const armor = data ? data.armor : [];
+  const ac = armorClassFor(draft.armor, abilityMod(draft.abilities.scores.dex));
+  return `
+    <section class="builder-section">
+      <h3>Armour &amp; shields <span class="builder-count">AC ${ac}</span></h3>
+      <div class="builder-picks">
+        ${armor.length ? armor.map((item) => {
+    const added = draft.armor.some((worn) => worn.name === item.name);
+    return builderPickRow('armor', item.name, item.name, `${item.ac} · ${item.category || ''}`, !added);
+  }).join('') : '<p class="hint">SRD data is still loading…</p>'}
+      </div>
+    </section>`;
+}
+
+function builderGearPicks(draft, data) {
+  if (!data) return '<p class="hint">SRD data is still loading…</p>';
+  const query = String(draft.gq || '').trim().toLowerCase();
+  const gear = data.gear.filter((item) => !query || item.name.toLowerCase().includes(query));
+  if (!gear.length) return '<p class="hint">No gear matches that search.</p>';
+  const rows = gear.slice(0, 40).map((item) => {
+    const added = draft.inventory.some((entry) => entry.name === item.name);
+    return builderPickRow('gear', item.name, item.name, `${item.category || ''} · ${formatCost(item.cost)}`, !added);
+  }).join('');
+  return `${rows}${gear.length > 40 ? `<p class="hint">Showing 40 of ${gear.length} — narrow the search.</p>` : ''}`;
+}
+
+function builderGearSection(draft, data) {
+  return `
+    <section class="builder-section">
+      <h3>Gear <span class="builder-count">${draft.inventory.length} items</span></h3>
+      <input type="search" class="builder-search" data-builder-field="gq" value="${esc(draft.gq)}" placeholder="Search gear — rope, torch, rations" aria-label="Search gear">
+      <div class="builder-picks" data-builder-list="gq">${builderGearPicks(draft, data)}</div>
+    </section>`;
+}
+
+function builderSpellPicks(draft, data) {
+  if (!data) return '<p class="hint">SRD data is still loading…</p>';
+  const query = String(draft.sq || '').trim().toLowerCase();
+  const level = String(draft.sl === undefined ? 'all' : draft.sl);
+  const spells = data.spells.filter((spell) => {
+    const forClass = (spell.classes || []).some((name) => String(name).toLowerCase() === String(draft.className).toLowerCase());
+    const byLevel = level === 'all' || num(spell.level) === num(level);
+    return forClass && byLevel && (!query || spell.name.toLowerCase().includes(query));
+  });
+  if (!spells.length) return '<p class="hint">No spells match that filter.</p>';
+  const shown = spells.slice(0, 40);
+  const rows = shown.map((spell) => {
+    const added = draft.spells.some((known) => known.name === spell.name);
+    return builderPickRow('spell', spell.name, spell.name, `${num(spell.level) === 0 ? 'Cantrip' : `Level ${num(spell.level)}`} · ${spell.school || ''}`, !added);
+  }).join('');
+  return `${rows}${spells.length > shown.length ? `<p class="hint">Showing ${shown.length} of ${spells.length} — narrow the filter.</p>` : ''}`;
+}
+
+function builderSpellSection(draft, data) {
+  const level = String(draft.sl === undefined ? 'all' : draft.sl);
+  return `
+    <section class="builder-section">
+      <h3>Spells <span class="builder-count">${draft.spells.length} known</span></h3>
+      <div class="builder-search-row">
+        <input type="search" class="builder-search" data-builder-field="sq" value="${esc(draft.sq)}" placeholder="Search ${esc(draft.className)} spells" aria-label="Search spells">
+        <select data-builder-field="sl" aria-label="Spell level">
+          <option value="all" ${level === 'all' ? 'selected' : ''}>All levels</option>
+          <option value="0" ${level === '0' ? 'selected' : ''}>Cantrips</option>
+          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => `<option value="${number}" ${level === String(number) ? 'selected' : ''}>Level ${number}</option>`).join('')}
+        </select>
+      </div>
+      <div class="builder-picks" data-builder-list="sq">${builderSpellPicks(draft, data)}</div>
+    </section>`;
+}
+
+function builderFeatureSection(draft) {
+  const on = draft.features.filter((entry) => entry.on).length;
+  return `
+    <section class="builder-section">
+      <h3>Features <span class="builder-count" data-builder-feature-count>${on} of ${draft.features.length}</span></h3>
+      ${draft.features.length ? `<div class="builder-picks">${draft.features.map((entry, index) => `
+        <label class="builder-pick builder-feature">
+          <input type="checkbox" data-builder-feature="${index}" ${entry.on ? 'checked' : ''} aria-label="${esc(entry.feature.name)}">
+          <span class="builder-pick-name"><strong>${esc(entry.feature.name)}</strong><small>Level ${num(entry.feature.level)} · ${esc(String(entry.feature.desc || '').slice(0, 120))}${String(entry.feature.desc || '').length > 120 ? '…' : ''}</small></span>
+        </label>`).join('')}</div>`
+    : '<p class="hint">No class features at or below this level in the SRD.</p>'}
+      <p class="hint">Subclass features sit in this list too — untick any you have not taken.</p>
+    </section>`;
+}
+
+function builderKitStep(draft) {
+  const data = builderData();
+  const key = `${draft.className}|${draft.level}|${draft.ruleset}`;
+  if (draft.featureKey !== key) {
+    draft.featureKey = key;
+    draft.features = data
+      ? classFeaturesUpTo(data.features, draft.className, draft.level).map((feature) => ({ feature, on: true }))
+      : [];
+  }
+  const info = classBuild(draft.className);
+  return `
+    ${builderWeaponSection(draft, data)}
+    ${builderArmorSection(draft, data)}
+    ${builderGearSection(draft, data)}
+    ${info.spellAbility
+    ? builderSpellSection(draft, data)
+    : `<section class="builder-section"><h3>Spells</h3><p class="hint">The SRD gives ${esc(draft.className)} no spell list.</p></section>`}
+    ${builderFeatureSection(draft)}
+    <p class="hint">Anything the SRD does not list — a homebrew weapon, item or feature — can be typed on the sheet after creation.</p>`;
+}
+
+function builderReviewStep(draft) {
+  const info = classBuild(draft.className);
+  const scores = draft.abilities.scores;
+  const hp = builderMaxHp(info.die, abilityMod(scores.con), draft.level);
+  const ac = armorClassFor(draft.armor, abilityMod(scores.dex));
+  const skills = SKILLS.filter((skill) => draft.skills[skill.key]).map((skill) => skill.label);
+  const features = draft.features.filter((entry) => entry.on);
+  const row = (label, value) => `<div class="builder-summary-row"><span>${label}</span><strong>${value}</strong></div>`;
+  return `
+    <div class="builder-summary-list">
+      ${row('Name', esc(draft.name || 'New Adventurer'))}
+      ${row('Class &amp; level', `${esc(draft.className)} ${clamp(num(draft.level, 1), 1, 20)}`)}
+      ${row('Race', esc(draft.race || '—'))}
+      ${row('Scores', ABILITIES.map((ability) => `${ability.short} ${num(scores[ability.key])} (${fmt(abilityMod(scores[ability.key]))})`).join(' · '))}
+      ${row('Hit points', String(hp))}
+      ${row('Armour Class', String(ac))}
+      ${row('Proficiency', fmt(profBonus(draft.level)))}
+      ${row('Skills', skills.length ? esc(skills.join(', ')) : '—')}
+      ${row('Attacks', draft.attacks.length ? esc(draft.attacks.map((attack) => `${attack.name} ${fmt(attackTotal(attack))}`).join(' · ')) : '—')}
+      ${row('Features', String(features.length))}
+      ${row('Spells', String(draft.spells.length))}
+    </div>
+    <p class="hint">Hit points are the full hit die at level 1 and the average after that. Spell slots are not computed — the SRD data has no class progression tables — so set them on the sheet. Creating replaces the current sheet, which is kept under History.</p>`;
+}
+
+/* ----------------------------- render ----------------------------- */
+
+function renderBuilder() {
+  if (!builderDraft) {
+    builderOverlay.innerHTML = '';
+    return;
+  }
+  const draft = builderDraft;
+  const step = clamp(num(draft.step), 0, BUILDER_STEPS.length - 1);
+  const canNext = step !== 1 || buildValid(draft.abilities);
+  const scrollTop = builderOverlay.querySelector('.builder-body')?.scrollTop || 0;
+  const steps = [builderCharacterStep, builderAbilitiesStep, builderSkillsStep, builderKitStep, builderReviewStep];
+  builderOverlay.innerHTML = `
+    <div class="history-panel builder-panel" role="dialog" aria-modal="true" aria-labelledby="builder-title">
+      <div class="builder-head">
+        <div>
+          <p class="builder-step-label">Step ${step + 1} of ${BUILDER_STEPS.length}</p>
+          <h2 id="builder-title">${esc(BUILDER_STEPS[step])}</h2>
+        </div>
+        <button type="button" class="icon-btn" data-builder-action="close" aria-label="Close builder">×</button>
+      </div>
+      <ol class="builder-progress">
+        ${BUILDER_STEPS.map((label, index) => `<li class="${index <= step ? 'on' : ''}" title="${esc(label)}"></li>`).join('')}
+      </ol>
+      <div class="builder-body">${steps[step](draft)}</div>
+      <div class="levelup-foot">
+        <button type="button" class="btn small" data-builder-action="close">Cancel</button>
+        ${step > 0 ? '<button type="button" class="btn small" data-builder-action="back">Back</button>' : ''}
+        ${step < BUILDER_STEPS.length - 1
+    ? `<button type="button" class="btn primary" data-builder-action="next" ${canNext ? '' : 'disabled'}>Next</button>`
+    : `<button type="button" class="btn primary" data-builder-action="create" ${canNext ? '' : 'disabled'}>Create character</button>`}
+      </div>
+    </div>`;
+  const body = builderOverlay.querySelector('.builder-body');
+  if (body) body.scrollTop = scrollTop;
+  if (builderFocus) {
+    const target = builderOverlay.querySelector(builderFocus);
+    if (target) {
+      target.focus();
+      if (typeof target.value === 'string' && target.setSelectionRange) {
+        const end = target.value.length;
+        try { target.setSelectionRange(end, end); } catch (error) { /* not a text field */ }
+      }
+    }
+  }
+}
+
+/* ----------------------------- actions ----------------------------- */
+
+function openBuilder() {
+  builderDraft = builderDraftSheet();
+  builderFocus = '';
+  renderBuilder();
+  builderOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  loadSrdData(builderDraft.ruleset).then(() => {
+    if (!builderDraft) return;
+    builderDraft.featureKey = '';
+    renderBuilder();
+  }).catch(() => {});
+}
+
+function closeBuilder() {
+  if (builderOverlay.hidden) return;
+  builderOverlay.hidden = true;
+  document.body.style.overflow = '';
+  builderDraft = null;
+  builderFocus = '';
+  const trigger = document.querySelector('[data-action="build-character"]');
+  if (trigger) trigger.focus();
+}
+
+function builderGo(delta) {
+  if (!builderDraft) return;
+  builderDraft.step = clamp(num(builderDraft.step) + delta, 0, BUILDER_STEPS.length - 1);
+  builderFocus = '';
+  renderBuilder();
+}
+
+function builderSetClass(name) {
+  if (!builderDraft || !CLASS_BUILD[name] || builderDraft.className === name) return;
+  builderDraft.className = name;
+  builderDraft.featureKey = '';
+  builderDraft.skills = {};
+  builderDraft.spells = [];
+  builderFocus = `[data-builder-class="${name}"]`;
+  renderBuilder();
+}
+
+function builderSwitchMethod(method) {
+  if (!builderDraft || builderDraft.abilities.method === method) return;
+  if (!BUILD_METHODS.some((entry) => entry.id === method)) return;
+  builderDraft.abilities.method = method;
+  builderDraft.abilities.scores = buildDraftFor(method, builderDraft.abilities.scores);
+  builderFocus = `[data-build-action="method"][data-method="${method}"]`;
+  renderBuilder();
+}
+
+function builderToggleSkill(key) {
+  if (!builderDraft || !SKILLS.some((skill) => skill.key === key)) return;
+  builderDraft.skills[key] = builderDraft.skills[key] ? 0 : 1;
+  builderFocus = `[data-builder-skill="${key}"]`;
+  renderBuilder();
+}
+
+function builderAdd(kind, name, magic) {
+  const draft = builderDraft;
+  const data = builderData();
+  if (!draft || !data) return;
+  if (kind === 'weapon') {
+    const weapon = data.weapons.find((item) => item.name === name);
+    if (!weapon || draft.attacks.some((attack) => attack.srd === weapon.name)) return;
+    const bonus = weaponModFor(draft.abilities.scores, weapon) + profBonus(draft.level);
+    const magicBonus = clamp(Math.round(num(magic)), 0, 10);
+    draft.attacks.push({
+      id: uid(),
+      name: magicBonus ? `${weapon.name} +${magicBonus}` : weapon.name,
+      bonus: fmt(bonus),
+      magic: magicBonus,
+      damage: weaponDamageFor(draft.abilities.scores, weapon, magicBonus),
+      srd: weapon.name,
+    });
+    builderFocus = '[data-builder-field="wq"]';
+  } else if (kind === 'armor') {
+    const item = data.armor.find((entry) => entry.name === name);
+    if (!item || draft.armor.some((worn) => worn.name === item.name)) return;
+    const id = uid();
+    draft.armor.push({ id, name: item.name, category: item.category, ac: item.ac });
+    draft.inventory.push({ id, name: item.name, qty: 1, weight: num(item.weight) });
+  } else if (kind === 'gear') {
+    const item = data.gear.find((entry) => entry.name === name);
+    if (!item || draft.inventory.some((entry) => entry.name === item.name)) return;
+    draft.inventory.push({ id: uid(), name: item.name, qty: Math.max(1, num(item.qty, 1) || 1), weight: num(item.weight) });
+    builderFocus = '[data-builder-field="gq"]';
+  } else if (kind === 'spell') {
+    const spell = data.spells.find((entry) => entry.name === name);
+    if (!spell || draft.spells.some((known) => known.name === spell.name)) return;
+    draft.spells.push({ id: uid(), name: spell.name, level: num(spell.level), prepared: true, srd: spell.name });
+    builderFocus = '[data-builder-field="sq"]';
+  }
+  renderBuilder();
+}
+
+function builderRemove(kind, name) {
+  const draft = builderDraft;
+  if (!draft) return;
+  if (kind === 'weapon') draft.attacks = draft.attacks.filter((attack) => attack.srd !== name);
+  else if (kind === 'armor') {
+    draft.armor = draft.armor.filter((item) => item.name !== name);
+    draft.inventory = draft.inventory.filter((item) => item.name !== name);
+  } else if (kind === 'gear') {
+    const index = draft.inventory.findIndex((item) => item.name === name);
+    if (index !== -1) draft.inventory.splice(index, 1);
+  } else if (kind === 'spell') {
+    draft.spells = draft.spells.filter((spell) => spell.name !== name);
+  }
+  renderBuilder();
+}
+
+function builderSearchRefresh(key) {
+  if (!builderDraft) return;
+  const data = builderData();
+  const container = builderOverlay.querySelector(`[data-builder-list="${key}"]`);
+  if (!container || !data) return;
+  if (key === 'wq') container.innerHTML = builderWeaponPicks(builderDraft, data);
+  else if (key === 'gq') container.innerHTML = builderGearPicks(builderDraft, data);
+  else if (key === 'sq') container.innerHTML = builderSpellPicks(builderDraft, data);
+}
+
+function updateBuilderStatus() {
+  if (!builderDraft) return;
+  const draft = builderDraft.abilities;
+  const valid = buildValid(draft);
+  const summary = builderOverlay.querySelector('#build-summary');
+  if (summary) {
+    summary.textContent = buildSummary(draft);
+    summary.classList.toggle('is-over', buildOverBudget(draft));
+  }
+  const error = builderOverlay.querySelector('#build-error');
+  if (error) error.textContent = valid ? '' : buildError(draft);
+  const next = builderOverlay.querySelector('[data-builder-action="next"]');
+  if (next) next.disabled = !valid;
+  ABILITIES.forEach((ability) => {
+    const node = builderOverlay.querySelector(`[data-build-mod="${ability.key}"]`);
+    if (node) node.textContent = fmt(abilityMod(num(draft.scores[ability.key])));
+  });
+}
+
+function applyBuilder() {
+  const draft = builderDraft;
+  if (!draft) return;
+  if (!buildValid(draft.abilities)) {
+    toast('Fix the ability scores', buildError(draft.abilities));
+    return;
+  }
+  const info = classBuild(draft.className);
+  const scores = {};
+  ABILITIES.forEach((ability) => {
+    scores[ability.key] = clamp(num(draft.abilities.scores[ability.key], 10), 1, 30);
+  });
+  const hp = builderMaxHp(info.die, abilityMod(scores.con), draft.level);
+  const name = draft.name.trim() || 'New Adventurer';
+  const confirmed = window.confirm(`Create ${name} — ${draft.className} ${clamp(num(draft.level, 1), 1, 20)}?\n\nThe current sheet is kept under History.`);
+  if (!confirmed) return;
+
+  const sheet = defaultState();
+  sheet.meta.name = name;
+  sheet.meta.className = draft.className;
+  sheet.meta.level = clamp(num(draft.level, 1), 1, 20);
+  sheet.meta.race = draft.race;
+  sheet.meta.ruleset = RULESETS[draft.ruleset] ? draft.ruleset : '2014';
+  sheet.abilities = scores;
+  ABILITIES.forEach((ability) => {
+    sheet.saveProfs[ability.key] = info.saves.includes(ability.key);
+  });
+  SKILLS.forEach((skill) => {
+    sheet.skillProfs[skill.key] = draft.skills[skill.key] ? 1 : 0;
+  });
+  sheet.combat.hitDie = info.die;
+  sheet.combat.hitDiceTotal = clamp(num(draft.level, 1), 1, 20);
+  sheet.combat.maxHp = hp;
+  sheet.combat.curHp = hp;
+  sheet.combat.ac = armorClassFor(draft.armor, abilityMod(scores.dex));
+  sheet.attacks = draft.attacks.map((attack) => ({ ...attack }));
+  sheet.inventory = draft.inventory.map((item) => ({ ...item }));
+  sheet.spellcasting.ability = info.spellAbility || 'int';
+  sheet.spellcasting.spells = draft.spells.map((spell) => ({ ...spell }));
+  sheet.features = draft.features.filter((entry) => entry.on).map((entry) => ({
+    id: uid(),
+    name: entry.feature.name,
+    notes: [`${entry.feature.className} ${entry.feature.level}`.trim(), entry.feature.desc].filter(Boolean).join(' · '),
+    srd: entry.feature.name,
+  }));
+
+  pushRestorePoint('Before character build', state);
+  lastEditAt = Date.now();
+  state = sheet;
+  rolls = [];
+  commit();
+  closeBuilder();
+  toast(`${name} created`, `${sheet.meta.className} ${sheet.meta.level} · ${hp} HP · ${sheet.attacks.length} attack${sheet.attacks.length === 1 ? '' : 's'}`);
+}
+
+/* ----------------------------- events ----------------------------- */
+
+builderOverlay.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-builder-action], [data-builder-class], [data-builder-skill], [data-builder-add], [data-builder-remove], [data-build-action]');
+  if (!button) {
+    if (event.target === builderOverlay) closeBuilder();
+    return;
+  }
+  const draft = builderDraft;
+  if (!draft) return;
+
+  if (button.dataset.builderAction === 'close') closeBuilder();
+  else if (button.dataset.builderAction === 'back') builderGo(-1);
+  else if (button.dataset.builderAction === 'next') {
+    if (draft.step === 1 && !buildValid(draft.abilities)) return;
+    builderGo(1);
+  } else if (button.dataset.builderAction === 'create') applyBuilder();
+  else if (button.dataset.builderClass) builderSetClass(button.dataset.builderClass);
+  else if (button.dataset.builderSkill) builderToggleSkill(button.dataset.builderSkill);
+  else if (button.dataset.builderAdd) {
+    const row = button.closest('.builder-pick');
+    const magic = row ? row.querySelector('[data-builder-magic]') : null;
+    builderAdd(button.dataset.builderAdd, button.dataset.name, magic ? num(magic.value) : 0);
+  } else if (button.dataset.builderRemove) builderRemove(button.dataset.builderRemove, button.dataset.name);
+  else if (button.dataset.buildAction === 'method' && draft.step === 1) builderSwitchMethod(button.dataset.method);
+  else if (button.dataset.buildAction === 'step' && draft.step === 1) {
+    const ability = button.dataset.ability;
+    const delta = num(button.dataset.delta);
+    draft.abilities.scores[ability] = clamp(num(draft.abilities.scores[ability]) + delta, POINT_BUY_MIN, POINT_BUY_MAX);
+    builderFocus = `[data-build-action="step"][data-ability="${ability}"][data-delta="${delta}"]`;
+    renderBuilder();
+  }
+});
+
+builderOverlay.addEventListener('input', (event) => {
+  const draft = builderDraft;
+  if (!draft) return;
+  const field = event.target.closest('[data-builder-field]');
+  if (field) {
+    const key = field.dataset.builderField;
+    if (key === 'name' || key === 'race') {
+      draft[key] = field.value;
+      return;
+    }
+    if (key === 'wq' || key === 'gq' || key === 'sq' || key === 'sl') {
+      draft[key] = field.value;
+      // Only the results list is rebuilt: replacing the field mid-typing would
+      // drop focus and could swallow the characters still being typed.
+      builderSearchRefresh(key === 'sl' ? 'sq' : key);
+      return;
+    }
+    if (key === 'level') {
+      draft.level = clamp(Math.round(num(field.value, 1)), 1, 20);
+      draft.featureKey = '';
+      builderFocus = '[data-builder-field="level"]';
+      renderBuilder();
+      return;
+    }
+    if (key === 'ruleset') {
+      draft.ruleset = field.value;
+      draft.featureKey = '';
+      builderFocus = '[data-builder-field="ruleset"]';
+      renderBuilder();
+      loadSrdData(draft.ruleset).then(() => {
+        if (!builderDraft || builderDraft.ruleset !== field.value) return;
+        builderDraft.featureKey = '';
+        renderBuilder();
+      }).catch(() => {});
+      return;
+    }
+  }
+  const ability = event.target.closest('[data-build-ability]');
+  if (ability && draft.step === 1 && draft.abilities.method === 'manual') {
+    const key = ability.dataset.buildAbility;
+    draft.abilities.scores[key] = ability.value === '' ? '' : num(ability.value);
+    updateBuilderStatus();
+  }
+});
+
+builderOverlay.addEventListener('change', (event) => {
+  const draft = builderDraft;
+  if (!draft) return;
+  const ability = event.target.closest('[data-build-ability]');
+  if (ability && draft.step === 1 && draft.abilities.method === 'array') {
+    const key = ability.dataset.buildAbility;
+    draft.abilities.scores[key] = ability.value === '' ? '' : num(ability.value);
+    builderFocus = `[data-build-ability="${key}"]`;
+    renderBuilder();
+    return;
+  }
+  const feature = event.target.closest('[data-builder-feature]');
+  if (feature) {
+    const index = num(feature.dataset.builderFeature);
+    if (draft.features[index]) draft.features[index].on = feature.checked;
+    const count = builderOverlay.querySelector('[data-builder-feature-count]');
+    if (count) count.textContent = `${draft.features.filter((entry) => entry.on).length} of ${draft.features.length}`;
+  }
+});
+
+/* ------------------------------------------------------------------ */
 /* Levelling up                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -2069,6 +2792,7 @@ function renderIdentity(pb) {
           </label>
         </div>
         <div class="identity-actions">
+          <button type="button" class="btn small" data-action="build-character" title="Build a character from the SRD">Build character</button>
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
         <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
@@ -2344,12 +3068,19 @@ function renderAttacks() {
         <div class="attack-row${attack.srd ? ' is-srd' : ''}">
           <input type="text" data-list="attacks" data-id="${attack.id}" data-field="name"
             data-focus-key="attack-${attack.id}-name" value="${esc(attack.name)}" placeholder="Name" aria-label="Attack name">
-          <input type="text" data-list="attacks" data-id="${attack.id}" data-field="bonus"
-            data-focus-key="attack-${attack.id}-bonus" value="${esc(attack.bonus)}" placeholder="+0" aria-label="Attack bonus">
+          <div class="attack-bonus">
+            <input type="text" data-list="attacks" data-id="${attack.id}" data-field="bonus"
+              data-focus-key="attack-${attack.id}-bonus" value="${esc(attack.bonus)}" placeholder="+0" aria-label="Attack bonus">
+            <label class="magic-field" title="Magic bonus — +1 for a +1 sword">
+              <span aria-hidden="true">+</span>
+              <input type="number" min="0" max="10" step="1" data-list="attacks" data-id="${attack.id}" data-field="magic"
+                data-focus-key="attack-${attack.id}-magic" value="${num(attack.magic)}" aria-label="Magic bonus for ${esc(attack.name || 'attack')}">
+            </label>
+          </div>
           <input type="text" class="damage-input" data-list="attacks" data-id="${attack.id}" data-field="damage"
             data-focus-key="attack-${attack.id}-damage" value="${esc(attack.damage)}" placeholder="1d8+2 slashing" aria-label="Damage">
           <div class="row-actions">
-            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack">d20</button>
+            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack (${fmt(attackTotal(attack))})">d20 ${fmt(attackTotal(attack))}</button>
             <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}" title="Roll damage">dmg</button>
             <button type="button" class="icon-btn" data-action="remove-row" data-list="attacks" data-id="${attack.id}" aria-label="Remove attack">×</button>
           </div>
@@ -2670,6 +3401,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'build-abilities':
       openBuild();
+      break;
+    case 'build-character':
+      openBuilder();
       break;
     case 'add-row':
       addRow(list);

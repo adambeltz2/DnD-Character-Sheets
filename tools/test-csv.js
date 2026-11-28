@@ -131,7 +131,7 @@ const SHEET = () => ({
     { id: 'i4', name: 'Rope (50 ft)', qty: 2, weight: 10 },
   ],
   attacks: [
-    { id: 'a1', name: 'Longsword', bonus: '+4', damage: '1d8+2 slashing' },
+    { id: 'a1', name: 'Longsword', bonus: '+4', magic: 2, damage: '1d8+2 slashing' },
     { id: 'a2', name: 'Dagger', bonus: '+7', damage: '1d4+4 piercing' },
   ],
   spellcasting: {
@@ -162,6 +162,7 @@ const roundTrip = (sheet, bom = false) => {
   eq('attack names survive', target.attacks.map((attack) => attack.name), ['Longsword', 'Dagger']);
   eq('attack bonuses survive', target.attacks.map((attack) => attack.bonus), ['+4', '+7']);
   eq('attack damage survives', target.attacks.map((attack) => attack.damage), ['1d8+2 slashing', '1d4+4 piercing']);
+  eq('magic bonuses survive', target.attacks.map((attack) => attack.magic), [2, 0]);
   eq('spell levels survive', target.spellcasting.spells.map((spell) => spell.level), [0, 1]);
   eq('prepared flags survive', target.spellcasting.spells.map((spell) => spell.prepared), [true, false]);
   ok('imported rows get ids', target.inventory.every((item) => typeof item.id === 'string' && item.id.length > 0));
@@ -284,7 +285,28 @@ const roundTrip = (sheet, bom = false) => {
   eq('"Y" counts as prepared', sheet.spellcasting.spells[1].prepared, true);
 }
 
-/* 11. Parsing itself: quotes, embedded newlines, blank lines. */
+/* 11. Magic weapon bonuses are a column, and a blank cell keeps the old value. */
+{
+  ok('Magic is an exported column', api.CSV_COLUMNS.includes('Magic'));
+  const sheet = EMPTY();
+  api.applyCsv(sheet, api.parseCsv([
+    'Type,Name,Attack Bonus,Magic,Damage',
+    'Attack,Longsword +1,+4,1,1d8+3 slashing',
+    'Attack,Overkill,+5,99,1d6',
+    'Attack,Plain,+2,,1d6',
+  ].join('\r\n')));
+  eq('magic imports as a number', sheet.attacks[0].magic, 1);
+  eq('magic clamps to the maximum', sheet.attacks[1].magic, 10);
+  eq('a blank magic cell means none', sheet.attacks[2].magic, 0);
+
+  api.applyCsv(sheet, api.parseCsv([
+    'Type,Name,Attack Bonus,Magic',
+    'Attack,Longsword +1,,',
+  ].join('\r\n')));
+  eq('a blank magic cell keeps the old bonus', sheet.attacks[0].magic, 1);
+}
+
+/* 12. Parsing itself: quotes, embedded newlines, blank lines. */
 {
   const rows = api.parseCsv('A,B\r\n"x, y","he said ""hi"""\r\n\r\n"multi\nline",2\r\n');
   eq('quoted comma', rows[1][0], 'x, y');

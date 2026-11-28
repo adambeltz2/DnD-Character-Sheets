@@ -74,7 +74,8 @@ function functionDeclaration(name) {
 }
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
-  'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY'];
+  'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
+  'CLASS_BUILD'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
@@ -82,6 +83,8 @@ const functions = [
   'classFeaturesUpTo', 'featureNameKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
+  'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
+  'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'classBuild',
 ];
 
 const code = [
@@ -89,13 +92,16 @@ const code = [
   ...functions.map((name) => functionDeclaration(name)),
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
-  '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize,',
+  '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
+  '  CLASS_BUILD,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
+  '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
+  '  armorClassFor, weaponModFor, weaponDamageFor, classBuild,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -516,6 +522,58 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
 }
 
 /* ---------------------------------------------------------------- */
+/* 9. Magic weapons and the character builder                        */
+/* ---------------------------------------------------------------- */
+
+{
+  eq('a plain attack has its typed bonus', api.attackTotal({ bonus: '+4' }), 4);
+  eq('magic adds to the typed bonus', api.attackTotal({ bonus: '+4', magic: 1 }), 5);
+  eq('a bare attack is zero', api.attackTotal({}), 0);
+  eq('magic alone still counts', api.attackTotal({ bonus: '', magic: 2 }), 2);
+  eq('a missing attack is zero', api.attackTotal(null), 0);
+  eq('a string magic bonus is read', api.attackTotal({ bonus: '+3', magic: '2' }), 5);
+
+  eq('magic bumps the damage modifier', api.withFlatBonus('1d8+2', 1), '1d8+3');
+  eq('magic adds a modifier when there is none', api.withFlatBonus('1d8', 1), '1d8+1');
+  eq('a penalty plus magic can cancel out', api.withFlatBonus('1d4-1', 1), '1d4');
+  eq('no magic leaves the formula alone', api.withFlatBonus('1d8+2', 0), '1d8+2');
+  eq('a non-formula is left alone', api.withFlatBonus('No damage', 1), 'No damage');
+  eq('multi-dice formulas keep their dice', api.withFlatBonus('2d6+3', 2), '2d6+5');
+
+  eq('a d10 fighter at level 1 has 12 HP with +2 CON', api.builderMaxHp('d10', 2, 1), 12);
+  eq('level 5 adds the average four times', api.builderMaxHp('d10', 2, 5), 44);
+  eq('a d6 at level 1 with -1 CON has 5', api.builderMaxHp('d6', -1, 1), 5);
+  eq('a deep CON penalty still gives 1 per level', api.builderMaxHp('d6', -9, 3), 3);
+  eq('level 0 still counts as level 1', api.builderMaxHp('d8', 0, 0), 8);
+
+  eq('light armour adds Dex', api.armorClassValue('11 + Dex', 2), 13);
+  eq('heavy armour ignores Dex', api.armorClassValue('16', 5), 16);
+  eq('medium armour caps Dex', api.armorClassValue('12 + Dex (max 2)', 4), 14);
+  eq('medium armour below the cap', api.armorClassValue('12 + Dex (max 2)', 1), 13);
+
+  eq('no armour is 10 + Dex', api.armorClassFor([], 3), 13);
+  eq('the best body armour wins', api.armorClassFor([{ name: 'Leather Armor', ac: '11 + Dex' }, { name: 'Plate Armor', ac: '18' }], 2), 18);
+  eq('a shield stacks on top', api.armorClassFor([{ name: 'Chain Mail', ac: '16' }, { name: 'Shield', category: 'Shield', ac: '2' }], 2), 18);
+  eq('a shield without armour still applies', api.armorClassFor([{ name: 'Shield', category: 'Shield', ac: '2' }], 1), 13);
+
+  const scores = { str: 16, dex: 12, con: 14, int: 10, wis: 10, cha: 8 };
+  eq('a longsword uses Strength', api.weaponModFor(scores, { range: 'Melee', props: [] }), 3);
+  eq('a longbow uses Dexterity', api.weaponModFor(scores, { range: 'Ranged', props: [] }), 1);
+  eq('finesse takes the better modifier', api.weaponModFor(scores, { range: 'Melee', props: ['Finesse'] }), 3);
+  eq('finesse follows a higher Dex', api.weaponModFor({ str: 16, dex: 18 }, { range: 'Melee', props: ['Finesse'] }), 4);
+  eq('damage includes the ability modifier', api.weaponDamageFor(scores, { dmg: '1d8', dtype: 'Slashing' }, 0), '1d8+3 slashing');
+  eq('damage includes the magic bonus', api.weaponDamageFor(scores, { dmg: '1d8', dtype: 'Slashing' }, 1), '1d8+4 slashing');
+  eq('a net deals no damage', api.weaponDamageFor(scores, { dmg: '', dtype: 'Bludgeoning' }, 1), 'No damage');
+
+  eq('the wizard is a d6 with INT and WIS saves', `${api.classBuild('Wizard').die} ${api.classBuild('Wizard').saves.join(',')}`, 'd6 int,wis');
+  eq('the rogue picks four skills', api.classBuild('Rogue').choose, 4);
+  eq('the bard can pick any skill', api.classBuild('Bard').skills.length, api.SKILLS.length);
+  eq('an unknown class falls back to a d10', api.classBuild('Homebrew').die, 'd10');
+  eq('only casters get a spell ability', `${Boolean(api.classBuild('Fighter').spellAbility)} ${api.classBuild('Cleric').spellAbility}`, 'false wis');
+  eq('every SRD class has a build entry', api.SKILLS.length > 0 && ['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk', 'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard'].every((name) => api.CLASS_BUILD[name] !== undefined), true);
+}
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -533,4 +591,5 @@ console.log('  2024 exhaustion −2 per level, 2014 exhaustion disadvantage by c
 console.log('  hit-die averages and per-level hit points, hit dice reconciled with level');
 console.log('  class features filtered by class and level, catch-up gaps collapsed by option group');
 console.log('  point-buy costs and budget, standard-array validity, builder drafts and prefills');
+console.log('  magic weapon bonuses in attacks and damage, builder HP, AC and weapon maths');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');

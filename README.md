@@ -48,11 +48,31 @@ Then open http://localhost:8000.
 - **Exhaustion is applied to those rolls**, not just tracked. 2024 charges −2 per level on d20 tests, so exhaustion 3 rolls skills and saves at −6; 2014 instead imposes disadvantage on ability checks from level 1 and on saving throws from level 3. The pinned card shows the deduction and the mode it rolled in.
 - **Advantage and disadvantage** sit on the Dice card as Normal / Advantage / Disadvantage and apply to the next skill and save rolls; Shift-click gives advantage for a single roll and Alt-click disadvantage. The kept die is bold and the discarded one struck through, and an advantage plus a disadvantage cancel back to a single die. Attack rolls and initiative are separate rolls and do not yet include exhaustion.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
-- **Build scores** on the Ability Scores card is the stat builder: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
+- **Build character** beside **Level up** is a five-step SRD wizard — class, level, abilities, skills, kit and review — that writes a playable sheet in one go. See [Building a whole character](#building-a-whole-character).
+- **Magic weapons** are a first-class field: a +1 sword is `magic 1` on its attack row, and its attack and damage rolls include it. See [Homebrew and magic items](#homebrew-and-magic-items).
+- **Build scores** on the Ability Scores card is the stat builder on its own: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up).
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- The footer shows the app version (`v1.8.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.9.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
+
+## Building a whole character
+
+**Build character**, beside **Level up**, opens a five-step wizard built from the bundled SRD and the sheet's own model:
+
+1. **Class & level** — the twelve SRD classes, level 1–20, character name, a free-text race and the rules edition. Hit die, saving throws, skill picks and spellcasting are shown as you choose; hit points (full hit die at level 1, average after that, plus CON) and proficiency update live.
+2. **Ability scores** — the same point buy / standard array / manual controls as the Ability Scores card, with the budget enforced.
+3. **Skills** — your class's own list with its pick count, and the other skills under a fold for a background or homebrew. Bonuses update as you pick, and extra picks are allowed.
+4. **Kit** — SRD weapons (each with a magic-bonus box), armour and shields with a live AC, gear, the class's spells filtered by level, and every class feature at or below your level, ticked by default.
+5. **Review** — the whole character at a glance: scores, HP, AC, saves, skills, attacks with their totals, features and spells. **Create character** confirms first, takes a restore point, and replaces the sheet; the previous one stays under History.
+
+What the wizard deliberately leaves out: the bundled SRD has no races, backgrounds or subclass data, so race is free text and subclass features appear in the ticked list for you to untick. Spell slots are not computed — the same reason level-up doesn't compute them — and are set on the Spellcasting card.
+
+## Homebrew and magic items
+
+Every attack row has a small `+` box beside its bonus. That is the magic bonus: a +1 longsword is bonus `+4` and magic `1`, the row's roll button reads `d20 +5`, and the damage roll adds the same bonus to its modifier (`1d8+3` becomes `1d8+4`). SRD and imported weapons start at 0. The bonus is clamped to 0–10 on load and import, and travels through CSV as its own `Magic` column.
+
+Anything else homebrew is a normal row: add an attack, item, spell or feature and type over it. Rows copied from the SRD are marked as such and turn into homebrew the moment you edit them, so your changes always win.
 
 ## Building ability scores
 
@@ -87,7 +107,7 @@ What it deliberately doesn't do: **spell slots and spells known aren't computed.
 **Export CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the three lists apart. It opens as a single sheet with the same column order every time, and the same file comes back in through **Import**:
 
 ```csv
-Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage
+Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Magic,Damage
 Inventory,Explorer’s pack,1,59,59,,,,
 Inventory,"Rope, 50 ft",2,10.4,20.8,,,,
 Attack,Eldritch Blast,,,,,,'+7,1d10+4 force
@@ -108,7 +128,8 @@ Spell,Eldritch Blast,,,,0,No,,
 - Rows are matched to the sheet on **Type + Name**, ignoring case. A match updates that row; anything unmatched is added.
 - Rows that exist on the sheet but not in the file are **kept**. Deleting something is done on the sheet, not by deleting a spreadsheet line, so an import can never silently remove an item.
 - Renaming a row in the spreadsheet adds a new entry instead of renaming; the old one stays, and you can remove it on the sheet.
-- Blank numbers keep the value already on the sheet — type `0` to mean zero. Blank `Attack Bonus` / `Damage` cells clear those fields, since "no bonus" is meaningful.
+- Blank numbers keep the value already on the sheet — type `0` to mean zero. Blank `Attack Bonus` / `Damage` cells clear those fields, since "no bonus" is meaningful; a blank `Magic` cell keeps the existing magic bonus.
+- `Magic` is the weapon's magic bonus (1 for a +1 sword), so a spreadsheet edit does not lose it.
 - `Type` understands `Inventory`, `Attack` and `Spell` in any casing (and `Item` / `Items` / `Attacks` / `Spells`); any other type is skipped and counted in the result.
 - Column order does not matter and extra columns are ignored, so adding your own notes column in the spreadsheet is fine.
 - The `'` formula guard is stripped on the way back in, so `'+7` imports as `+7`.
