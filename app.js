@@ -11,6 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
+const APP_VERSION = '1.0.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1557,6 +1558,7 @@ function view() {
         <span>Changes save to this browser automatically.</span>
         <span>SRD 5.1 &amp; 5.2 data © Wizards of the Coast, CC BY 4.0.</span>
         <span>Built for a lone adventurer.</span>
+        <span class="footer-version" title="Adventurer’s Ledger version">v${APP_VERSION}</span>
       </footer>
     </main>
     <input type="file" id="import-file" accept="application/json,.json" hidden>

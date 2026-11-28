@@ -778,6 +778,11 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   color: #756c88;
 }
 
+.footer-version {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
 .toast {
   position: fixed;
   left: 50%;
