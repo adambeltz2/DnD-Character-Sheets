@@ -1,0 +1,1720 @@
+'use strict';
+
+/* =========================================================
+   Adventurer's Ledger — a single-page solo D&D character sheet.
+   Vanilla JS, no build step, persists to localStorage.
+   ========================================================= */
+
+const STORAGE_KEY = 'solo-dnd-sheet-v1';
+const HISTORY_KEY = 'solo-dnd-sheet-history-v1';
+const HISTORY_LIMIT = 20;
+const CHECKPOINT_IDLE = 20000;
+const CHECKPOINT_INTERVAL = 60000;
+const SAVE_DELAY = 220;
+
+const ABILITIES = [
+  { key: 'str', label: 'Strength', short: 'STR' },
+  { key: 'dex', label: 'Dexterity', short: 'DEX' },
+  { key: 'con', label: 'Constitution', short: 'CON' },
+  { key: 'int', label: 'Intelligence', short: 'INT' },
+  { key: 'wis', label: 'Wisdom', short: 'WIS' },
+  { key: 'cha', label: 'Charisma', short: 'CHA' },
+];
+
+const SKILLS = [
+  { key: 'acrobatics', label: 'Acrobatics', ability: 'dex' },
+  { key: 'animal-handling', label: 'Animal Handling', ability: 'wis' },
+  { key: 'arcana', label: 'Arcana', ability: 'int' },
+  { key: 'athletics', label: 'Athletics', ability: 'str' },
+  { key: 'deception', label: 'Deception', ability: 'cha' },
+  { key: 'history', label: 'History', ability: 'int' },
+  { key: 'insight', label: 'Insight', ability: 'wis' },
+  { key: 'intimidation', label: 'Intimidation', ability: 'cha' },
+  { key: 'investigation', label: 'Investigation', ability: 'int' },
+  { key: 'medicine', label: 'Medicine', ability: 'wis' },
+  { key: 'nature', label: 'Nature', ability: 'int' },
+  { key: 'perception', label: 'Perception', ability: 'wis' },
+  { key: 'performance', label: 'Performance', ability: 'cha' },
+  { key: 'persuasion', label: 'Persuasion', ability: 'cha' },
+  { key: 'religion', label: 'Religion', ability: 'int' },
+  { key: 'sleight-of-hand', label: 'Sleight of Hand', ability: 'dex' },
+  { key: 'stealth', label: 'Stealth', ability: 'dex' },
+  { key: 'survival', label: 'Survival', ability: 'wis' },
+];
+
+const HIT_DICE = ['d6', 'd8', 'd10', 'd12'];
+const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'];
+
+const RULESETS = {
+  '2014': {
+    label: '5e (2014)',
+    short: '5e',
+    file: 'srd-2014.js',
+    note: 'Exhaustion is six cumulative levels, and a long rest restores half your Hit Dice.',
+  },
+  '2024': {
+    label: '5.5e (2024)',
+    short: '5.5e',
+    file: 'srd-2024.js',
+    note: 'Exhaustion is −2 per level to d20 tests and −5 ft speed, and a long rest restores all Hit Dice.',
+  },
+};
+
+const SRD_TABS = [
+  { key: 'spells', label: 'Spells' },
+  { key: 'weapons', label: 'Weapons' },
+  { key: 'armor', label: 'Armor' },
+  { key: 'gear', label: 'Gear' },
+  { key: 'features', label: 'Features' },
+];
+
+const SRD_LIMIT = 60;
+
+/* ------------------------------------------------------------------ */
+/* Utilities                                                          */
+/* ------------------------------------------------------------------ */
+
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+const num = (value, fallback = 0) => {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+const fmt = (value) => (value >= 0 ? `+${value}` : `${value}`);
+
+const esc = (value) =>
+  String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[char]));
+
+const abilityMod = (score) => Math.floor((num(score, 10) - 10) / 2);
+
+const profBonus = (level) => 2 + Math.floor((clamp(num(level, 1), 1, 20) - 1) / 4);
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/* ------------------------------------------------------------------ */
+/* State                                                              */
+/* ------------------------------------------------------------------ */
+
+function emptySlots() {
+  return Array.from({ length: 9 }, () => ({ total: 0, used: 0 }));
+}
+
+function defaultState() {
+  return {
+    meta: {
+      name: 'New Adventurer',
+      className: 'Fighter',
+      level: 1,
+      race: 'Human',
+      background: 'Soldier',
+      alignment: 'Neutral Good',
+      xp: 0,
+      player: '',
+      ruleset: '2014',
+    },
+    abilities: { str: 15, dex: 13, con: 14, int: 10, wis: 12, cha: 8 },
+    saveProfs: { str: true, dex: false, con: true, int: false, wis: false, cha: false },
+    skillProfs: {
+      acrobatics: 0,
+      'animal-handling': 0,
+      arcana: 0,
+      athletics: 1,
+      deception: 0,
+      history: 0,
+      insight: 0,
+      intimidation: 1,
+      investigation: 0,
+      medicine: 0,
+      nature: 0,
+      perception: 0,
+      performance: 0,
+      persuasion: 0,
+      religion: 0,
+      'sleight-of-hand': 0,
+      stealth: 0,
+      survival: 0,
+    },
+    combat: {
+      ac: 16,
+      speed: 30,
+      maxHp: 12,
+      curHp: 12,
+      tempHp: 0,
+      hitDie: 'd10',
+      hitDiceTotal: 1,
+      hitDiceUsed: 0,
+      conditions: '',
+      exhaustion: 0,
+    },
+    attacks: [
+      { id: uid(), name: 'Longsword', bonus: '+4', damage: '1d8+2 slashing' },
+    ],
+    spellcasting: {
+      ability: 'int',
+      slots: emptySlots(),
+      spells: [],
+    },
+    inventory: [
+      { id: uid(), name: 'Chain mail', qty: 1, weight: 55 },
+      { id: uid(), name: 'Longsword', qty: 1, weight: 3 },
+      { id: uid(), name: 'Explorer’s pack', qty: 1, weight: 59 },
+    ],
+    currency: { cp: 0, sp: 0, ep: 0, gp: 15, pp: 0 },
+    features: [
+      {
+        id: uid(),
+        name: 'Second Wind',
+        notes: 'Bonus action: regain 1d10 + fighter level hit points. Once per short or long rest.',
+      },
+    ],
+    notes: '',
+  };
+}
+
+/** Deep-fills missing keys from the defaults so older/partial saves still work. */
+function mergeDefaults(base, incoming) {
+  if (Array.isArray(base)) return Array.isArray(incoming) ? incoming : base;
+  if (isObject(base)) {
+    const merged = { ...base };
+    if (isObject(incoming)) {
+      for (const key of Object.keys(incoming)) {
+        merged[key] = mergeDefaults(base[key], incoming[key]);
+      }
+    }
+    return merged;
+  }
+  return incoming === undefined ? base : incoming;
+}
+
+function normalize(sheet) {
+  sheet.meta.ruleset = RULESETS[sheet.meta.ruleset] ? sheet.meta.ruleset : '2014';
+  sheet.combat.exhaustion = clamp(num(sheet.combat.exhaustion), 0, 6);
+  if (!Array.isArray(sheet.attacks)) sheet.attacks = [];
+  if (!Array.isArray(sheet.inventory)) sheet.inventory = [];
+  if (!Array.isArray(sheet.features)) sheet.features = [];
+  if (!Array.isArray(sheet.spellcasting.spells)) sheet.spellcasting.spells = [];
+  if (!Array.isArray(sheet.spellcasting.slots)) sheet.spellcasting.slots = [];
+  sheet.spellcasting.slots = Array.from({ length: 9 }, (_, index) => {
+    const slot = sheet.spellcasting.slots[index] || {};
+    return { total: Math.max(0, num(slot.total)), used: Math.max(0, num(slot.used)) };
+  });
+  sheet.spellcasting.spells = sheet.spellcasting.spells.map((spell) => ({
+    ...spell,
+    level: clamp(num(spell.level), 0, 9),
+  }));
+  const ensureIds = (list) => {
+    list.forEach((item) => {
+      if (!item.id) item.id = uid();
+    });
+  };
+  ensureIds(sheet.attacks);
+  ensureIds(sheet.inventory);
+  ensureIds(sheet.features);
+  ensureIds(sheet.spellcasting.spells);
+  return sheet;
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return defaultState();
+    return normalize(mergeDefaults(defaultState(), JSON.parse(raw)));
+  } catch (error) {
+    console.warn('Could not load saved sheet:', error);
+    return defaultState();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Dice                                                               */
+/* ------------------------------------------------------------------ */
+
+function parseDice(expression) {
+  const cleaned = String(expression || '').trim().toLowerCase().replace(/\s+/g, '');
+  if (!cleaned) return null;
+
+  const pattern = /([+-]?)(?:(\d*)d(\d+)|(\d+))/g;
+  let match;
+  let total = 0;
+  let cursor = 0;
+  let matched = false;
+  const parts = [];
+
+  while ((match = pattern.exec(cleaned)) !== null) {
+    if (match.index !== cursor) return null;
+    cursor = pattern.lastIndex;
+
+    const sign = match[1] === '-' ? -1 : 1;
+
+    if (match[3]) {
+      const count = clamp(match[2] === '' ? 1 : num(match[2]), 1, 100);
+      const faces = num(match[3]);
+      if (faces < 2) return null;
+      const rolls = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * faces));
+      const sum = rolls.reduce((acc, roll) => acc + roll, 0);
+      total += sign * sum;
+      parts.push(`${sign < 0 ? '−' : ''}${count}d${faces} [${rolls.join(', ')}]`);
+      matched = true;
+    } else {
+      const value = num(match[4]);
+      total += sign * value;
+      parts.push(`${sign < 0 ? '−' : '+'}${value}`);
+      matched = true;
+    }
+  }
+
+  if (!matched || cursor !== cleaned.length) return null;
+  return { total, parts };
+}
+
+/* ------------------------------------------------------------------ */
+/* App setup                                                          */
+/* ------------------------------------------------------------------ */
+
+const app = document.getElementById('app');
+
+let state = loadState();
+let restorePoints = readRestorePoints();
+let lastEditAt = Date.now();
+let lastCheckpointAt = 0;
+let diceExpr = '1d20';
+let rolls = [];
+let saveTimer = null;
+let toastTimer = null;
+let pendingFocus = null;
+
+const toastEl = document.createElement('div');
+toastEl.className = 'toast';
+toastEl.hidden = true;
+toastEl.setAttribute('role', 'status');
+toastEl.setAttribute('aria-live', 'polite');
+document.body.append(toastEl);
+
+let saveStatus = { text: 'Ready', saving: false };
+
+function toast(title, detail = '') {
+  toastEl.innerHTML = `<strong>${esc(title)}</strong>${detail ? `<span>${esc(detail)}</span>` : ''}`;
+  toastEl.hidden = false;
+  // Force a frame so the transition runs when re-showing quickly.
+  requestAnimationFrame(() => toastEl.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove('show');
+    setTimeout(() => {
+      if (!toastEl.classList.contains('show')) toastEl.hidden = true;
+    }, 220);
+  }, 3400);
+}
+
+function setSaveBadge(text, saving) {
+  saveStatus = { text, saving: Boolean(saving) };
+  const badge = document.getElementById('save-state');
+  if (!badge) return;
+  badge.textContent = text;
+  badge.classList.toggle('is-saving', Boolean(saving));
+}
+
+function saveNow() {
+  try {
+    checkpointBeforeWrite();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    setSaveBadge('Saved', false);
+  } catch (error) {
+    console.warn('Could not save sheet:', error);
+    setSaveBadge('Save failed', false);
+  }
+}
+
+function scheduleSave() {
+  setSaveBadge('Saving…', true);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveNow();
+  }, SAVE_DELAY);
+}
+
+function commit() {
+  scheduleSave();
+  render();
+}
+
+/* ------------------------------------------------------------------ */
+/* Restore points                                                     */
+/* ------------------------------------------------------------------ */
+
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function readRestorePoints() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((entry) => isObject(entry) && isObject(entry.sheet) && typeof entry.id === 'string')
+      .map((entry) => ({
+        id: entry.id,
+        at: num(entry.at),
+        reason: String(entry.reason || 'Autosave'),
+        sheet: entry.sheet,
+      }));
+  } catch (error) {
+    console.warn('Could not read save history:', error);
+    return [];
+  }
+}
+
+function writeRestorePoints(list) {
+  const trimmed = list.slice(0, HISTORY_LIMIT);
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
+    restorePoints = trimmed;
+  } catch (error) {
+    // Over quota: drop the oldest restore point and try again.
+    if (trimmed.length > 1) {
+      writeRestorePoints(trimmed.slice(0, -1));
+      return;
+    }
+    console.warn('Could not save history:', error);
+  }
+}
+
+function pushRestorePoint(reason, sheet) {
+  writeRestorePoints([{ id: uid(), at: Date.now(), reason, sheet: clone(sheet) }, ...restorePoints]);
+}
+
+/**
+ * Snapshots the sheet as it was before the current edits. A restore point is
+ * taken on the first save of a session, after a pause of CHECKPOINT_IDLE, and
+ * every CHECKPOINT_INTERVAL during long stretches of continuous editing.
+ */
+function checkpointBeforeWrite() {
+  const now = Date.now();
+  const startsNewBurst = now - lastEditAt >= CHECKPOINT_IDLE;
+  const due = now - lastCheckpointAt >= CHECKPOINT_INTERVAL;
+  lastEditAt = now;
+  if (!startsNewBurst && !due) return;
+  lastCheckpointAt = now;
+
+  let raw;
+  try {
+    raw = localStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    return;
+  }
+  if (!raw) return;
+  if (restorePoints[0] && JSON.stringify(restorePoints[0].sheet) === raw) return;
+
+  try {
+    pushRestorePoint('Autosave', JSON.parse(raw));
+  } catch (error) {
+    console.warn('Could not create a restore point:', error);
+  }
+}
+
+function timeAgo(at) {
+  const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (seconds < 45) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(at).toLocaleDateString();
+}
+
+function sheetSummary(sheet) {
+  const name = String(sheet.meta?.name || '').trim() || 'Unnamed adventurer';
+  const level = num(sheet.meta?.level, 1);
+  const className = String(sheet.meta?.className || '').trim();
+  return `${name} · level ${level}${className ? ` ${className}` : ''}`;
+}
+
+const historyOverlay = document.createElement('div');
+historyOverlay.className = 'history-overlay';
+historyOverlay.hidden = true;
+document.body.append(historyOverlay);
+
+function renderHistoryPanel() {
+  historyOverlay.innerHTML = `
+    <div class="history-panel" role="dialog" aria-modal="true" aria-labelledby="history-title">
+      <div class="history-head">
+        <div>
+          <h2 id="history-title">Save history</h2>
+          <p class="hint">Restore points stay in this browser. Restoring keeps your current sheet as a new restore point.</p>
+        </div>
+        <button type="button" class="icon-btn" data-history-action="close" aria-label="Close save history">×</button>
+      </div>
+      ${restorePoints.length
+        ? `<ul class="history-list">${restorePoints.map((entry) => `
+            <li>
+              <div class="history-meta">
+                <strong>${esc(entry.reason)}</strong>
+                <span>${esc(sheetSummary(entry.sheet))} · ${esc(timeAgo(entry.at))}</span>
+              </div>
+              <button type="button" class="btn small" data-history-action="restore" data-id="${esc(entry.id)}">Restore</button>
+            </li>`).join('')}</ul>`
+        : '<p class="empty">No restore points yet. One is saved as you edit, and before New sheet or an import.</p>'}
+    </div>`;
+}
+
+function openHistory() {
+  renderHistoryPanel();
+  historyOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  historyOverlay.querySelector('[data-history-action="close"]').focus();
+}
+
+function hideHistory() {
+  if (historyOverlay.hidden) return;
+  historyOverlay.hidden = true;
+  document.body.style.overflow = '';
+}
+
+function closeHistory() {
+  hideHistory();
+  const trigger = document.querySelector('[data-action="history"]');
+  if (trigger) trigger.focus();
+}
+
+function restoreHistory(id) {
+  const entry = restorePoints.find((item) => item.id === id);
+  if (!entry) return;
+
+  // Keep the sheet being replaced, so a restore is itself reversible.
+  writeRestorePoints([
+    { id: uid(), at: Date.now(), reason: 'Before restore', sheet: clone(state) },
+    ...restorePoints.filter((item) => item.id !== id),
+  ]);
+
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  state = normalize(mergeDefaults(defaultState(), clone(entry.sheet)));
+  pendingFocus = null;
+  lastEditAt = Date.now();
+  hideHistory();
+  render();
+  saveNow();
+  toast('Sheet restored', `${entry.reason} · ${timeAgo(entry.at)}`);
+}
+
+function undoLast() {
+  if (!restorePoints.length) {
+    toast('Nothing to undo yet', 'Restore points appear as you edit, and before New sheet or an import.');
+    return;
+  }
+  restoreHistory(restorePoints[0].id);
+}
+
+historyOverlay.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-history-action]');
+  if (action) {
+    if (action.dataset.historyAction === 'close') closeHistory();
+    else if (action.dataset.historyAction === 'restore') restoreHistory(action.dataset.id);
+    return;
+  }
+  if (event.target === historyOverlay) closeHistory();
+});
+
+/* ------------------------------------------------------------------ */
+/* SRD library                                                        */
+/* ------------------------------------------------------------------ */
+
+const srdOverlay = document.createElement('div');
+srdOverlay.className = 'srd-overlay';
+srdOverlay.hidden = true;
+document.body.append(srdOverlay);
+
+const srdLoads = {};
+let srdTab = 'spells';
+let srdTriggerTab = 'spells';
+let srdQuery = '';
+let srdFailed = false;
+let srdVisible = [];
+
+function srdData() {
+  return (window.SRD && window.SRD[rulesetKey()]) || null;
+}
+
+/** The bundled data files are only fetched the first time the library opens. */
+function loadSrdData() {
+  const edition = rulesetKey();
+  if (srdData()) return Promise.resolve(true);
+  if (!srdLoads[edition]) {
+    srdLoads[edition] = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = RULESETS[edition].file;
+      script.onload = () => resolve(true);
+      script.onerror = () => reject(new Error(`Could not load ${RULESETS[edition].file}`));
+      document.head.append(script);
+    }).catch((error) => {
+      delete srdLoads[edition];
+      throw error;
+    });
+  }
+  return srdLoads[edition];
+}
+
+function srdTabLabel() {
+  const tab = SRD_TABS.find((entry) => entry.key === srdTab);
+  return tab ? tab.label.toLowerCase() : 'entries';
+}
+
+function renderSrdPanel() {
+  srdOverlay.innerHTML = `
+    <div class="srd-panel" role="dialog" aria-modal="true" aria-labelledby="srd-title">
+      <div class="srd-head">
+        <div>
+          <h2 id="srd-title">SRD library</h2>
+          <p class="hint">Add a standard entry, then edit it on the sheet to make it homebrew.</p>
+        </div>
+        <button type="button" class="icon-btn" data-srd-action="close" aria-label="Close SRD library">×</button>
+      </div>
+      <div class="srd-controls">
+        <input type="search" id="srd-search" value="${esc(srdQuery)}" placeholder="Search ${esc(srdTabLabel())}…"
+          aria-label="Search the SRD library" autocomplete="off" spellcheck="false">
+        <div class="srd-tabs" role="tablist" aria-label="SRD categories">
+          ${SRD_TABS.map((tab) => `<button type="button" class="srd-tab ${tab.key === srdTab ? 'active' : ''}"
+            role="tab" aria-selected="${tab.key === srdTab}" data-srd-tab="${tab.key}">${tab.label}</button>`).join('')}
+        </div>
+        <div class="srd-status">
+          <span class="srd-edition" role="group" aria-label="Rules edition">
+            ${Object.entries(RULESETS).map(([value, ruleset]) => `<button type="button"
+              class="srd-edition-btn ${rulesetKey() === value ? 'active' : ''}" data-srd-edition="${value}"
+              aria-pressed="${rulesetKey() === value}">${ruleset.short}</button>`).join('')}
+          </span>
+          <span class="hint" id="srd-count"></span>
+        </div>
+      </div>
+      <ul class="srd-list" id="srd-list"></ul>
+      <div class="srd-foot">
+        Spells, equipment and features from SRD 5.1 (2014) and SRD 5.2 (2024), © Wizards of the Coast, licensed CC BY 4.0.
+        Added entries are copies — edit them on the sheet and your homebrew wins.
+      </div>
+    </div>`;
+}
+
+function srdMatches(item) {
+  const terms = srdQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const haystack = [
+    item.name, item.desc, item.category, item.className, item.school, item.dtype,
+    item.mastery, item.time, item.range, item.duration, item.contents,
+    (item.classes || []).join(' '), (item.props || []).join(' '),
+  ].join(' ').toLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
+function srdRow(item, index) {
+  const addButton = (mode, label, className = 'btn small') =>
+    `<button type="button" class="${className}" data-srd-add="${mode}" data-index="${index}">${label}</button>`;
+  let meta = '';
+  let extra = '';
+  let description = item.desc || '';
+  let actions = '';
+
+  if (srdTab === 'spells') {
+    meta = `${item.level === 0 ? 'Cantrip' : `Level ${item.level}`} · ${item.school} · ${item.time} · ${item.range}`;
+    extra = [item.dice, item.duration, item.concentration ? 'concentration' : '', item.ritual ? 'ritual' : '', item.comp]
+      .filter(Boolean).join(' · ');
+    if (item.classes && item.classes.length) extra += ` · ${item.classes.join(', ')}`;
+    actions = addButton('spell', 'Add spell');
+  } else if (srdTab === 'weapons') {
+    const damage = `${item.dmg} ${String(item.dtype || '').toLowerCase()}`.trim()
+      + (item.versatile ? ` (${item.versatile} versatile)` : '');
+    meta = [item.category, damage, formatCost(item.cost), item.weight ? `${item.weight} lb` : ''].filter(Boolean).join(' · ');
+    extra = [
+      ...(item.props || []),
+      item.mastery ? `${item.mastery} mastery` : '',
+      item.range === 'Ranged' && item.rangeNormal ? `${item.rangeNormal}${item.rangeLong ? `/${item.rangeLong}` : ''} ft` : '',
+      item.throw ? `thrown ${item.throw} ft` : '',
+    ].filter(Boolean).join(' · ');
+    actions = `${addButton('attack', 'Add attack')}${addButton('pack', 'To pack', 'mini-btn')}`;
+  } else if (srdTab === 'armor') {
+    const kind = item.category === 'Shield' ? 'Shield' : item.category && `${item.category} armor`;
+    meta = [kind, `AC ${item.ac}`, formatCost(item.cost), item.weight ? `${item.weight} lb` : '']
+      .filter(Boolean).join(' · ');
+    extra = [item.strMin ? `Str ${item.strMin} required` : '', item.stealth ? 'Disadvantage on Stealth' : '']
+      .filter(Boolean).join(' · ');
+    actions = addButton('pack', 'Add to pack');
+  } else if (srdTab === 'gear') {
+    meta = [item.category, formatCost(item.cost), item.weight ? `${item.weight} lb` : ''].filter(Boolean).join(' · ');
+    extra = item.contents ? `Contains ${item.contents}` : '';
+    actions = addButton('pack', 'Add to pack');
+  } else {
+    meta = [item.className && `${item.className}${item.level ? ` ${item.level}` : ''}`, 'Class feature']
+      .filter(Boolean).join(' · ');
+    actions = addButton('feature', 'Add feature');
+  }
+
+  return `
+    <li class="srd-item">
+      <div class="srd-item-body">
+        <h3>${esc(item.name)}</h3>
+        <span class="srd-item-meta">${esc(meta)}</span>
+        ${extra ? `<span class="srd-item-extra">${esc(extra)}</span>` : ''}
+        ${description ? `<p class="srd-item-desc">${esc(description)}</p>` : ''}
+      </div>
+      <div class="srd-item-actions">${actions}</div>
+    </li>`;
+}
+
+function renderSrdList() {
+  const list = document.getElementById('srd-list');
+  if (!list) return;
+  const count = document.getElementById('srd-count');
+  const data = srdData();
+
+  if (!data) {
+    srdVisible = [];
+    list.innerHTML = srdFailed
+      ? `<li class="srd-empty">Could not load ${esc(RULESETS[rulesetKey()].file)}. Check that it sits next to index.html, then reopen this panel.</li>`
+      : '<li class="srd-empty">Loading the SRD library…</li>';
+    if (count) count.textContent = '';
+    return;
+  }
+
+  const all = data[srdTab] || [];
+  const matches = all.filter(srdMatches);
+  srdVisible = matches.slice(0, SRD_LIMIT);
+  if (count) {
+    count.textContent = matches.length === all.length
+      ? `${all.length} ${srdTabLabel()}`
+      : `${matches.length} match${matches.length === 1 ? '' : 'es'}`;
+    if (matches.length > SRD_LIMIT) count.textContent += ` · first ${SRD_LIMIT}`;
+  }
+  list.innerHTML = srdVisible.length
+    ? srdVisible.map(srdRow).join('')
+    : '<li class="srd-empty">Nothing matches that search.</li>';
+}
+
+function startSrdLoad() {
+  const edition = rulesetKey();
+  srdFailed = false;
+  renderSrdList();
+  if (srdData()) return;
+  loadSrdData()
+    .then(() => {
+      if (edition === rulesetKey()) renderSrdList();
+    })
+    .catch(() => {
+      if (edition !== rulesetKey()) return;
+      srdFailed = true;
+      renderSrdList();
+    });
+}
+
+function showSrdPanel() {
+  renderSrdPanel();
+  srdOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const search = document.getElementById('srd-search');
+  if (search) search.focus();
+  startSrdLoad();
+}
+
+function openSrd(tab) {
+  srdTab = SRD_TABS.some((entry) => entry.key === tab) ? tab : 'spells';
+  srdTriggerTab = srdTab;
+  srdQuery = '';
+  srdFailed = false;
+  showSrdPanel();
+}
+
+function closeSrd() {
+  if (srdOverlay.hidden) return;
+  srdOverlay.hidden = true;
+  document.body.style.overflow = '';
+  const trigger = document.querySelector(`[data-action="open-srd"][data-tab="${srdTriggerTab}"]`);
+  if (trigger) trigger.focus();
+}
+
+function addFromSrd(mode, item) {
+  if (!item) return;
+  if (mode === 'spell') {
+    state.spellcasting.spells.push({ id: uid(), name: item.name, level: num(item.level), prepared: true, srd: item.name });
+  } else if (mode === 'attack') {
+    const bonus = weaponMod(item) + profBonus(state.meta.level);
+    state.attacks.push({ id: uid(), name: item.name, bonus: fmt(bonus), damage: weaponDamageText(item), srd: item.name });
+  } else if (mode === 'pack') {
+    state.inventory.push({ id: uid(), name: item.name, qty: num(item.qty, 1) || 1, weight: num(item.weight), srd: item.name });
+  } else if (mode === 'feature') {
+    const notes = [item.className && `${item.className} ${item.level}`.trim(), item.desc].filter(Boolean).join(' · ');
+    state.features.push({ id: uid(), name: item.name, notes, srd: item.name });
+  } else {
+    return;
+  }
+  commit();
+  toast(`${item.name} added`, 'It is a copy — edit it on the sheet and your homebrew wins.');
+}
+
+srdOverlay.addEventListener('input', (event) => {
+  if (event.target.id !== 'srd-search') return;
+  srdQuery = event.target.value;
+  renderSrdList();
+});
+
+srdOverlay.addEventListener('click', (event) => {
+  const add = event.target.closest('[data-srd-add]');
+  if (add) {
+    addFromSrd(add.dataset.srdAdd, srdVisible[Number(add.dataset.index)]);
+    return;
+  }
+  const tab = event.target.closest('[data-srd-tab]');
+  if (tab) {
+    srdTab = tab.dataset.srdTab;
+    srdOverlay.querySelectorAll('[data-srd-tab]').forEach((button) => {
+      const active = button.dataset.srdTab === srdTab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-selected', String(active));
+    });
+    renderSrdList();
+    return;
+  }
+  const edition = event.target.closest('[data-srd-edition]');
+  if (edition) {
+    const value = edition.dataset.srdEdition;
+    if (RULESETS[value] && value !== rulesetKey()) {
+      state.meta.ruleset = value;
+      commit();
+      showSrdPanel();
+    }
+    return;
+  }
+  if (event.target.closest('[data-srd-action="close"]')) {
+    closeSrd();
+    return;
+  }
+  if (event.target === srdOverlay) closeSrd();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!srdOverlay.hidden) closeSrd();
+  else if (!historyOverlay.hidden) closeHistory();
+});
+
+/* ------------------------------------------------------------------ */
+/* State access helpers                                               */
+/* ------------------------------------------------------------------ */
+
+function getPath(object, path) {
+  return path.split('.').reduce((cursor, key) => (isObject(cursor) ? cursor[key] : undefined), object);
+}
+
+function setPath(object, path, value) {
+  const keys = path.split('.');
+  let cursor = object;
+  for (let index = 0; index < keys.length - 1; index += 1) {
+    if (!isObject(cursor[keys[index]])) cursor[keys[index]] = {};
+    cursor = cursor[keys[index]];
+  }
+  cursor[keys[keys.length - 1]] = value;
+}
+
+function resolveListItem(list, id) {
+  if (list === 'slots') return state.spellcasting.slots[num(id)];
+  if (list === 'spells') return state.spellcasting.spells.find((item) => item.id === id);
+  if (list === 'attacks' || list === 'inventory' || list === 'features') {
+    return state[list].find((item) => item.id === id);
+  }
+  return null;
+}
+
+function readValue(target) {
+  if (target.type === 'checkbox') return target.checked;
+  if (target.type === 'number') {
+    const raw = target.value.trim();
+    return raw === '' ? '' : Number(raw);
+  }
+  return target.value;
+}
+
+function handleField(target) {
+  // While a decimal point or minus sign is being typed ("0.", "-"), number
+  // inputs report an empty value. Ignore those keystrokes instead of wiping it.
+  if (target.type === 'number' && target.validity && target.validity.badInput) return;
+
+  const { path, list, id, field } = target.dataset;
+  const item = path ? null : resolveListItem(list, id);
+  if (!path && (!item || !field)) return;
+
+  const value = readValue(target);
+  const current = path ? getPath(state, path) : item[field];
+  // Re-rendering the same value would erase in-progress input such as the
+  // decimal point in "0.", which the browser reports as unchanged.
+  if (current === value) return;
+
+  if (path) setPath(state, path, value);
+  else {
+    item[field] = value;
+    // Any edit turns an SRD copy into homebrew, so the accent is dropped.
+    if (item.srd && field !== 'prepared') delete item.srd;
+  }
+  commit();
+  if (path === 'meta.ruleset') {
+    toast(`Rules: ${RULESETS[rulesetKey()].label}`, RULESETS[rulesetKey()].note);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Derived values                                                     */
+/* ------------------------------------------------------------------ */
+
+function skillBonus(skill) {
+  const base = abilityMod(state.abilities[skill.ability]);
+  const rank = num(state.skillProfs[skill.key]);
+  return base + (rank > 0 ? profBonus(state.meta.level) * rank : 0);
+}
+
+function spellStats() {
+  const ability = state.spellcasting.ability || 'int';
+  const modifier = abilityMod(state.abilities[ability]);
+  const pb = profBonus(state.meta.level);
+  return { dc: 8 + pb + modifier, attack: pb + modifier };
+}
+
+function carriedWeight() {
+  return state.inventory.reduce((sum, item) => sum + num(item.qty) * num(item.weight), 0);
+}
+
+function attackBonusNumber(bonus) {
+  const match = String(bonus || '').match(/[+-]?\d+/);
+  return match ? Number(match[0]) : 0;
+}
+
+function extractDamageFormula(damage) {
+  const match = String(damage || '').match(/\d*d\d+(?:\s*[+-]\s*\d+)?/i);
+  return match ? match[0] : null;
+}
+
+function rulesetKey() {
+  return RULESETS[state.meta.ruleset] ? state.meta.ruleset : '2014';
+}
+
+const EXHAUSTION_2014 = [
+  'ability check disadvantage',
+  'speed halved',
+  'attack and save disadvantage',
+  'HP maximum halved',
+  'speed 0',
+  'death',
+];
+
+function exhaustionText() {
+  const level = clamp(num(state.combat.exhaustion), 0, 6);
+  if (!level) return 'No penalty';
+  if (rulesetKey() === '2024') {
+    if (level >= 6) return 'Death';
+    const speed = Math.max(0, num(state.combat.speed) - level * 5);
+    return `−${level * 2} to d20 tests · speed ${speed} ft`;
+  }
+  return EXHAUSTION_2014.slice(0, level).join(' · ');
+}
+
+/** SRD weapons hit with the better of Strength or Dexterity when finesse or ranged. */
+function weaponMod(weapon) {
+  const str = abilityMod(state.abilities.str);
+  const dex = abilityMod(state.abilities.dex);
+  if (weapon.range === 'Ranged') return dex;
+  if ((weapon.props || []).includes('Finesse')) return Math.max(str, dex);
+  return str;
+}
+
+function weaponDamageText(weapon) {
+  const type = String(weapon.dtype || '').toLowerCase();
+  const parts = [`${weapon.dmg || '1d4'}${fmt(weaponMod(weapon))}${type ? ` ${type}` : ''}`];
+  if (weapon.versatile) parts.push(`${weapon.versatile} versatile`);
+  if (weapon.mastery) parts.push(`${weapon.mastery} mastery`);
+  return parts.join(' · ');
+}
+
+function formatCost(cost) {
+  return cost && cost.quantity ? `${cost.quantity} ${cost.unit}` : '—';
+}
+
+/* ------------------------------------------------------------------ */
+/* Rolls                                                              */
+/* ------------------------------------------------------------------ */
+
+function addRoll(label, expression, detailPrefix = '') {
+  const result = parseDice(expression);
+  if (!result) {
+    toast('Could not read that formula', expression);
+    return;
+  }
+  rolls.unshift({
+    id: uid(),
+    label,
+    expr: expression,
+    total: result.total,
+    detail: `${detailPrefix ? `${detailPrefix} · ` : ''}${result.parts.join(' ')}`,
+  });
+  rolls = rolls.slice(0, 8);
+  render();
+  toast(`${label}: ${result.total}`, result.parts.join(' · '));
+}
+
+function rollInitiative() {
+  addRoll('Initiative', `1d20${fmt(abilityMod(state.abilities.dex))}`);
+}
+
+function rollAttack(id) {
+  const attack = state.attacks.find((item) => item.id === id);
+  if (!attack) return;
+  addRoll(`${attack.name || 'Attack'} attack`, `1d20${fmt(attackBonusNumber(attack.bonus))}`);
+}
+
+function rollDamage(id) {
+  const attack = state.attacks.find((item) => item.id === id);
+  if (!attack) return;
+  const formula = extractDamageFormula(attack.damage);
+  if (!formula) {
+    toast('No dice formula in damage', attack.damage);
+    return;
+  }
+  const flavour = String(attack.damage).replace(formula, '').replace(/[,\s]+/g, ' ').trim();
+  addRoll(`${attack.name || 'Attack'} damage`, formula, flavour);
+}
+
+/* ------------------------------------------------------------------ */
+/* Actions                                                            */
+/* ------------------------------------------------------------------ */
+
+const ADD_ROW_FACTORIES = {
+  attacks: () => ({ id: uid(), name: 'New attack', bonus: '+0', damage: '1d6' }),
+  spells: () => ({ id: uid(), name: 'New spell', level: 1, prepared: true }),
+  inventory: () => ({ id: uid(), name: 'New item', qty: 1, weight: 0 }),
+  features: () => ({ id: uid(), name: 'New feature', notes: '' }),
+};
+
+const FOCUS_PREFIX = { attacks: 'attack', spells: 'spell', inventory: 'item', features: 'feature' };
+
+function addRow(list) {
+  const factory = ADD_ROW_FACTORIES[list];
+  if (!factory) return;
+  const item = factory();
+  if (list === 'spells') state.spellcasting.spells.push(item);
+  else if (state[list]) state[list].push(item);
+  else return;
+  pendingFocus = `${FOCUS_PREFIX[list]}-${item.id}-name`;
+  commit();
+}
+
+function removeRow(list, id) {
+  if (list === 'spells') {
+    state.spellcasting.spells = state.spellcasting.spells.filter((item) => item.id !== id);
+  } else if (state[list]) {
+    state[list] = state[list].filter((item) => item.id !== id);
+  }
+  commit();
+}
+
+function cycleSkill(key) {
+  state.skillProfs[key] = (num(state.skillProfs[key]) + 1) % 3;
+  commit();
+}
+
+function toggleSave(ability) {
+  state.saveProfs[ability] = !state.saveProfs[ability];
+  commit();
+}
+
+function clickSlotPip(level, index) {
+  const slot = state.spellcasting.slots[level - 1];
+  if (!slot) return;
+  const used = num(slot.used);
+  slot.used = index < used ? index : index + 1;
+  slot.used = clamp(slot.used, 0, num(slot.total));
+  commit();
+}
+
+function longRest() {
+  const combat = state.combat;
+  const maxHp = num(combat.maxHp);
+  const totalDice = num(combat.hitDiceTotal);
+  const ruleset = rulesetKey();
+  // 2024 rules restore every expended Hit Die; 2014 rules restore half.
+  const restoredDice = ruleset === '2024' ? totalDice : Math.max(1, Math.ceil(totalDice / 2));
+  combat.curHp = maxHp;
+  combat.tempHp = 0;
+  combat.hitDiceUsed = Math.max(0, num(combat.hitDiceUsed) - restoredDice);
+  const exhaustion = clamp(num(combat.exhaustion), 0, 6);
+  if (exhaustion > 0) combat.exhaustion = exhaustion - 1;
+  state.spellcasting.slots.forEach((slot) => {
+    slot.used = 0;
+  });
+  commit();
+  toast(
+    'Long rest complete',
+    `${RULESETS[ruleset].short}: HP restored to ${maxHp}, ${restoredDice} Hit ${restoredDice === 1 ? 'Die' : 'Dice'} recovered, slots refreshed.${exhaustion > 0 ? ' One exhaustion level removed.' : ''}`,
+  );
+}
+
+function exportSheet() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const name = String(state.meta.name || 'character')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'character';
+  link.href = url;
+  link.download = `${name}-sheet.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Sheet exported', `${name}-sheet.json`);
+}
+
+function newSheet() {
+  const confirmed = window.confirm('Start a new character sheet? Your current one is kept under History.');
+  if (!confirmed) return;
+  pushRestorePoint('Before new sheet', state);
+  lastEditAt = Date.now();
+  state = defaultState();
+  rolls = [];
+  commit();
+  toast('New sheet', 'Your previous sheet is available under History.');
+}
+
+/* ------------------------------------------------------------------ */
+/* Views                                                              */
+/* ------------------------------------------------------------------ */
+
+function renderIdentity(pb) {
+  const dexMod = abilityMod(state.abilities.dex);
+  const passive = 10 + skillBonus(SKILLS.find((skill) => skill.key === 'perception'));
+  const spell = spellStats();
+  const meta = state.meta;
+
+  return `
+    <section class="card identity" aria-label="Character identity">
+      <div class="identity-main">
+        <label class="field">
+          <span class="label">Character name</span>
+          <input class="name-input" type="text" data-path="meta.name" data-focus-key="meta.name"
+            value="${esc(meta.name)}" placeholder="Name your adventurer" aria-label="Character name">
+        </label>
+        <div class="identity-grid">
+          <label class="field"><span class="label">Class</span>
+            <input type="text" data-path="meta.className" data-focus-key="meta.className" value="${esc(meta.className)}" aria-label="Class">
+          </label>
+          <label class="field"><span class="label">Level</span>
+            <input type="number" min="1" max="20" data-path="meta.level" data-focus-key="meta.level" value="${esc(meta.level)}" aria-label="Level">
+          </label>
+          <label class="field"><span class="label">Race</span>
+            <input type="text" data-path="meta.race" data-focus-key="meta.race" value="${esc(meta.race)}" aria-label="Race">
+          </label>
+          <label class="field"><span class="label">Background</span>
+            <input type="text" data-path="meta.background" data-focus-key="meta.background" value="${esc(meta.background)}" aria-label="Background">
+          </label>
+          <label class="field"><span class="label">Alignment</span>
+            <input type="text" data-path="meta.alignment" data-focus-key="meta.alignment" value="${esc(meta.alignment)}" aria-label="Alignment">
+          </label>
+          <label class="field"><span class="label">Experience</span>
+            <input type="number" min="0" step="100" data-path="meta.xp" data-focus-key="meta.xp" value="${esc(meta.xp)}" aria-label="Experience points">
+          </label>
+          <label class="field"><span class="label">Player</span>
+            <input type="text" data-path="meta.player" data-focus-key="meta.player" value="${esc(meta.player)}" aria-label="Player name">
+          </label>
+          <label class="field"><span class="label">Rules</span>
+            <select data-path="meta.ruleset" data-focus-key="meta.ruleset" aria-label="Rules edition">
+              ${Object.entries(RULESETS).map(([value, ruleset]) => `<option value="${value}" ${rulesetKey() === value ? 'selected' : ''}>${ruleset.label}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
+      </div>
+      <div class="quick-stats">
+        <div class="stat"><span class="stat-label">Proficiency</span><span class="stat-value">${fmt(pb)}</span></div>
+        <div class="stat"><span class="stat-label">Initiative</span><span class="stat-value">${fmt(dexMod)}</span></div>
+        <div class="stat"><span class="stat-label">Passive Perception</span><span class="stat-value">${passive}</span></div>
+        <div class="stat"><span class="stat-label">Spell Save DC</span><span class="stat-value">${spell.dc}</span></div>
+      </div>
+    </section>`;
+}
+
+function renderAbilities(pb) {
+  return `
+    <section class="card" aria-label="Ability scores">
+      <div class="card-head">
+        <h2>Ability Scores</h2>
+        <span class="hint">Modifiers update automatically</span>
+      </div>
+      <div class="ability-grid">
+        ${ABILITIES.map((ability) => {
+          const score = state.abilities[ability.key];
+          const modifier = abilityMod(score);
+          const prof = Boolean(state.saveProfs[ability.key]);
+          const save = modifier + (prof ? pb : 0);
+          return `
+            <div class="ability">
+              <span class="ability-label">${ability.label}</span>
+              <div class="ability-score-row">
+                <input class="score-input" type="number" min="1" max="30" step="1"
+                  data-path="abilities.${ability.key}" data-focus-key="abilities.${ability.key}"
+                  value="${esc(score)}" aria-label="${ability.label} score">
+                <span class="mod-badge" title="${ability.label} modifier">${fmt(modifier)}</span>
+              </div>
+              <button type="button" class="save-toggle ${prof ? 'on' : ''}"
+                data-action="toggle-save" data-ability="${ability.key}"
+                aria-pressed="${prof}" title="Toggle ${ability.label} saving throw proficiency">
+                <span class="save-dot" aria-hidden="true"></span>
+                <span>Save ${fmt(save)}</span>
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function renderSkills() {
+  return `
+    <section class="card" aria-label="Skills">
+      <div class="card-head">
+        <h2>Skills</h2>
+        <span class="hint">Click to cycle proficiency</span>
+      </div>
+      <div class="skill-list">
+        ${SKILLS.map((skill) => {
+          const rank = num(state.skillProfs[skill.key]);
+          const mark = rank === 2 ? '★' : rank === 1 ? '●' : '○';
+          return `
+            <button type="button" class="skill-row prof-${rank}" data-action="cycle-skill" data-skill="${skill.key}"
+              aria-label="${skill.label} ${skill.ability.toUpperCase()} ${fmt(skillBonus(skill))}">
+              <span class="skill-mark" aria-hidden="true">${mark}</span>
+              <span class="skill-name">${skill.label}</span>
+              <span class="skill-ability">${skill.ability.toUpperCase()}</span>
+              <span class="skill-bonus">${fmt(skillBonus(skill))}</span>
+            </button>`;
+        }).join('')}
+      </div>
+      <div class="legend">
+        <span>○ none</span><span>● proficient</span><span>★ expertise</span>
+      </div>
+    </section>`;
+}
+
+function renderDice() {
+  return `
+    <section class="card" aria-label="Dice roller">
+      <div class="card-head">
+        <h2>Dice</h2>
+        <span class="hint">Try 2d6+3, d20, 4d4</span>
+      </div>
+      <div class="dice-controls">
+        <input class="dice-input" id="dice-input" type="text" value="${esc(diceExpr)}"
+          placeholder="1d20+3" aria-label="Dice formula" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn primary" data-action="roll-dice">Roll</button>
+      </div>
+      <div class="dice-quick">
+        ${['d20', 'd12', 'd10', 'd8', 'd6', 'd4', 'd100'].map((die) => `
+          <button type="button" class="chip" data-action="quick-roll" data-expr="1${die}">${die}</button>
+        `).join('')}
+      </div>
+      ${rolls.length ? `
+        <ul class="roll-log">
+          ${rolls.map((roll) => `
+            <li>
+              <span class="roll-label">${esc(roll.label)}</span>
+              <span class="roll-expr">${esc(roll.expr)}</span>
+              <span class="roll-total">${roll.total}</span>
+              <span class="roll-detail">${esc(roll.detail)}</span>
+            </li>`).join('')}
+        </ul>
+        <button type="button" class="link-btn" data-action="clear-rolls">Clear rolls</button>
+      ` : '<p class="empty">No rolls yet.</p>'}
+    </section>`;
+}
+
+function renderCombat(pb) {
+  const combat = state.combat;
+  const cur = num(combat.curHp);
+  const max = num(combat.maxHp);
+  const temp = num(combat.tempHp);
+  const pct = max > 0 ? clamp((cur / max) * 100, 0, 100) : 0;
+  const hpClass = pct <= 25 ? 'critical' : pct <= 50 ? 'low' : '';
+  const initiative = abilityMod(state.abilities.dex);
+
+  return `
+    <section class="card" aria-label="Combat">
+      <div class="card-head">
+        <h2>Combat</h2>
+        <span class="hint">Level ${clamp(num(state.meta.level, 1), 1, 20)} · Proficiency ${fmt(pb)}</span>
+      </div>
+      <div class="combat-grid">
+        <label class="field"><span class="label">Armor Class</span>
+          <input type="number" min="0" data-path="combat.ac" data-focus-key="combat.ac" value="${esc(combat.ac)}" aria-label="Armor class">
+        </label>
+        <div class="field">
+          <span class="label">Initiative</span>
+          <div class="derived">
+            <span>${fmt(initiative)}</span>
+            <button type="button" class="mini-btn" data-action="roll-initiative">Roll</button>
+          </div>
+        </div>
+        <label class="field"><span class="label">Speed</span>
+          <input type="number" min="0" step="5" data-path="combat.speed" data-focus-key="combat.speed" value="${esc(combat.speed)}" aria-label="Speed in feet">
+        </label>
+        <label class="field"><span class="label">Hit Die</span>
+          <select data-path="combat.hitDie" data-focus-key="combat.hitDie" aria-label="Hit die type">
+            ${HIT_DICE.map((die) => `<option value="${die}" ${combat.hitDie === die ? 'selected' : ''}>${die}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+
+      <div class="hp-numbers">
+        <label class="field"><span class="label">Current HP</span>
+          <input type="number" data-path="combat.curHp" data-focus-key="combat.curHp" value="${esc(combat.curHp)}" aria-label="Current hit points">
+        </label>
+        <label class="field"><span class="label">Max HP</span>
+          <input type="number" min="0" data-path="combat.maxHp" data-focus-key="combat.maxHp" value="${esc(combat.maxHp)}" aria-label="Maximum hit points">
+        </label>
+        <label class="field"><span class="label">Temp HP</span>
+          <input type="number" min="0" data-path="combat.tempHp" data-focus-key="combat.tempHp" value="${esc(combat.tempHp)}" aria-label="Temporary hit points">
+        </label>
+      </div>
+
+      <div class="hp-bar" role="img" aria-label="${cur} of ${max} hit points${temp ? `, ${temp} temporary` : ''}">
+        <div class="hp-fill ${hpClass}" style="width:${pct}%"></div>
+        <span class="hp-text">${cur} / ${max}${temp ? ` (+${temp} temp)` : ''}</span>
+      </div>
+
+      <div class="combat-grid" style="margin-top:14px;margin-bottom:0">
+        <label class="field"><span class="label">Hit Dice Total</span>
+          <input type="number" min="0" max="20" data-path="combat.hitDiceTotal" data-focus-key="combat.hitDiceTotal" value="${esc(combat.hitDiceTotal)}" aria-label="Total hit dice">
+        </label>
+        <label class="field"><span class="label">Hit Dice Spent</span>
+          <input type="number" min="0" max="20" data-path="combat.hitDiceUsed" data-focus-key="combat.hitDiceUsed" value="${esc(combat.hitDiceUsed)}" aria-label="Spent hit dice">
+        </label>
+      </div>
+
+      <div class="exhaustion-row">
+        <span class="label">Exhaustion</span>
+        <div class="stepper">
+          <button type="button" class="mini-btn" data-action="exhaustion-step" data-delta="-1" aria-label="Remove one level of exhaustion">−</button>
+          <input type="number" min="0" max="6" data-path="combat.exhaustion" data-focus-key="combat.exhaustion"
+            value="${esc(combat.exhaustion)}" aria-label="Exhaustion level">
+          <button type="button" class="mini-btn" data-action="exhaustion-step" data-delta="1" aria-label="Add one level of exhaustion">+</button>
+        </div>
+        <span class="exhaustion-effect">${esc(exhaustionText())}</span>
+      </div>
+
+      <label class="field field-block">
+        <span class="label">Conditions</span>
+        <textarea rows="2" data-path="combat.conditions" data-focus-key="combat.conditions"
+          placeholder="Poisoned, prone, frightened…" aria-label="Conditions">${esc(combat.conditions)}</textarea>
+      </label>
+
+      <div class="combat-rest">
+        <button type="button" class="btn" data-action="long-rest">Long rest</button>
+      </div>
+    </section>`;
+}
+
+function renderAttacks() {
+  return `
+    <section class="card" aria-label="Attacks">
+      <div class="card-head">
+        <h2>Attacks</h2>
+        <div class="head-actions">
+          <button type="button" class="mini-btn" data-action="open-srd" data-tab="weapons" title="Add a weapon from the SRD">SRD</button>
+          <button type="button" class="btn small" data-action="add-row" data-list="attacks">+ Add attack</button>
+        </div>
+      </div>
+      ${state.attacks.length ? state.attacks.map((attack) => `
+        <div class="attack-row${attack.srd ? ' is-srd' : ''}">
+          <input type="text" data-list="attacks" data-id="${attack.id}" data-field="name"
+            data-focus-key="attack-${attack.id}-name" value="${esc(attack.name)}" placeholder="Name" aria-label="Attack name">
+          <input type="text" data-list="attacks" data-id="${attack.id}" data-field="bonus"
+            data-focus-key="attack-${attack.id}-bonus" value="${esc(attack.bonus)}" placeholder="+0" aria-label="Attack bonus">
+          <input type="text" class="damage-input" data-list="attacks" data-id="${attack.id}" data-field="damage"
+            data-focus-key="attack-${attack.id}-damage" value="${esc(attack.damage)}" placeholder="1d8+2 slashing" aria-label="Damage">
+          <div class="row-actions">
+            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack">d20</button>
+            <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}" title="Roll damage">dmg</button>
+            <button type="button" class="icon-btn" data-action="remove-row" data-list="attacks" data-id="${attack.id}" aria-label="Remove attack">×</button>
+          </div>
+                  </div>`).join('') : '<p class="empty">No attacks yet.</p>'}
+    </section>`;
+}
+
+function renderSpells() {
+  const spell = spellStats();
+  const casting = state.spellcasting;
+
+  return `
+    <section class="card" aria-label="Spellcasting">
+      <div class="card-head">
+        <h2>Spellcasting</h2>
+        <div class="head-actions">
+          <button type="button" class="mini-btn" data-action="open-srd" data-tab="spells" title="Add a spell from the SRD">SRD</button>
+          <label class="inline-field">Ability
+            <select data-path="spellcasting.ability" data-focus-key="spellcasting.ability" aria-label="Spellcasting ability">
+              ${ABILITIES.map((ability) => `<option value="${ability.key}" ${ability.key === casting.ability ? 'selected' : ''}>${ability.short}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="spell-meta">
+        <div><span class="label">Save DC</span><strong>${spell.dc}</strong></div>
+        <div><span class="label">Attack Bonus</span><strong>${fmt(spell.attack)}</strong></div>
+      </div>
+
+      <div class="slots">
+        ${casting.slots.map((slot, index) => {
+          const total = num(slot.total);
+          const used = clamp(num(slot.used), 0, total);
+          const pips = Array.from({ length: Math.min(total, 12) }, (_, pipIndex) => `
+            <button type="button" class="pip ${pipIndex < used ? 'filled' : ''}"
+              data-action="slot-pip" data-level="${index + 1}" data-index="${pipIndex}"
+              aria-label="Level ${index + 1} slot ${pipIndex + 1}${pipIndex < used ? ', spent' : ', available'}"
+              aria-pressed="${pipIndex < used}"></button>`).join('');
+          return `
+            <div class="slot-row">
+              <span class="slot-level">L${index + 1}</span>
+              <input class="slot-total" type="number" min="0" max="12"
+                data-list="slots" data-id="${index}" data-field="total" data-focus-key="slot-${index}-total"
+                value="${esc(total)}" aria-label="Level ${index + 1} spell slots total">
+              <div class="pips">${pips || '<span class="muted small">—</span>'}</div>
+              <span class="slot-used">${used}/${total}</span>
+            </div>`;
+        }).join('')}
+      </div>
+
+      <div class="spell-list">
+        ${casting.spells.length ? casting.spells.map((entry) => `
+          <div class="spell-row${entry.srd ? ' is-srd' : ''}">
+            <input type="checkbox" class="check" data-list="spells" data-id="${entry.id}" data-field="prepared"
+              data-focus-key="spell-${entry.id}-prepared" ${entry.prepared ? 'checked' : ''} aria-label="Prepared">
+            <input type="text" data-list="spells" data-id="${entry.id}" data-field="name"
+              data-focus-key="spell-${entry.id}-name" value="${esc(entry.name)}" placeholder="Spell name" aria-label="Spell name">
+            <select data-list="spells" data-id="${entry.id}" data-field="level"
+              data-focus-key="spell-${entry.id}-level" aria-label="Spell level">
+              <option value="0" ${num(entry.level) === 0 ? 'selected' : ''}>Cantrip</option>
+              ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((level) => `
+                <option value="${level}" ${num(entry.level) === level ? 'selected' : ''}>Level ${level}</option>
+              `).join('')}
+            </select>
+            <button type="button" class="icon-btn" data-action="remove-row" data-list="spells" data-id="${entry.id}" aria-label="Remove spell">×</button>
+          </div>`).join('') : '<p class="empty">No spells yet.</p>'}
+      </div>
+      <button type="button" class="btn small" data-action="add-row" data-list="spells">+ Add spell</button>
+    </section>`;
+}
+
+function renderInventory() {
+  const weight = carriedWeight();
+  const capacity = Math.max(0, num(state.abilities.str) * 15);
+  const over = capacity > 0 && weight > capacity;
+
+  return `
+    <section class="card" aria-label="Inventory">
+      <div class="card-head">
+        <h2>Inventory</h2>
+        <div class="head-actions">
+          <span class="hint">${state.inventory.length} item${state.inventory.length === 1 ? '' : 's'}</span>
+          <button type="button" class="mini-btn" data-action="open-srd" data-tab="gear" title="Add equipment from the SRD">SRD</button>
+        </div>
+      </div>
+      <div class="inv-summary ${over ? 'over' : ''}">
+        <span>Carried: <strong>${Number(weight.toFixed(1))} lb</strong> / capacity ${capacity} lb</span>
+        <span>${over ? 'Encumbered' : 'Unencumbered'}</span>
+      </div>
+      <div class="item-list">
+        ${state.inventory.length ? state.inventory.map((item) => `
+          <div class="item-row${item.srd ? ' is-srd' : ''}">
+            <input type="text" data-list="inventory" data-id="${item.id}" data-field="name"
+              data-focus-key="item-${item.id}-name" value="${esc(item.name)}" placeholder="Item" aria-label="Item name">
+            <input type="number" min="0" data-list="inventory" data-id="${item.id}" data-field="qty"
+              data-focus-key="item-${item.id}-qty" value="${esc(item.qty)}" aria-label="Quantity">
+            <input type="number" min="0" step="0.1" data-list="inventory" data-id="${item.id}" data-field="weight"
+              data-focus-key="item-${item.id}-weight" value="${esc(item.weight)}" aria-label="Weight each in pounds">
+            <div class="row-actions">
+              <button type="button" class="icon-btn" data-action="remove-row" data-list="inventory" data-id="${item.id}" aria-label="Remove item">×</button>
+            </div>
+          </div>`).join('') : '<p class="empty">Your pack is empty.</p>'}
+      </div>
+      <button type="button" class="btn small" data-action="add-row" data-list="inventory">+ Add item</button>
+      <div class="currency">
+        ${COINS.map((coin) => `
+          <label class="coin coin-${coin}">
+            <span>${coin.toUpperCase()}</span>
+            <input type="number" min="0" data-path="currency.${coin}" data-focus-key="currency.${coin}"
+              value="${esc(state.currency[coin])}" aria-label="${coin}">
+          </label>`).join('')}
+      </div>
+    </section>`;
+}
+
+function renderFeatures() {
+  return `
+    <section class="card" aria-label="Features and traits">
+      <div class="card-head">
+        <h2>Features &amp; Traits</h2>
+        <div class="head-actions">
+          <button type="button" class="mini-btn" data-action="open-srd" data-tab="features" title="Add a class feature from the SRD">SRD</button>
+          <button type="button" class="btn small" data-action="add-row" data-list="features">+ Add feature</button>
+        </div>
+      </div>
+      <div class="feature-list">
+        ${state.features.length ? state.features.map((feature) => `
+          <div class="feature-row${feature.srd ? ' is-srd' : ''}">
+            <div class="feature-head">
+              <input type="text" data-list="features" data-id="${feature.id}" data-field="name"
+                data-focus-key="feature-${feature.id}-name" value="${esc(feature.name)}" placeholder="Feature name" aria-label="Feature name">
+              <button type="button" class="icon-btn" data-action="remove-row" data-list="features" data-id="${feature.id}" aria-label="Remove feature">×</button>
+            </div>
+            <textarea rows="2" data-list="features" data-id="${feature.id}" data-field="notes"
+              data-focus-key="feature-${feature.id}-notes" placeholder="How it works…" aria-label="Feature description">${esc(feature.notes)}</textarea>
+          </div>`).join('') : '<p class="empty">No features recorded.</p>'}
+      </div>
+    </section>`;
+}
+
+function renderNotes() {
+  return `
+    <section class="card" aria-label="Notes">
+      <div class="card-head">
+        <h2>Notes</h2>
+        <span class="hint">Backstory, quests, allies</span>
+      </div>
+      <textarea class="notes-area" data-path="notes" data-focus-key="notes"
+        placeholder="Everything else about your adventurer…" aria-label="Character notes">${esc(state.notes)}</textarea>
+    </section>`;
+}
+
+function view() {
+  const pb = profBonus(state.meta.level);
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">⚔</span>
+        <div>
+          <h1>Adventurer’s Ledger</h1>
+          <p>Solo character sheet · ${esc(RULESETS[rulesetKey()].short)}</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="save-state ${saveStatus.saving ? 'is-saving' : ''}" id="save-state">${esc(saveStatus.text)}</span>
+        <button type="button" class="btn small" data-action="undo">Undo</button>
+        <button type="button" class="btn small" data-action="history">History</button>
+        <button type="button" class="btn small" data-action="export">Export</button>
+        <button type="button" class="btn small" data-action="import">Import</button>
+        <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
+      </div>
+    </header>
+    <main class="sheet">
+      ${renderIdentity(pb)}
+      <div class="columns">
+        <div class="col">
+          ${renderAbilities(pb)}
+          ${renderSkills()}
+          ${renderDice()}
+          ${renderInventory()}
+        </div>
+        <div class="col">
+          ${renderCombat(pb)}
+          ${renderAttacks()}
+          ${renderSpells()}
+          ${renderFeatures()}
+          ${renderNotes()}
+        </div>
+      </div>
+      <footer class="footer">
+        <span>Changes save to this browser automatically.</span>
+        <span>SRD 5.1 &amp; 5.2 data © Wizards of the Coast, CC BY 4.0.</span>
+        <span>Built for a lone adventurer.</span>
+      </footer>
+    </main>
+    <input type="file" id="import-file" accept="application/json,.json" hidden>
+  `;
+}
+
+/* ------------------------------------------------------------------ */
+/* Render (preserves focus + caret across full re-renders)            */
+/* ------------------------------------------------------------------ */
+
+function render() {
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? active.dataset.focusKey : null;
+  const selectionStart = focusKey && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+  const selectionEnd = focusKey && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+  const requested = pendingFocus || focusKey;
+  const isNewRow = Boolean(pendingFocus);
+  pendingFocus = null;
+
+  app.innerHTML = view();
+
+  if (!requested) return;
+  const target = Array.from(app.querySelectorAll('[data-focus-key]'))
+    .find((element) => element.dataset.focusKey === requested);
+  if (!target) return;
+
+  // A freshly added row should scroll into view, unlike a re-render mid-typing.
+  target.focus({ preventScroll: !isNewRow });
+  if (target.type === 'number') {
+    // Number inputs expose no selection API, and a freshly focused one keeps the
+    // caret at position 0. Re-assigning the value moves it to the end.
+    const value = target.value;
+    target.value = '';
+    target.value = value;
+  }
+  if (!isNewRow && selectionStart !== null && typeof target.setSelectionRange === 'function') {
+    try {
+      target.setSelectionRange(selectionStart, selectionEnd);
+    } catch (error) {
+      /* Some input types do not support selection ranges. */
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Events                                                             */
+/* ------------------------------------------------------------------ */
+
+app.addEventListener('input', (event) => {
+  const target = event.target;
+  if (target.id === 'dice-input') {
+    diceExpr = target.value;
+    return;
+  }
+  if (target.tagName === 'SELECT' || target.type === 'checkbox') return;
+  handleField(target);
+});
+
+app.addEventListener('change', (event) => {
+  const target = event.target;
+  if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;
+  handleField(target);
+});
+
+app.addEventListener('click', (event) => {
+  const trigger = event.target.closest('[data-action]');
+  if (!trigger) return;
+  const { action, list, id, ability, skill, level, index, expr } = trigger.dataset;
+
+  switch (action) {
+    case 'toggle-save':
+      toggleSave(ability);
+      break;
+    case 'cycle-skill':
+      cycleSkill(skill);
+      break;
+    case 'add-row':
+      addRow(list);
+      break;
+    case 'remove-row':
+      removeRow(list, id);
+      break;
+    case 'roll-initiative':
+      rollInitiative();
+      break;
+    case 'roll-attack':
+      rollAttack(id);
+      break;
+    case 'roll-damage':
+      rollDamage(id);
+      break;
+    case 'slot-pip':
+      clickSlotPip(num(level), num(index));
+      break;
+    case 'long-rest':
+      longRest();
+      break;
+    case 'clear-rolls':
+      rolls = [];
+      render();
+      break;
+    case 'roll-dice': {
+      const input = document.getElementById('dice-input');
+      const formula = (input ? input.value : diceExpr).trim();
+      if (!formula) {
+        toast('Enter a dice formula', 'For example: 1d20+3');
+        break;
+      }
+      diceExpr = formula;
+      addRoll('Roll', formula);
+      break;
+    }
+    case 'quick-roll':
+      addRoll(expr.toUpperCase(), expr);
+      break;
+    case 'open-srd':
+      openSrd(trigger.dataset.tab);
+      break;
+    case 'exhaustion-step':
+      state.combat.exhaustion = clamp(num(state.combat.exhaustion) + num(trigger.dataset.delta), 0, 6);
+      commit();
+      break;
+    case 'undo':
+      undoLast();
+      break;
+    case 'history':
+      openHistory();
+      break;
+    case 'export':
+      exportSheet();
+      break;
+    case 'import': {
+      const fileInput = document.getElementById('import-file');
+      if (fileInput) fileInput.click();
+      break;
+    }
+    case 'new-sheet':
+      newSheet();
+      break;
+    default:
+      break;
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  saveNow();
+});
+
+document.addEventListener('change', (event) => {
+  const target = event.target;
+  if (!target || target.id !== 'import-file') return;
+  const file = target.files && target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result));
+      if (!isObject(parsed)) throw new Error('Not a character sheet');
+      pushRestorePoint('Before import', state);
+      lastEditAt = Date.now();
+      state = normalize(mergeDefaults(defaultState(), parsed));
+      commit();
+      toast('Sheet imported', file.name);
+    } catch (error) {
+      toast('Import failed', 'That file is not a valid character sheet.');
+    }
+  };
+  reader.onerror = () => toast('Import failed', 'The file could not be read.');
+  reader.readAsText(file);
+  target.value = '';
+});
+
+/* ------------------------------------------------------------------ */
+/* Start                                                              */
+/* ------------------------------------------------------------------ */
+
+render();
+setSaveBadge('Ready', false);
