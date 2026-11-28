@@ -196,6 +196,12 @@ function mergeDefaults(base, incoming) {
   return incoming === undefined ? base : incoming;
 }
 
+/** An import is only accepted when it carries one of the sheet's core sections. */
+function looksLikeSheet(value) {
+  if (!isObject(value)) return false;
+  return ['meta', 'abilities', 'combat'].some((key) => isObject(value[key]));
+}
+
 function normalize(sheet) {
   sheet.meta.ruleset = RULESETS[sheet.meta.ruleset] ? sheet.meta.ruleset : '2014';
   sheet.combat.exhaustion = clamp(num(sheet.combat.exhaustion), 0, 6);
@@ -1075,13 +1081,20 @@ function exportSheet() {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '') || 'character';
+  const now = new Date();
+  const stamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-');
   link.href = url;
-  link.download = `${name}-sheet.json`;
+  // A dated name keeps yesterday's export instead of overwriting it.
+  link.download = `${name}-sheet-${stamp}.json`;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  toast('Sheet exported', `${name}-sheet.json`);
+  toast('Sheet exported', link.download);
 }
 
 function newSheet() {
@@ -1702,17 +1715,24 @@ document.addEventListener('change', (event) => {
 
   const reader = new FileReader();
   reader.onload = () => {
+    let parsed;
     try {
-      const parsed = JSON.parse(String(reader.result));
-      if (!isObject(parsed)) throw new Error('Not a character sheet');
-      pushRestorePoint('Before import', state);
-      lastEditAt = Date.now();
-      state = normalize(mergeDefaults(defaultState(), parsed));
-      commit();
-      toast('Sheet imported', file.name);
+      parsed = JSON.parse(String(reader.result));
     } catch (error) {
-      toast('Import failed', 'That file is not a valid character sheet.');
+      toast('Import failed', 'That file is not valid JSON.');
+      return;
     }
+    if (!looksLikeSheet(parsed)) {
+      toast('Import failed', 'That file is not a character sheet.');
+      return;
+    }
+    const who = String((parsed.meta && parsed.meta.name) || file.name);
+    if (!window.confirm(`Import ${who}? Your current sheet is kept under History.`)) return;
+    pushRestorePoint('Before import', state);
+    lastEditAt = Date.now();
+    state = normalize(mergeDefaults(defaultState(), parsed));
+    commit();
+    toast('Sheet imported', file.name);
   };
   reader.onerror = () => toast('Import failed', 'The file could not be read.');
   reader.readAsText(file);
