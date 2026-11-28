@@ -77,6 +77,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
+  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
 ];
 
 const code = [
@@ -86,6 +87,7 @@ const code = [
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
+  '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -350,6 +352,40 @@ eq('unknown ruleset falls back', normalized((s) => { s.meta.ruleset = '3.5'; }).
 eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.ruleset, '2024');
 
 /* ---------------------------------------------------------------- */
+/* 7. Levelling up                                                    */
+/* ---------------------------------------------------------------- */
+
+{
+  eq('d4 average is 3', api.hitDieAverage('d4'), 3);
+  eq('d6 average is 4', api.hitDieAverage('d6'), 4);
+  eq('d8 average is 5', api.hitDieAverage('d8'), 5);
+  eq('d10 average is 6', api.hitDieAverage('d10'), 6);
+  eq('d12 average is 7', api.hitDieAverage('d12'), 7);
+  eq('an unusual hit die falls back to d10', api.hitDieAverage('d7'), 6);
+  eq('a blank hit die falls back to d10', api.hitDieAverage(''), 6);
+
+  eq('d10 with +2 CON gains 8', api.levelUpHp('d10', 2), 8);
+  eq('d6 with -1 CON gains 3', api.levelUpHp('d6', -1), 3);
+  eq('d8 with +0 CON gains 5', api.levelUpHp('d8', 0), 5);
+  eq('a heavy CON penalty still gains 1', api.levelUpHp('d6', -9), 1);
+
+  const features = [
+    { name: 'Rage', className: 'Barbarian', level: 1 },
+    { name: 'Reckless Attack', className: 'Barbarian', level: 2 },
+    { name: 'Extra Attack', className: 'Barbarian', level: 5 },
+    { name: 'Extra Attack', className: 'Fighter', level: 5 },
+    { name: 'Action Surge', className: 'fighter', level: 2 },
+  ];
+  eq('Fighter 2 gains Action Surge', api.classFeaturesAt(features, 'Fighter', 2).map((f) => f.name).join(','), 'Action Surge');
+  eq('class matching ignores case', api.classFeaturesAt(features, 'fighter', 2).map((f) => f.name).join(','), 'Action Surge');
+  eq('Barbarian 5 gains Extra Attack', api.classFeaturesAt(features, 'Barbarian', 5).map((f) => f.name).join(','), 'Extra Attack');
+  eq('only the named class is returned', api.classFeaturesAt(features, 'Fighter', 5).map((f) => f.name).join(','), 'Extra Attack');
+  eq('an empty class matches nothing', api.classFeaturesAt(features, '', 5).length, 0);
+  eq('an unknown class matches nothing', api.classFeaturesAt(features, 'Wizard', 5).length, 0);
+  eq('a level with nothing new is empty', api.classFeaturesAt(features, 'Fighter', 3).length, 0);
+}
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -364,4 +400,5 @@ console.log(`PASS — ${checks.toLocaleString('en-US')} checks`);
 console.log(`  grid: ${(api.SKILLS.length * 20 * 30 * 3).toLocaleString('en-US')} skill/level/score/rank combinations vs an independent oracle`);
 console.log(`  ${api.SKILLS.length} skills mapped to the right ability, proficiency bands 1-20, passive Perception`);
 console.log('  2024 exhaustion −2 per level, 2014 exhaustion disadvantage by check/save, advantage keeps the right die');
+console.log('  hit-die averages and per-level hit points, class features filtered by class and level');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');

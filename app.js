@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -827,7 +827,8 @@ srdOverlay.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (!srdOverlay.hidden) closeSrd();
+  if (!levelOverlay.hidden) closeLevelUp();
+  else if (!srdOverlay.hidden) closeSrd();
   else if (!historyOverlay.hidden) closeHistory();
 });
 
@@ -1440,6 +1441,183 @@ function importCsv(text, filename) {
   toast('CSV imported', `${result.updated} updated · ${result.added} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`);
 }
 
+/* ------------------------------------------------------------------ */
+/* Levelling up                                                       */
+/* ------------------------------------------------------------------ */
+
+const levelOverlay = document.createElement('div');
+levelOverlay.className = 'history-overlay levelup-overlay';
+levelOverlay.hidden = true;
+document.body.append(levelOverlay);
+
+let levelDraft = null;
+
+function hitDieFaces(die) {
+  const faces = Number(String(die || '').replace(/[^0-9]/g, ''));
+  return [4, 6, 8, 10, 12].includes(faces) ? faces : 10;
+}
+
+function hitDieAverage(die) {
+  return Math.floor(hitDieFaces(die) / 2) + 1;
+}
+
+/** Hit points gained per level: the die's average plus the Constitution modifier, never below 1. */
+function levelUpHp(die, conModifier) {
+  return Math.max(1, hitDieAverage(die) + Math.round(num(conModifier)));
+}
+
+/** The SRD class features for one class at one level. */
+function classFeaturesAt(features, className, level) {
+  const wanted = String(className || '').trim().toLowerCase();
+  if (!wanted) return [];
+  return (features || []).filter((feature) => String(feature.className || '').trim().toLowerCase() === wanted
+    && num(feature.level) === num(level));
+}
+
+function levelUpLabel(meta) {
+  const level = clamp(num(meta.level, 1), 1, 20);
+  return level >= 20 ? 'Level 20 · maximum' : `Level up to ${level + 1}`;
+}
+
+function renderLevelUp() {
+  if (!levelDraft) {
+    levelOverlay.innerHTML = '';
+    return;
+  }
+  const { from, to, features, loading } = levelDraft;
+  const typed = document.getElementById('levelup-hp');
+  const hp = typed ? typed.value : levelDraft.hp;
+  const con = abilityMod(state.abilities.con);
+  const before = profBonus(from);
+  const after = profBonus(to);
+  const className = String(state.meta.className || '').trim() || 'your class';
+  const hasAsi = features.some((feature) => /ability score improvement/i.test(feature.name));
+  const dice = [num(state.combat.hitDiceTotal), num(state.combat.hitDiceTotal) + 1];
+
+  levelOverlay.innerHTML = `
+    <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
+      <div class="history-head">
+        <div>
+          <h2 id="levelup-title">Level up</h2>
+          <p class="hint">${esc(className)} ${from} → ${to} · ${esc(RULESETS[rulesetKey()].label)}</p>
+        </div>
+        <button type="button" class="icon-btn" data-level-action="close" aria-label="Close level up">×</button>
+      </div>
+      <div class="levelup-body">
+        <ul class="levelup-changes">
+          ${before !== after ? `<li><span>Proficiency bonus</span><strong>${fmt(before)} → ${fmt(after)}</strong></li>` : ''}
+          <li><span>Hit dice</span><strong>${dice[0]} → ${dice[1]}</strong></li>
+        </ul>
+        <label class="levelup-hp">
+          <span class="label">Hit points gained</span>
+          <input type="number" id="levelup-hp" min="1" step="1" value="${esc(hp)}" aria-label="Hit points gained">
+          <span class="hint">${esc(state.combat.hitDie || 'd10')} average ${hitDieAverage(state.combat.hitDie)} ${con >= 0 ? '+' : '−'} ${Math.abs(con)} CON — or type what you rolled</span>
+        </label>
+        <div>
+          <h3>New at level ${to}</h3>
+          ${features.length ? `
+            <ul class="levelup-features">
+              ${features.map((feature, index) => `
+                <li>
+                  <label>
+                    <input type="checkbox" data-level-feature="${index}" checked>
+                    <span>
+                      <strong>${esc(feature.name)}</strong>
+                      <p>${esc(String(feature.desc || '').slice(0, 240))}${String(feature.desc || '').length > 240 ? '…' : ''}</p>
+                    </span>
+                  </label>
+                </li>`).join('')}
+            </ul>`
+    : `<p class="hint">${loading ? 'Looking up your class features…' : `The SRD has nothing for ${esc(className)} at level ${to} — add anything else on the sheet.`}</p>`}
+          ${hasAsi ? '<p class="levelup-note">Ability Score Improvement: raise two abilities by 1, or one by 2, in Ability Scores.</p>' : ''}
+        </div>
+      </div>
+      <div class="levelup-foot">
+        <button type="button" class="btn small" data-level-action="close">Cancel</button>
+        <button type="button" class="btn primary" data-level-action="apply">Level up to ${to}</button>
+      </div>
+    </div>`;
+}
+
+function openLevelUp() {
+  const from = clamp(num(state.meta.level, 1), 1, 20);
+  if (from >= 20) {
+    toast('Already level 20', 'There is nowhere left to climb.');
+    return;
+  }
+
+  levelDraft = {
+    from,
+    to: from + 1,
+    hp: levelUpHp(state.combat.hitDie, abilityMod(state.abilities.con)),
+    features: [],
+    loading: true,
+  };
+  renderLevelUp();
+  levelOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+
+  loadSrdData().then(() => {
+    const data = srdData();
+    if (!levelDraft) return;
+    levelDraft.features = data ? classFeaturesAt(data.features, state.meta.className, levelDraft.to) : [];
+    levelDraft.loading = false;
+    if (!levelOverlay.hidden) renderLevelUp();
+  }).catch(() => {
+    if (!levelDraft) return;
+    levelDraft.loading = false;
+    if (!levelOverlay.hidden) renderLevelUp();
+  });
+}
+
+function closeLevelUp() {
+  if (levelOverlay.hidden) return;
+  levelOverlay.hidden = true;
+  document.body.style.overflow = '';
+  levelDraft = null;
+  const trigger = document.querySelector('[data-action="level-up"]');
+  if (trigger) trigger.focus();
+}
+
+function applyLevelUp() {
+  if (!levelDraft) return;
+  const { to, features } = levelDraft;
+  const hpField = document.getElementById('levelup-hp');
+  const hp = Math.max(1, Math.round(num(hpField ? hpField.value : levelDraft.hp, levelDraft.hp)));
+  const picked = features.filter((feature, index) => {
+    const box = levelOverlay.querySelector(`[data-level-feature="${index}"]`);
+    return box && box.checked;
+  });
+
+  pushRestorePoint('Before level up', state);
+  lastEditAt = Date.now();
+  state.meta.level = to;
+  state.combat.maxHp = Math.max(0, num(state.combat.maxHp) + hp);
+  state.combat.curHp = Math.max(0, num(state.combat.curHp) + hp);
+  state.combat.hitDiceTotal = Math.max(1, num(state.combat.hitDiceTotal) + 1);
+  picked.forEach((feature) => {
+    state.features.push({
+      id: uid(),
+      name: feature.name,
+      notes: [`${feature.className} ${feature.level}`.trim(), feature.desc].filter(Boolean).join(' · '),
+      srd: feature.name,
+    });
+  });
+  commit();
+  closeLevelUp();
+  toast(`Level ${to}`, [`+${hp} HP`, picked.length ? `${picked.length} feature${picked.length === 1 ? '' : 's'} added` : ''].filter(Boolean).join(' · '));
+}
+
+levelOverlay.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-level-action]');
+  if (action) {
+    if (action.dataset.levelAction === 'close') closeLevelUp();
+    else if (action.dataset.levelAction === 'apply') applyLevelUp();
+    return;
+  }
+  if (event.target === levelOverlay) closeLevelUp();
+});
+
 function newSheet() {
   const confirmed = window.confirm('Start a new character sheet? Your current one is kept under History.');
   if (!confirmed) return;
@@ -1499,6 +1677,9 @@ function renderIdentity(pb) {
               ${Object.entries(RULESETS).map(([value, ruleset]) => `<option value="${value}" ${rulesetKey() === value ? 'selected' : ''}>${ruleset.label}</option>`).join('')}
             </select>
           </label>
+        </div>
+        <div class="identity-actions">
+          <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
         <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
       </div>
@@ -2090,6 +2271,9 @@ app.addEventListener('click', (event) => {
     case 'dismiss-roll':
       lastRoll = null;
       render();
+      break;
+    case 'level-up':
+      openLevelUp();
       break;
     case 'add-row':
       addRow(list);

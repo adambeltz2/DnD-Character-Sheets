@@ -48,9 +48,25 @@ Then open http://localhost:8000.
 - **Exhaustion is applied to those rolls**, not just tracked. 2024 charges −2 per level on d20 tests, so exhaustion 3 rolls skills and saves at −6; 2014 instead imposes disadvantage on ability checks from level 1 and on saving throws from level 3. The pinned card shows the deduction and the mode it rolled in.
 - **Advantage and disadvantage** sit on the Dice card as Normal / Advantage / Disadvantage and apply to the next skill and save rolls; Shift-click gives advantage for a single roll and Alt-click disadvantage. The kept die is bold and the discarded one struck through, and an advantage plus a disadvantage cancel back to a single die. Attack rolls and initiative are separate rolls and do not yet include exhaustion.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
+- **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice, and the SRD features your class gains at the new level — see [Levelling up](#levelling-up).
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- The footer shows the app version (`v1.5.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.6.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
+
+## Levelling up
+
+**Level up to N** sits under the identity block. It opens a short checklist rather than silently adding one to the number:
+
+- **Proficiency bonus** is called out only when the new level crosses a band (5, 9, 13, 17), since most levels don't move it.
+- **Hit points** default to your hit die's average plus your Constitution modifier — `d10 average 6 + 2 CON` — and the field is editable if you rolled instead.
+- **Hit dice** go up by one.
+- **New features** for your class at that level are listed from the SRD with their text, ticked by default, and added to Features on apply. Untick anything you aren't using (a subclass feature you haven't reached, a variant rule).
+- **Ability Score Improvement** gets its own line when it's one of them, reminding you to raise two abilities by 1 or one by 2.
+- Applying takes a restore point first, so **Undo** / **History** can walk it back. **Cancel** or Escape changes nothing.
+
+At level 20 the button reads **Level 20 · maximum** and does nothing.
+
+What it deliberately doesn't do: **spell slots and spells known aren't computed.** The bundled SRD data has spells and class features, but not the per-class progression tables, and inventing them would be worse than leaving them to you — set slots on the Spellcasting card. Multiclassing is out of scope: one class, one level.
 
 ## CSV export and import
 

@@ -1176,12 +1176,78 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
    splitting across a page break.
    ========================================================= */
 
+/* ----------------------------- level up ----------------------------- */
+
+.identity-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+.levelup-panel { width: min(620px, 100%); }
+
+.levelup-body { display: grid; gap: 14px; padding-top: 14px; }
+
+.levelup-body h3 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.levelup-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.levelup-changes li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 11px;
+  font-size: 13px;
+  background: rgba(20, 17, 27, 0.6);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+.levelup-changes span { color: var(--muted); }
+.levelup-changes strong { font-variant-numeric: tabular-nums; color: var(--gold-soft); }
+
+.levelup-hp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.levelup-hp .label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.levelup-hp input { width: 82px; }
+.levelup-hp .hint { flex: 1 1 100%; margin: 0; }
+
+.levelup-features {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 32vh;
+  overflow: auto;
+}
+.levelup-features li {
+  padding: 10px 11px;
+  background: rgba(20, 17, 27, 0.5);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+.levelup-features label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; cursor: pointer; }
+.levelup-features strong { font-size: 13.5px; }
+.levelup-features p { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+
+.levelup-note { margin: 10px 0 0; font-size: 12px; color: var(--gold); }
+
+.levelup-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+
 @media print {
   /* No paper size: print on whatever the printer is loaded with. */
   @page { margin: 12mm 11mm; }
 
   /* A pinned roll is a table-side aid, not part of the sheet. */
   .roll-card { display: none; }
+  .identity-actions { display: none; }
 
   :root {
     --bg: #fff;
