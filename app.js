@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -315,6 +315,8 @@ let diceExpr = '1d20';
 let rolls = [];
 /* The last skill or save roll, kept on screen until the reader dismisses it. */
 let lastRoll = null;
+/* Advantage applies to the next skill/save roll; the buttons re-render. */
+let rollMode = 'normal';
 let saveTimer = null;
 let toastTimer = null;
 let pendingFocus = null;
@@ -997,44 +999,92 @@ function addRoll(label, expression, detailPrefix = '') {
   toast(`${label}: ${result.total}`, result.parts.join(' · '));
 }
 
+/* 2024 charges −2 per exhaustion level on every d20 test; 2014 uses disadvantage. */
+function exhaustionPenalty(level, ruleset) {
+  if (ruleset !== '2024') return 0;
+  const levels = clamp(num(level), 0, 6);
+  // `|| 0` turns the negative zero at level 0 back into a plain zero.
+  return -2 * levels || 0;
+}
+
+/* 2014: disadvantage on ability checks from level 1, on saves from level 3. */
+function exhaustionDisadvantage(level, ruleset, kind) {
+  const levels = clamp(num(level), 0, 6);
+  if (ruleset === '2024') return false;
+  return kind === 'save' ? levels >= 3 : levels >= 1;
+}
+
+/* Advantage and disadvantage cancel out; either one alone stands. */
+function resolveRollMode(advantage, disadvantage) {
+  if (advantage && !disadvantage) return 'advantage';
+  if (disadvantage && !advantage) return 'disadvantage';
+  return 'normal';
+}
+
+/* Which of two dice is kept: the higher for advantage, the lower for disadvantage. */
+function pickKept(dice, mode) {
+  if (dice.length < 2 || mode === 'normal') return 0;
+  const [first, second] = dice;
+  if (mode === 'advantage') return second > first ? 1 : 0;
+  return second < first ? 1 : 0;
+}
+
 /**
  * Roll one d20 against a modifier and pin the result on screen.
  * The card stays until dismissed, so it can be read out at the table.
+ * `kind` is 'check' or 'save', which 2014 exhaustion treats differently.
  */
-function rollCheck(label, modifier, focusKey) {
-  const die = 1 + Math.floor(Math.random() * 20);
-  const bonus = Math.round(num(modifier));
-  const total = die + bonus;
+function rollCheck(label, modifier, focusKey, opts = {}) {
+  const kind = opts.kind === 'save' ? 'save' : 'check';
+  const ruleset = rulesetKey();
+  const level = state.combat.exhaustion;
+  const base = Math.round(num(modifier));
+  const penalty = exhaustionPenalty(level, ruleset);
+  const advantage = (opts.mode || rollMode) === 'advantage' || Boolean(opts.advantage);
+  const disadvantage = (opts.mode || rollMode) === 'disadvantage' || Boolean(opts.disadvantage)
+    || exhaustionDisadvantage(level, ruleset, kind);
+  const mode = resolveRollMode(advantage, disadvantage);
+  const rollDie = () => 1 + Math.floor(Math.random() * 20);
+  const dice = mode === 'normal' ? [rollDie()] : [rollDie(), rollDie()];
+  const kept = pickKept(dice, mode);
+  const die = dice[kept];
+  const total = die + base + penalty;
+
   lastRoll = {
     label,
-    die,
-    modifier: bonus,
+    dice,
+    kept,
+    base,
+    penalty,
     total,
+    mode,
     note: die === 20 ? 'natural 20' : die === 1 ? 'natural 1' : '',
   };
+
+  const shown = dice.map((value, index) => (index === kept ? `${value}` : `(${value})`)).join('/');
   rolls.unshift({
     id: uid(),
     label,
-    expr: `1d20${fmt(bonus)}`,
+    expr: `${mode === 'advantage' ? 'adv ' : mode === 'disadvantage' ? 'dis ' : ''}1d20${fmt(base)}`,
     total,
-    detail: `d20 ${die}${bonus ? ` ${fmt(bonus)}` : ''}`,
+    detail: `d20 ${shown}${base ? ` ${fmt(base)}` : ''}${penalty ? ` ${fmt(penalty)} exhaustion` : ''}`,
   });
   rolls = rolls.slice(0, 8);
   if (focusKey) pendingFocus = focusKey;
   render();
 }
 
-function rollSkill(key) {
+function rollSkill(key, opts) {
   const skill = SKILLS.find((entry) => entry.key === key);
   if (!skill) return;
-  rollCheck(skill.label, skillBonus(skill), `roll-skill-${skill.key}`);
+  rollCheck(skill.label, skillBonus(skill), `roll-skill-${skill.key}`, opts);
 }
 
-function rollSave(key) {
+function rollSave(key, opts) {
   const ability = ABILITIES.find((entry) => entry.key === key);
   if (!ability) return;
   const modifier = abilityMod(state.abilities[key]) + (state.saveProfs[key] ? profBonus(state.meta.level) : 0);
-  rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`);
+  rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`, { ...opts, kind: 'save' });
 }
 
 function rollInitiative() {
@@ -1577,6 +1627,7 @@ function renderSkills() {
       </div>
       <div class="legend">
         <span>○ none</span><span>● proficient</span><span>★ expertise</span>
+        <span>Shift-click advantage · Alt-click disadvantage</span>
       </div>
     </section>`;
 }
@@ -1596,6 +1647,13 @@ function renderDice() {
       <div class="dice-quick">
         ${['d20', 'd12', 'd10', 'd8', 'd6', 'd4', 'd100'].map((die) => `
           <button type="button" class="chip" data-action="quick-roll" data-expr="1${die}">${die}</button>
+        `).join('')}
+      </div>
+      <div class="roll-mode" role="group" aria-label="Advantage for skill and save rolls">
+        <span class="roll-mode-label">Checks</span>
+        ${[['normal', 'Normal'], ['advantage', 'Advantage'], ['disadvantage', 'Disadvantage']].map(([value, label]) => `
+          <button type="button" class="chip ${rollMode === value ? 'active' : ''}" data-action="set-roll-mode"
+            data-mode="${value}" data-focus-key="roll-mode-${value}" aria-pressed="${rollMode === value}">${label}</button>
         `).join('')}
       </div>
       ${rolls.length ? `
@@ -1926,13 +1984,19 @@ function view() {
 /** The pinned result of the last skill/save roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
-  const { label, die, modifier, total, note } = lastRoll;
+  const { label, dice, kept, base, penalty, total, mode, note } = lastRoll;
+  const diceText = dice.map((value, index) => (index === kept ? `<strong>${value}</strong>` : `<s>${value}</s>`)).join(' ');
+  const parts = [`d20 ${diceText}`];
+  if (base) parts.push(fmt(base));
+  if (penalty) parts.push(`<span class="roll-penalty">${fmt(penalty)} exhaustion</span>`);
+  const notes = [mode === 'normal' ? '' : mode, note].filter(Boolean).join(' · ');
   return `
     <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${total}">
       <div class="roll-card-text">
         <span class="roll-card-label">${esc(label)}</span>
         <span class="roll-card-total">${total}</span>
-        <span class="roll-card-break">d20 ${die}${modifier ? ` ${fmt(modifier)}` : ''}${note ? ` · ${note}` : ''}</span>
+        <span class="roll-card-break">${parts.join(' · ')}</span>
+        ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
       </div>
       <button type="button" class="icon-btn" data-action="dismiss-roll"
         title="Dismiss" aria-label="Dismiss the roll result">×</button>
@@ -2014,10 +2078,14 @@ app.addEventListener('click', (event) => {
       cycleSkill(skill);
       break;
     case 'roll-skill':
-      rollSkill(skill);
+      rollSkill(skill, { advantage: event.shiftKey, disadvantage: event.altKey });
       break;
     case 'roll-save':
-      rollSave(ability);
+      rollSave(ability, { advantage: event.shiftKey, disadvantage: event.altKey });
+      break;
+    case 'set-roll-mode':
+      rollMode = ['advantage', 'disadvantage'].includes(trigger.dataset.mode) ? trigger.dataset.mode : 'normal';
+      render();
       break;
     case 'dismiss-roll':
       lastRoll = null;

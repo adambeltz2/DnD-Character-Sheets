@@ -74,7 +74,10 @@ function functionDeclaration(name) {
 }
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus'];
-const functions = ['skillBonus', 'normalize'];
+const functions = [
+  'skillBonus', 'normalize',
+  'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
+];
 
 const code = [
   ...constants.map((name) => declaration(`const ${name} =`)),
@@ -82,6 +85,7 @@ const code = [
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize,',
+  '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -204,7 +208,49 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
 }
 
 /* ---------------------------------------------------------------- */
-/* 5. normalize() keeps out-of-range values inside the rules          */
+/* 5. Exhaustion and advantage / disadvantage                         */
+/* ---------------------------------------------------------------- */
+
+{
+  // 2024: −2 per level on every d20 test.
+  for (let level = 0; level <= 6; level += 1) {
+    eq(`2024 exhaustion ${level}`, api.exhaustionPenalty(level, '2024'), level === 0 ? 0 : -2 * level);
+  }
+  eq('exhaustion 3 is −6 in 2024', api.exhaustionPenalty(3, '2024'), -6);
+  eq('2024 exhaustion clamps above 6', api.exhaustionPenalty(9, '2024'), -12);
+  eq('2024 exhaustion clamps below 0', api.exhaustionPenalty(-2, '2024'), 0);
+  eq('2014 exhaustion is not a numeric penalty', api.exhaustionPenalty(3, '2014'), 0);
+
+  // 2014: disadvantage on ability checks from level 1, on saves from level 3.
+  eq('2014 level 1 skills have disadvantage', api.exhaustionDisadvantage(1, '2014', 'check'), true);
+  eq('2014 level 1 saves are unaffected', api.exhaustionDisadvantage(1, '2014', 'save'), false);
+  eq('2014 level 2 saves are unaffected', api.exhaustionDisadvantage(2, '2014', 'save'), false);
+  eq('2014 level 3 saves have disadvantage', api.exhaustionDisadvantage(3, '2014', 'save'), true);
+  eq('2014 level 0 has no disadvantage', api.exhaustionDisadvantage(0, '2014', 'check'), false);
+  eq('2024 never uses exhaustion disadvantage', api.exhaustionDisadvantage(4, '2024', 'check'), false);
+
+  // Advantage and disadvantage cancel.
+  eq('advantage and disadvantage cancel', api.resolveRollMode(true, true), 'normal');
+  eq('advantage alone stands', api.resolveRollMode(true, false), 'advantage');
+  eq('disadvantage alone stands', api.resolveRollMode(false, true), 'disadvantage');
+  eq('neither is normal', api.resolveRollMode(false, false), 'normal');
+
+  // The right die is kept.
+  eq('advantage keeps the higher', api.pickKept([7, 18], 'advantage'), 1);
+  eq('advantage keeps the first when higher', api.pickKept([18, 7], 'advantage'), 0);
+  eq('disadvantage keeps the lower', api.pickKept([7, 18], 'disadvantage'), 0);
+  eq('disadvantage keeps the second when lower', api.pickKept([18, 7], 'disadvantage'), 1);
+  eq('a tie keeps the first die', api.pickKept([11, 11], 'advantage'), 0);
+  eq('a single die is always kept', api.pickKept([11], 'normal'), 0);
+
+  // The sum as the pinned card shows it.
+  eq('exhaustion 3 turns d20 14 with +9 into 17', 14 + 9 + api.exhaustionPenalty(3, '2024'), 17);
+  eq('the same at exhaustion 0 is 23', 14 + 9 + api.exhaustionPenalty(0, '2024'), 23);
+  eq('advantage 18 with +9 at exhaustion 3 is 21', 18 + 9 + api.exhaustionPenalty(3, '2024'), 21);
+}
+
+/* ---------------------------------------------------------------- */
+/* 6. normalize() keeps out-of-range values inside the rules          */
 /* ---------------------------------------------------------------- */
 
 function fixture() {
@@ -317,4 +363,5 @@ if (failures.length) {
 console.log(`PASS — ${checks.toLocaleString('en-US')} checks`);
 console.log(`  grid: ${(api.SKILLS.length * 20 * 30 * 3).toLocaleString('en-US')} skill/level/score/rank combinations vs an independent oracle`);
 console.log(`  ${api.SKILLS.length} skills mapped to the right ability, proficiency bands 1-20, passive Perception`);
+console.log('  2024 exhaustion −2 per level, 2014 exhaustion disadvantage by check/save, advantage keeps the right die');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');

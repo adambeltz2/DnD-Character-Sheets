@@ -45,9 +45,11 @@ Then open http://localhost:8000.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - Sheets are clamped to legal ranges on load and import — level 1–20, ability scores 1–30, skill ranks 0–2 — so a hand-edited or older backup can't produce triple proficiency or a +15 modifier.
 - **Click a skill or a save to roll it.** One d20 plus that skill or save's bonus is pinned in the bottom-right corner with the die and the arithmetic (`d20 11 +3`), and stays there until you dismiss it with × or roll again — so you can read it out mid-turn without it vanishing. Natural 20s and 1s are labelled. The roll also lands in the Dice log.
+- **Exhaustion is applied to those rolls**, not just tracked. 2024 charges −2 per level on d20 tests, so exhaustion 3 rolls skills and saves at −6; 2014 instead imposes disadvantage on ability checks from level 1 and on saving throws from level 3. The pinned card shows the deduction and the mode it rolled in.
+- **Advantage and disadvantage** sit on the Dice card as Normal / Advantage / Disadvantage and apply to the next skill and save rolls; Shift-click gives advantage for a single roll and Alt-click disadvantage. The kept die is bold and the discarded one struck through, and an advantage plus a disadvantage cancel back to a single die. Attack rolls and initiative are separate rolls and do not yet include exhaustion.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- The footer shows the app version (`v1.4.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.5.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
 
 ## CSV export and import

@@ -560,6 +560,22 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 }
 .chip:hover { color: var(--gold-soft); border-color: rgba(217, 184, 119, 0.4); background: var(--gold-dim); }
 
+.chip.active {
+  color: var(--gold-soft);
+  border-color: rgba(217, 184, 119, 0.55);
+  background: var(--gold-dim);
+}
+
+.roll-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.roll-mode-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
 .roll-log { list-style: none; margin: 14px 0 8px; padding: 0; display: grid; gap: 6px; }
 .roll-log li {
   display: grid;
@@ -886,6 +902,10 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   font-variant-numeric: tabular-nums;
 }
 .roll-card-break { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.roll-card-break strong { color: var(--text); font-weight: 700; }
+.roll-card-break s { opacity: 0.5; text-decoration-thickness: 1px; }
+.roll-penalty { color: #e0897f; }
+.roll-card-note { font-size: 11px; color: var(--gold); text-transform: capitalize; }
 
 /* ----------------------------- restore points ----------------------------- */
 
