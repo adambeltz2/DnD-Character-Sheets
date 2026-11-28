@@ -17,6 +17,7 @@ Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** —
 | `srd-2024.js` | Bundled SRD 5.2 data, corrected against the SRD 5.2.1 text. |
 | `tools/verify-srd.js` | Data validator. `node tools/verify-srd.js`. |
 | `tools/test-rules.js` | Rules-maths test. `node tools/test-rules.js`. |
+| `tools/test-csv.js` | CSV round-trip test. `node tools/test-csv.js`. |
 | `DnD-Character-Sheets.bundle` | Git bundle preserving the original commit `6f024c0` and its history on `main`. |
 
 The two SRD files are loaded lazily by `app.js` — the sheet works without them, and the SRD library buttons appear once the data is available.
@@ -36,19 +37,19 @@ Then open http://localhost:8000.
 ## Using it
 
 - Everything autosaves to this browser's localStorage (key `solo-dnd-sheet-v1`), so it survives closing the tab but not clearing site data or switching browsers.
-- **Export** / **Import** move the sheet between browsers as JSON, and are the only thing that survives clearing site data. Exports are named `<character>-sheet-YYYY-MM-DD.json` so a new backup never overwrites an older one. Import asks before replacing the current sheet, keeps a restore point under **History**, and refuses files that are not a sheet.
+- **Export JSON** / **Import** move the whole sheet between browsers, and are the only thing that survives clearing site data. Exports are named `<character>-sheet-YYYY-MM-DD.json` so a new backup never overwrites an older one. Import asks before replacing the current sheet, keeps a restore point under **History**, and refuses files that are not a sheet.
 - **History** / **Undo** keeps the last 20 checkpoints; a checkpoint is taken before New sheet or an import, after 20 seconds idle, and every 60 seconds of editing.
 - The identity block carries a **Campaign** field, saved, exported and printed with the rest of the sheet.
-- **CSV** (next to Export) writes inventory, attacks and spells as one spreadsheet file — see [CSV export](#csv-export).
+- **Export CSV** writes inventory, attacks and spells as one spreadsheet file; edit it and hand it back with **Import**, which accepts either format. See [CSV export and import](#csv-export-and-import).
 - **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It comes out as two A4 pages, or three on Letter. Ctrl/Cmd+P works too.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - Sheets are clamped to legal ranges on load and import — level 1–20, ability scores 1–30, skill ranks 0–2 — so a hand-edited or older backup can't produce triple proficiency or a +15 modifier.
-- The footer shows the app version (`v1.1.1`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.2.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (gold left edge).
 
-## CSV export
+## CSV export and import
 
-**CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the three lists apart. It opens as a single sheet with the same column order every time:
+**Export CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the three lists apart. It opens as a single sheet with the same column order every time, and the same file comes back in through **Import**:
 
 ```csv
 Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage
@@ -64,6 +65,21 @@ Spell,Eldritch Blast,,,,0,No,,
 - `Prepared` is `Yes`/`No` for spells and blank everywhere else.
 - Fields are quoted RFC 4180 style when they contain a comma, quote or newline, and the file starts with a UTF-8 BOM so Excel on Windows reads `’` and accented names correctly. Line endings are CRLF.
 - A cell starting with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet keeps it as text instead of running it as a formula. Excel and Sheets hide the apostrophe; it is visible if you open the file in a text editor.
+
+### Importing that file again
+
+**Import** takes a `.csv` as well as a `.json` — it looks at the file, so there is one button and no format switch.
+
+- Rows are matched to the sheet on **Type + Name**, ignoring case. A match updates that row; anything unmatched is added.
+- Rows that exist on the sheet but not in the file are **kept**. Deleting something is done on the sheet, not by deleting a spreadsheet line, so an import can never silently remove an item.
+- Renaming a row in the spreadsheet adds a new entry instead of renaming; the old one stays, and you can remove it on the sheet.
+- Blank numbers keep the value already on the sheet — type `0` to mean zero. Blank `Attack Bonus` / `Damage` cells clear those fields, since "no bonus" is meaningful.
+- `Type` understands `Inventory`, `Attack` and `Spell` in any casing (and `Item` / `Items` / `Attacks` / `Spells`); any other type is skipped and counted in the result.
+- Column order does not matter and extra columns are ignored, so adding your own notes column in the spreadsheet is fine.
+- The `'` formula guard is stripped on the way back in, so `'+7` imports as `+7`.
+- Import asks first with the counts — "4 matching rows updated, 2 added" — and keeps a restore point under **History**.
+
+CSV carries the three tables only. Abilities, skills, saves, hit points, features, currency and notes live in the JSON backup, so use **Export JSON** for a full copy and CSV for bulk editing of gear, attacks and spells.
 
 ## The SRD data
 

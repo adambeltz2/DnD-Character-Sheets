@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -1167,6 +1167,187 @@ function exportCsv() {
   toast('CSV exported', `${rows.length - 1} rows · ${filename}`);
 }
 
+/* CSV import: the same rows, edited in a spreadsheet and brought back. */
+const CSV_TYPE_ALIASES = {
+  inventory: 'inventory', item: 'inventory', items: 'inventory',
+  attack: 'attack', attacks: 'attack',
+  spell: 'spell', spells: 'spell',
+};
+
+/** RFC 4180-ish reader: quoted cells, doubled quotes, CRLF, and a BOM. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  const src = String(text).replace(/^\uFEFF/, '');
+
+  for (let i = 0; i < src.length; i += 1) {
+    const char = src[i];
+    if (quoted) {
+      if (char === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          quoted = false;
+        }
+      } else if (char === '\r' && src[i + 1] === '\n') {
+        cell += '\n';
+        i += 1;
+      } else {
+        cell += char;
+      }
+      continue;
+    }
+    if (char === '"') quoted = true;
+    else if (char === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (char === '\r') {
+      continue;
+    } else if (char === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += char;
+    }
+  }
+  if (cell !== '' || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((entry) => entry.some((value) => String(value).trim() !== ''));
+}
+
+/** Trim a cell, and undo the apostrophe the exporter adds to formula-like text. */
+function csvValue(cell) {
+  const text = String(cell === undefined || cell === null ? '' : cell).trim();
+  return /^'[=+\-@\t\r]/.test(text) ? text.slice(1) : text;
+}
+
+const csvBool = (cell) => ['yes', 'y', 'true', '1', 'x'].includes(csvValue(cell).toLowerCase());
+
+/**
+ * Apply parsed CSV rows to a sheet, matching existing rows on Type + Name.
+ * Rows that match are updated, rows that do not are added, and rows in the
+ * sheet that the file never mentions are left alone — so a spreadsheet edit
+ * can never silently delete something.
+ */
+function applyCsv(sheet, rows) {
+  const header = rows[0].map((cell) => csvValue(cell).toLowerCase());
+  const typeAt = header.indexOf('type');
+  const nameAt = header.indexOf('name');
+  if (typeAt === -1 || nameAt === -1) return { error: 'The first row needs Type and Name columns.' };
+
+  const columns = {
+    qty: header.indexOf('qty'),
+    weight: header.indexOf('weight (lb)'),
+    level: header.indexOf('spell level'),
+    prepared: header.indexOf('prepared'),
+    bonus: header.indexOf('attack bonus'),
+    damage: header.indexOf('damage'),
+  };
+
+  const counts = { added: 0, updated: 0, skipped: 0 };
+  const claimed = new Set();
+
+  rows.slice(1).forEach((raw) => {
+    const type = CSV_TYPE_ALIASES[csvValue(raw[typeAt]).toLowerCase()];
+    const name = csvValue(raw[nameAt]);
+    const cell = (key) => {
+      const at = columns[key];
+      return at === undefined || at === -1 ? undefined : csvValue(raw[at]);
+    };
+    if (!type || !name) {
+      counts.skipped += 1;
+      return;
+    }
+
+    const list = type === 'inventory' ? sheet.inventory
+      : type === 'attack' ? sheet.attacks
+        : sheet.spellcasting.spells;
+    // Consumed rows are tracked so two "Rope" lines in the file make two items
+    // instead of overwriting the same row twice.
+    const existing = list.find((entry) => !claimed.has(entry.id)
+      && String(entry.name).trim().toLowerCase() === name.toLowerCase());
+    const target = existing || { id: uid(), name };
+    claimed.add(target.id);
+
+    if (type === 'inventory') {
+      const qty = cell('qty');
+      const weight = cell('weight');
+      // A blank number keeps what the sheet has; type 0 to mean zero.
+      target.qty = qty === '' || qty === undefined
+        ? (existing ? Math.max(0, num(target.qty)) : 1)
+        : Math.max(0, num(qty, 0));
+      target.weight = weight === '' || weight === undefined
+        ? (existing ? Math.max(0, num(target.weight)) : 0)
+        : Math.max(0, num(weight, 0));
+    } else if (type === 'attack') {
+      const bonus = cell('bonus');
+      const damage = cell('damage');
+      // Text clears on a blank cell, because "no bonus" is meaningful.
+      target.bonus = bonus === undefined ? (existing ? target.bonus : '') : bonus;
+      target.damage = damage === undefined ? (existing ? target.damage : '') : damage;
+    } else {
+      const level = cell('level');
+      target.level = level === '' || level === undefined
+        ? (existing ? clamp(num(target.level), 0, 9) : 0)
+        : clamp(Math.round(num(level, 0)), 0, 9);
+      const prepared = cell('prepared');
+      target.prepared = prepared === '' || prepared === undefined
+        ? (existing ? Boolean(target.prepared) : false)
+        : csvBool(prepared);
+    }
+    target.name = name;
+
+    if (existing) counts.updated += 1;
+    else {
+      list.push(target);
+      counts.added += 1;
+    }
+  });
+
+  return counts;
+}
+
+function importCsv(text, filename) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) {
+    toast('Import failed', 'That CSV has no data rows.');
+    return;
+  }
+
+  const next = normalize(mergeDefaults(defaultState(), JSON.parse(JSON.stringify(state))));
+  const result = applyCsv(next, rows);
+  if (result.error) {
+    toast('Import failed', result.error);
+    return;
+  }
+
+  const total = result.added + result.updated;
+  if (!total) {
+    toast('Nothing to import', `${result.skipped} row${result.skipped === 1 ? '' : 's'} skipped — check Type and Name.`);
+    return;
+  }
+
+  const confirmed = window.confirm(
+    `Import ${total} row${total === 1 ? '' : 's'} from ${filename}?\n\n`
+    + `${result.updated} matching row${result.updated === 1 ? '' : 's'} will be updated, ${result.added} added.\n`
+    + 'Rows that are not in the file are kept.',
+  );
+  if (!confirmed) return;
+
+  pushRestorePoint('Before CSV import', state);
+  lastEditAt = Date.now();
+  state = next;
+  commit();
+  toast('CSV imported', `${result.updated} updated · ${result.added} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`);
+}
+
 function newSheet() {
   const confirmed = window.confirm('Start a new character sheet? Your current one is kept under History.');
   if (!confirmed) return;
@@ -1604,10 +1785,11 @@ function view() {
         <button type="button" class="btn small" data-action="undo">Undo</button>
         <button type="button" class="btn small" data-action="history">History</button>
         <button type="button" class="btn small" data-action="print">Print</button>
-        <button type="button" class="btn small" data-action="export">Export</button>
+        <button type="button" class="btn small" data-action="export" title="Download the whole sheet as a JSON backup">Export JSON</button>
         <button type="button" class="btn small" data-action="export-csv"
-          title="Export inventory, spells and attacks as a CSV spreadsheet">CSV</button>
-        <button type="button" class="btn small" data-action="import">Import</button>
+          title="Download inventory, attacks and spells as a spreadsheet you can edit and import back">Export CSV</button>
+        <button type="button" class="btn small" data-action="import"
+          title="Import a JSON backup, or a CSV of inventory, attacks and spells">Import</button>
         <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
       </div>
     </header>
@@ -1635,7 +1817,7 @@ function view() {
         <span class="footer-version" title="Adventurer’s Ledger version">v${APP_VERSION}</span>
       </footer>
     </main>
-    <input type="file" id="import-file" accept="application/json,.json" hidden>
+    <input type="file" id="import-file" accept="application/json,.json,text/csv,.csv" hidden>
   `;
 }
 
@@ -1798,9 +1980,16 @@ document.addEventListener('change', (event) => {
 
   const reader = new FileReader();
   reader.onload = () => {
+    const text = String(reader.result || '');
+    const isCsv = /\.csv$/i.test(file.name) || !/^\s*\{/.test(text.replace(/^\uFEFF/, ''));
+    if (isCsv) {
+      importCsv(text, file.name);
+      target.value = '';
+      return;
+    }
     let parsed;
     try {
-      parsed = JSON.parse(String(reader.result));
+      parsed = JSON.parse(text);
     } catch (error) {
       toast('Import failed', 'That file is not valid JSON.');
       return;

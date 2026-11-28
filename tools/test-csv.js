@@ -1,0 +1,306 @@
+#!/usr/bin/env node
+/**
+ * Round-trip checks for the CSV export/import pair.
+ *
+ *   node tools/test-csv.js
+ *
+ * The functions under test are read straight out of app.js, so the test cannot
+ * drift from the shipped code. Exits non-zero on any failure.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+
+function endOfStatement(start) {
+  let depth = 0;
+  let quote = null;
+  for (let i = start; i < source.length; i += 1) {
+    const char = source[i];
+    if (quote) {
+      if (char === '\\') i += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === '`') quote = char;
+    else if (char === '{' || char === '[' || char === '(') depth += 1;
+    else if (char === '}' || char === ']' || char === ')') depth -= 1;
+    else if (char === ';' && depth === 0) return i + 1;
+  }
+  throw new Error('unterminated declaration');
+}
+
+function constDeclaration(name) {
+  const marker = `const ${name} =`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`could not find "${marker}" in app.js`);
+  return source.slice(start, endOfStatement(start));
+}
+
+function functionDeclaration(name) {
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`could not find "${marker}" in app.js`);
+  let depth = 0;
+  let quote = null;
+  for (let i = source.indexOf('{', start); i < source.length; i += 1) {
+    const char = source[i];
+    if (quote) {
+      if (char === '\\') i += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    // Comments and regex literals can hold quotes or braces; skip both.
+    if (char === '/' && source[i + 1] === '/') {
+      i = source.indexOf('\n', i);
+      if (i === -1) break;
+      continue;
+    }
+    if (char === '/' && source[i + 1] === '*') {
+      i = source.indexOf('*/', i) + 1;
+      continue;
+    }
+    if (char === '/') {
+      let j = i + 1;
+      let closed = false;
+      for (; j < source.length && source[j] !== '\n'; j += 1) {
+        if (source[j] === '\\') j += 1;
+        else if (source[j] === '/') { closed = true; break; }
+      }
+      if (closed) { i = j; continue; }
+    }
+    if (char === '"' || char === "'" || char === '`') quote = char;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error(`unterminated "${marker}" in app.js`);
+}
+
+const api = eval([
+  constDeclaration('num'),
+  constDeclaration('clamp'),
+  constDeclaration('uid'),
+  constDeclaration('round2'),
+  constDeclaration('CSV_COLUMNS'),
+  constDeclaration('csvBool'),
+  constDeclaration('CSV_TYPE_ALIASES'),
+  functionDeclaration('csvCell'),
+  functionDeclaration('csvRows'),
+  functionDeclaration('parseCsv'),
+  functionDeclaration('csvValue'),
+  functionDeclaration('applyCsv'),
+  'const api = {',
+  '  num, clamp, uid, round2, CSV_COLUMNS, csvBool, CSV_TYPE_ALIASES,',
+  '  csvCell, csvRows, parseCsv, csvValue, applyCsv,',
+  '};',
+  'api;',
+].join('\n'));
+
+for (const name of ['num', 'clamp', 'uid', 'round2', 'csvCell', 'csvRows', 'parseCsv', 'csvValue', 'csvBool', 'CSV_COLUMNS', 'applyCsv']) {
+  if (typeof api[name] === 'undefined') throw new Error(`extraction returned no value for ${name}`);
+}
+
+/* ---------------------------------------------------------------- */
+
+let checks = 0;
+const failures = [];
+
+function eq(label, actual, expected) {
+  checks += 1;
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}\n    got      ${a}\n    expected ${b}`);
+}
+
+function ok(label, condition, detail = '') {
+  checks += 1;
+  if (!condition) failures.push(`${label}${detail ? `\n    ${detail}` : ''}`);
+}
+
+const EMPTY = () => ({ inventory: [], attacks: [], spellcasting: { spells: [] } });
+
+const SHEET = () => ({
+  inventory: [
+    { id: 'i1', name: 'Chain mail', qty: 1, weight: 55 },
+    { id: 'i2', name: 'Potion, healing', qty: 3, weight: 0.5 },
+    { id: 'i3', name: 'Wand of "Zap"', qty: 1, weight: 1 },
+    { id: 'i4', name: 'Rope (50 ft)', qty: 2, weight: 10 },
+  ],
+  attacks: [
+    { id: 'a1', name: 'Longsword', bonus: '+4', damage: '1d8+2 slashing' },
+    { id: 'a2', name: 'Dagger', bonus: '+7', damage: '1d4+4 piercing' },
+  ],
+  spellcasting: {
+    spells: [
+      { id: 's1', name: 'Fire Bolt', level: 0, prepared: true },
+      { id: 's2', name: 'Cure Wounds', level: 1, prepared: false },
+    ],
+  },
+});
+
+const serialise = (rows) => `${rows.map((row) => row.map(api.csvCell).join(',')).join('\r\n')}\r\n`;
+const roundTrip = (sheet, bom = false) => {
+  const text = serialise(api.csvRows(sheet));
+  return api.parseCsv(bom ? `\uFEFF${text}` : text);
+};
+
+/* 1. Every field survives the round trip. */
+{
+  const sheet = SHEET();
+  const rows = api.parseCsv(serialise(api.csvRows(sheet)));
+  const target = EMPTY();
+  const counts = api.applyCsv(target, rows);
+
+  eq('round trip adds every row', [counts.added, counts.updated, counts.skipped], [8, 0, 0]);
+  eq('inventory names survive commas and quotes', target.inventory.map((item) => item.name), sheet.inventory.map((item) => item.name));
+  eq('inventory quantities survive', target.inventory.map((item) => item.qty), [1, 3, 1, 2]);
+  eq('inventory weights survive', target.inventory.map((item) => item.weight), [55, 0.5, 1, 10]);
+  eq('attack names survive', target.attacks.map((attack) => attack.name), ['Longsword', 'Dagger']);
+  eq('attack bonuses survive', target.attacks.map((attack) => attack.bonus), ['+4', '+7']);
+  eq('attack damage survives', target.attacks.map((attack) => attack.damage), ['1d8+2 slashing', '1d4+4 piercing']);
+  eq('spell levels survive', target.spellcasting.spells.map((spell) => spell.level), [0, 1]);
+  eq('prepared flags survive', target.spellcasting.spells.map((spell) => spell.prepared), [true, false]);
+  ok('imported rows get ids', target.inventory.every((item) => typeof item.id === 'string' && item.id.length > 0));
+}
+
+/* 2. The formula guard is transparent: '+7' out, '+7' back in. */
+{
+  const text = serialise(api.csvRows(SHEET()));
+  ok('bonus is guarded on the way out', text.includes("'+7"), text.slice(0, 200));
+  const rows = api.parseCsv(text);
+  const target = EMPTY();
+  api.applyCsv(target, rows);
+  eq('guard is stripped on the way back', target.attacks[1].bonus, '+7');
+}
+
+/* 3. BOM and CRLF from a spreadsheet's own save. */
+{
+  const rows = roundTrip(SHEET(), true);
+  const target = EMPTY();
+  const counts = api.applyCsv(target, rows);
+  eq('BOM-prefixed file imports', counts.added, 8);
+  eq('first header still readable', target.inventory[0].name, 'Chain mail');
+}
+
+/* 4. Updating existing rows: numbers keep, text clears, name matches case-insensitively. */
+{
+  const rows = api.parseCsv([
+    'Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage',
+    'Inventory,chain MAIL,,,55,,,,',
+    'Attack,Longsword,,,,,,,',
+    'Spell,cure wounds,,,,1,Yes,,',
+  ].join('\r\n'));
+  const sheet = SHEET();
+  const counts = api.applyCsv(sheet, rows);
+
+  eq('three rows update, none added', [counts.updated, counts.added], [3, 0]);
+  eq('blank qty keeps the old quantity', sheet.inventory[0].qty, 1);
+  eq('blank weight keeps the old weight', sheet.inventory[0].weight, 55);
+  eq('name casing is refreshed from the file', sheet.inventory[0].name, 'chain MAIL');
+  eq('blank damage clears', sheet.attacks[0].damage, '');
+  eq('blank bonus clears', sheet.attacks[0].bonus, '');
+  eq('prepared flips to yes', sheet.spellcasting.spells[1].prepared, true);
+  eq('untouched rows keep their ids', [sheet.inventory[1].id, sheet.attacks[1].id], ['i2', 'a2']);
+}
+
+/* 5. Rows the file never mentions are kept; unknown types are skipped. */
+{
+  const rows = api.parseCsv([
+    'Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage',
+    'Inventory,Rope (50 ft),1,10,,,',
+    'Currency,Gold pieces,50,,,,,,',
+    ',,,,,,,,',
+  ].join('\r\n'));
+  const sheet = SHEET();
+  const counts = api.applyCsv(sheet, rows);
+
+  eq('one updated, one skipped, one ignored', [counts.updated, counts.added, counts.skipped], [1, 0, 1]);
+  eq('unmentioned inventory survives', sheet.inventory.map((item) => item.name), ['Chain mail', 'Potion, healing', 'Wand of "Zap"', 'Rope (50 ft)']);
+  eq('unmentioned attacks survive', sheet.attacks.length, 2);
+}
+
+/* 6. A renamed row is added, not silently swapped. */
+{
+  const rows = api.parseCsv([
+    'Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage',
+    'Inventory,Chain shirt,1,20,,,,,',
+  ].join('\r\n'));
+  const sheet = SHEET();
+  const counts = api.applyCsv(sheet, rows);
+  eq('rename counts as an addition', [counts.added, counts.updated], [1, 0]);
+  eq('old row is still there', sheet.inventory.find((item) => item.name === 'Chain mail') !== undefined, true);
+}
+
+/* 7. Duplicate names in the file create two rows rather than overwriting one. */
+{
+  const rows = api.parseCsv([
+    'Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Damage',
+    'Inventory,Rope,1,10,,,,,',
+    'Inventory,Rope,2,10,,,,,',
+  ].join('\r\n'));
+  const sheet = EMPTY();
+  api.applyCsv(sheet, rows);
+  eq('duplicate lines become two items', sheet.inventory.map((item) => [item.name, item.qty]), [['Rope', 1], ['Rope', 2]]);
+}
+
+/* 8. Header order and extra columns do not matter. */
+{
+  const rows = api.parseCsv([
+    'Damage,Name,Type,Notes,Attack Bonus',
+    '1d6 fire,Fire Bolt,Spell,homebrew,+5',
+  ].join('\r\n'));
+  const sheet = EMPTY();
+  const counts = api.applyCsv(sheet, rows);
+  eq('shuffled header still imports', [counts.added, counts.skipped], [1, 0]);
+  eq('level defaults to cantrip', sheet.spellcasting.spells[0].level, 0);
+  eq('prepared defaults to no', sheet.spellcasting.spells[0].prepared, false);
+}
+
+/* 9. Bad files are rejected with a reason, not a half-import. */
+{
+  const missing = api.applyCsv(EMPTY(), api.parseCsv('Qty,Weight (lb)\n1,10'));
+  ok('missing Type/Name is an error', typeof missing.error === 'string', JSON.stringify(missing));
+  const badLevel = api.applyCsv(EMPTY(), api.parseCsv([
+    'Type,Name,Spell Level,Prepared',
+    'Spell,Wish,12,maybe',
+  ].join('\r\n')));
+  eq('out-of-range level clamps', badLevel.added, 1);
+}
+
+/* 10. Spell levels and prepared values are clamped/parsed. */
+{
+  const sheet = EMPTY();
+  api.applyCsv(sheet, api.parseCsv([
+    'Type,Name,Spell Level,Prepared',
+    'Spell,Overkill,12,maybe',
+    'Spell,Fireball,3,Y',
+  ].join('\r\n')));
+  eq('level 12 becomes 9', sheet.spellcasting.spells[0].level, 9);
+  eq('unrecognised prepared is false', sheet.spellcasting.spells[0].prepared, false);
+  eq('"Y" counts as prepared', sheet.spellcasting.spells[1].prepared, true);
+}
+
+/* 11. Parsing itself: quotes, embedded newlines, blank lines. */
+{
+  const rows = api.parseCsv('A,B\r\n"x, y","he said ""hi"""\r\n\r\n"multi\nline",2\r\n');
+  eq('quoted comma', rows[1][0], 'x, y');
+  eq('doubled quote', rows[1][1], 'he said "hi"');
+  eq('embedded newline', rows[2][0], 'multi\nline');
+  eq('blank line dropped', rows.length, 3);
+}
+
+/* ---------------------------------------------------------------- */
+
+if (failures.length) {
+  console.error(`FAIL — ${failures.length} of ${checks} checks failed\n`);
+  for (const failure of failures.slice(0, 30)) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+
+console.log(`PASS — ${checks} checks`);
+console.log('  export -> parse -> import round trip for inventory, attacks and spells');
+console.log('  quoting, BOM, CRLF, formula guard, header order, duplicate and unmatched rows');
