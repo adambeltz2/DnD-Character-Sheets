@@ -147,7 +147,7 @@ CSV carries the three tables only. Abilities, skills, saves, hit points, feature
 | Weapons | 37 | 38 |
 | Armor and shields | 13 | 13 |
 | Gear | 187 | 131 |
-| Class features | 370 | 271 |
+| Class features | 370 | 272 |
 
 Both files come from the open [5e-database](https://github.com/5e-bits/5e-database) dataset and are reshaped into one flat record per entry. The 2024 file is then diffed against the SRD 5.2.1 text. Corrections include:
 
@@ -157,6 +157,7 @@ Both files come from the open [5e-database](https://github.com/5e-bits/5e-databa
 - Nine spells (Guidance, Resistance, Sorcerous Burst, Divine Smite, Searing Smite, Find Steed, Contagion, Power Word Heal, Power Word Kill) whose components had been parsed into the range field.
 - Line-break artefacts from the PDF: `10foot` → `10-foot`, `lev- els` → `levels`, and similar splits.
 - Missing Ability Score Improvement features at the levels each class gains them (Barbarian/Bard/Cleric/Druid/Monk/Paladin/Ranger/Sorcerer/Warlock/Wizard 4/8/12/16, Fighter 4/6/8/12/14/16, Rogue 4/8/10/12/16).
+- Missing class features the SRD prints at a fixed level, such as Rogue Expertise at level 6 in the 2024 file. `tools/verify-srd.js` now asserts a manifest of signature features per class per edition, so a dropped row fails the build instead of quietly shortening the level-up list.
 
 Two known limits of the source data, kept as-is:
 
@@ -169,7 +170,7 @@ Two known limits of the source data, kept as-is:
 node tools/verify-srd.js
 ```
 
-Checks the JSON payload, required fields per entry type, duplicate names, Ability Score Improvement coverage, and the scraped-text artefacts above. Exits non-zero and lists every problem it finds. It needs Node but no packages, and it reads the files directly without a browser.
+Checks the JSON payload, required fields per entry type, duplicate names, Ability Score Improvement coverage, the signature class-feature manifest (every class, both editions, by name and level), and the scraped-text artefacts above. Exits non-zero and lists every problem it finds. It needs Node but no packages, and it reads the files directly without a browser.
 
 ### Verifying the maths
 

@@ -38,6 +38,143 @@ const ASI_LEVELS = {
   },
 };
 
+// Signature class features, with the levels the SRD prints them at. Option
+// groups (fighting styles, invocations, subclass picks, Wild Shape tiers) are
+// left out on purpose: the point is to catch a whole row going missing, which
+// the app only shows as a gap in the level-up list. Rogue Expertise at level 6
+// disappeared from the 2024 data exactly that way, so both editions assert it.
+const CLASS_FEATURES = {
+  2014: {
+    Barbarian: {
+      Rage: [1], 'Unarmored Defense': [1], 'Danger Sense': [2], 'Reckless Attack': [2], 'Primal Path': [3],
+      'Extra Attack': [5], 'Fast Movement': [5], 'Feral Instinct': [7], 'Brutal Critical (1 die)': [9],
+      'Relentless Rage': [11], 'Persistent Rage': [15], 'Indomitable Might': [18], 'Primal Champion': [20],
+    },
+    Bard: {
+      'Bardic Inspiration (d6)': [1], 'Spellcasting: Bard': [1], 'Jack of All Trades': [2], 'Song of Rest (d6)': [2],
+      'Bard College': [3], Expertise: [3, 10], 'Font of Inspiration': [5], Countercharm: [6],
+      'Magical Secrets': [10, 14, 18], 'Superior Inspiration': [20],
+    },
+    Cleric: {
+      'Divine Domain': [1], 'Spellcasting: Cleric': [1], 'Channel Divinity (1/rest)': [2],
+      'Destroy Undead (CR 1/2 or below)': [5], 'Divine Intervention': [10], 'Supreme Healing': [17],
+      'Channel Divinity (3/rest)': [18], 'Divine Intervention Improvement': [20],
+    },
+    Druid: {
+      Druidic: [1], 'Spellcasting: Druid': [1], 'Druid Circle': [2],
+      'Wild Shape (CR 1/4 or below, no flying or swim speed)': [2], "Land's Stride": [6], "Nature's Ward": [10],
+      'Beast Spells': [18], 'Timeless Body': [18], Archdruid: [20],
+    },
+    Fighter: {
+      'Fighting Style': [1], 'Second Wind': [1], 'Action Surge (1 use)': [2], 'Martial Archetype': [3],
+      'Extra Attack': [5], 'Indomitable (1 use)': [9], 'Extra Attack (2)': [11], 'Action Surge (2 uses)': [17],
+      Survivor: [18], 'Extra Attack (3)': [20],
+    },
+    Monk: {
+      'Martial Arts': [1], 'Unarmored Defense': [1], Ki: [2], 'Unarmored Movement': [2, 9],
+      'Deflect Missiles': [3], 'Extra Attack': [5], 'Stunning Strike': [5], Evasion: [7],
+      'Diamond Soul': [14], 'Empty Body': [18], 'Perfect Self': [20],
+    },
+    Paladin: {
+      'Divine Sense': [1], 'Lay on Hands': [1], 'Divine Smite': [2], 'Spellcasting: Paladin': [2],
+      'Channel Divinity': [3], 'Sacred Oath': [3], 'Extra Attack': [5], 'Aura of Protection': [6],
+      'Aura of Courage': [10], 'Improved Divine Smite': [11], 'Cleansing Touch': [14], 'Holy Nimbus': [20],
+    },
+    Ranger: {
+      'Favored Enemy (1 type)': [1], 'Natural Explorer (1 terrain type)': [1], 'Spellcasting: Ranger': [2],
+      'Ranger Archetype': [3], 'Extra Attack': [5], "Land's Stride": [8], 'Hide in Plain Sight': [10],
+      Vanish: [14], 'Feral Senses': [18], 'Foe Slayer': [20],
+    },
+    Rogue: {
+      Expertise: [1, 6], 'Sneak Attack': [1], "Thieves' Cant": [1], 'Cunning Action': [2],
+      'Roguish Archetype': [3], 'Uncanny Dodge': [5], Evasion: [7], 'Reliable Talent': [11],
+      'Slippery Mind': [15], Elusive: [18], 'Stroke of Luck': [20],
+    },
+    Sorcerer: {
+      'Draconic Resilience': [1], 'Sorcerous Origin': [1], 'Spellcasting: Sorcerer': [1], 'Font of Magic': [2],
+      Metamagic: [3, 10, 17], 'Elemental Affinity': [6], 'Dragon Wings': [14], 'Draconic Presence': [18],
+      'Sorcerous Restoration': [20],
+    },
+    Warlock: {
+      'Otherworldly Patron': [1], 'Pact Magic': [1], 'Eldritch Invocations': [2], 'Pact Boon': [3],
+      "Dark One's Own Luck": [6], 'Mystic Arcanum (6th level)': [11], 'Mystic Arcanum (9th level)': [17],
+      'Eldritch Master': [20],
+    },
+    Wizard: {
+      'Arcane Recovery': [1], 'Spellcasting: Wizard': [1], 'Arcane Tradition': [2], 'Potent Cantrip': [6],
+      'Empowered Evocation': [10], Overchannel: [14], 'Spell Mastery': [18], 'Signature Spell': [20],
+    },
+  },
+  2024: {
+    Barbarian: {
+      Rage: [1], 'Unarmored Defense': [1], 'Weapon Mastery': [1], 'Danger Sense': [2], 'Reckless Attack': [2],
+      'Primal Knowledge': [3], 'Extra Attack': [5], 'Fast Movement': [5], 'Brutal Strike': [9],
+      'Relentless Rage': [11], 'Persistent Rage': [15], 'Primal Champion': [20],
+    },
+    Bard: {
+      'Bardic Inspiration': [1], Spellcasting: [1], Expertise: [2], 'Jack of All Trades': [2],
+      'Bard Subclass': [3], 'Font of Inspiration': [5], 'Magical Discoveries': [6], Countercharm: [7],
+      'Magical Secrets': [10], 'Peerless Skill': [14], 'Superior Inspiration': [18], 'Words of Creation': [20],
+    },
+    Cleric: {
+      'Divine Order': [1], Spellcasting: [1], 'Channel Divinity': [2], 'Cleric Subclass': [3],
+      'Sear Undead': [5], 'Blessed Healer': [6], 'Blessed Strikes': [7], 'Improved Blessed Strikes': [14],
+      'Supreme Healing': [17], 'Greater Divine Intervention': [20],
+    },
+    Druid: {
+      Druidic: [1], 'Primal Order': [1], Spellcasting: [1], 'Wild Shape': [2], 'Wild Companion': [2],
+      'Druid Subclass': [3], 'Wild Resurgence': [5], 'Elemental Fury': [7], "Nature's Ward": [10],
+      "Nature's Sanctuary": [14], 'Improved Elemental Fury': [15], 'Beast Spells': [18], Archdruid: [20],
+    },
+    Fighter: {
+      'Fighting Style': [1], 'Second Wind': [1], 'Weapon Mastery': [1], 'Action Surge': [2], 'Tactical Mind': [2],
+      'Fighter Subclass': [3], 'Extra Attack': [5], 'Tactical Shift': [5], 'Additional Fighting Style': [7],
+      Indomitable: [9], 'Tactical Master': [9], 'Two Extra Attacks': [11], 'Studied Attacks': [13],
+      'Superior Critical': [15], Survivor: [18], 'Three Extra Attacks': [20],
+    },
+    Monk: {
+      'Martial Arts': [1], 'Unarmored Defense': [1], "Monk's Focus": [2], 'Unarmored Movement': [2],
+      'Uncanny Metabolism': [2], 'Deflect Attacks': [3], 'Extra Attack': [5], 'Stunning Strike': [5],
+      'Empowered Strikes': [6], Evasion: [7], 'Acrobatic Movement': [9], 'Fleet Step': [11],
+      'Deflect Energy': [13], 'Perfect Focus': [15], 'Superior Defense': [18], 'Body and Mind': [20],
+    },
+    Paladin: {
+      'Lay On Hands': [1], Spellcasting: [1], 'Weapon Mastery': [1], 'Fighting Style': [2],
+      "Paladin's Smite": [2], 'Channel Divinity': [3], 'Paladin Subclass': [3], 'Extra Attack': [5],
+      'Faithful Steed': [5], 'Aura of Protection': [6], 'Abjure Foes': [9], 'Aura of Courage': [10],
+      'Radiant Strikes': [11], 'Restoring Touch': [14], 'Aura Expansion': [18], 'Holy Nimbus': [20],
+    },
+    Ranger: {
+      'Favored Enemy': [1], Spellcasting: [1], 'Weapon Mastery': [1], 'Deft Explorer': [2],
+      'Fighting Style': [2], "Hunter's Lore": [3], 'Extra Attack': [5], Roving: [6], 'Defensive Tactics': [7],
+      Expertise: [9], Tireless: [10], "Superior Hunter's Prey": [11], "Nature's Veil": [14],
+      "Superior Hunter's Defense": [15], 'Foe Slayer': [20],
+    },
+    Rogue: {
+      Expertise: [1, 6], 'Sneak Attack': [1], "Thieves' Cant": [1], 'Weapon Mastery': [1],
+      'Cunning Action': [2], 'Rogue Subclass': [3], 'Steady Aim': [3], 'Cunning Strike': [5],
+      'Uncanny Dodge': [5], Evasion: [7], 'Reliable Talent': [7], 'Improved Cunning Strike': [11],
+      'Devious Strikes': [14], 'Slippery Mind': [15], Elusive: [18], 'Stroke of Luck': [20],
+    },
+    Sorcerer: {
+      'Innate Sorcery': [1], Spellcasting: [1], 'Font of Magic': [2], Metamagic: [2],
+      'Draconic Resilience': [3], 'Sorcerer Subclass': [3], 'Sorcerous Restoration': [5],
+      'Elemental Affinity': [6], 'Sorcery Incarnate': [7], 'Dragon Wings': [14],
+      'Dragon Companion': [18], 'Arcane Apotheosis': [20],
+    },
+    Warlock: {
+      'Eldritch Invocations': [1], 'Pact Magic': [1], 'Magical Cunning': [2], "Dark One's Blessing": [3],
+      'Warlock Subclass': [3], "Dark One's Own Luck": [6], 'Contact Patron': [9], 'Fiendish Resilience': [10],
+      'Mystic Arcanum': [11], 'Hurl Through Hell': [14], 'Eldritch Master': [20],
+    },
+    Wizard: {
+      'Arcane Recovery': [1], 'Ritual Adept': [1], Spellcasting: [1], Scholar: [2],
+      'Evocation Savant': [3], 'Wizard Subclass': [3], 'Memorize Spell': [5], 'Sculpt Spells': [6],
+      'Empowered Evocation': [10], Overchannel: [14], 'Spell Mastery': [18], 'Signature Spells': [20],
+    },
+  },
+};
+
 const problems = [];
 const fail = (where, message) => problems.push(`${where}: ${message}`);
 
@@ -167,6 +304,22 @@ function checkFeatures(edition, features) {
     for (const level of levels) {
       const hit = features.some((f) => f.className === className && f.name === 'Ability Score Improvement' && f.level === level);
       if (!hit) fail(`${edition} features`, `missing ${className} Ability Score Improvement at level ${level}`);
+    }
+  }
+
+  // A class whose whole level-1 block is gone would still pass the loops above.
+  for (const className of CLASSES) {
+    if (!features.some((f) => f.className === className && f.level === 1)) {
+      fail(`${edition} features`, `no level 1 features for ${className}`);
+    }
+  }
+
+  for (const [className, expected] of Object.entries(CLASS_FEATURES[edition])) {
+    for (const [name, levels] of Object.entries(expected)) {
+      for (const level of levels) {
+        const hit = features.some((f) => f.className === className && f.name === name && f.level === level);
+        if (!hit) fail(`${edition} features`, `missing ${className} ${name} at level ${level}`);
+      }
     }
   }
 }
