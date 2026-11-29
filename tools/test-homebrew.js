@@ -204,32 +204,52 @@ const PACK = {
       level: 3,
       desc: 'You steady yourself as a reaction.',
     },
+    {
+      type: 'species',
+      name: 'Saltborn',
+      traits: 'You can breathe salt water and hold your breath for an hour.',
+    },
+    {
+      type: 'subclass',
+      name: 'Harbour Warden',
+      class: 'Fighter',
+      level: 3,
+      desc: 'You guard the docks, and the tide answers when you call.',
+    },
   ],
 };
 
 /* 1. A JSON pack becomes typed entries. */
 {
   const parsed = api.parseHomebrewJson(JSON.stringify(PACK));
-  eq('pack entry count', parsed.entries.length, 5);
+  eq('pack entry count', parsed.entries.length, 7);
   eq('pack problems', parsed.problems, []);
-  eq('pack types', parsed.entries.map((entry) => entry.type), ['spell', 'weapon', 'armor', 'gear', 'feature']);
+  eq('pack types', parsed.entries.map((entry) => entry.type),
+    ['spell', 'weapon', 'armor', 'gear', 'feature', 'species', 'subclass']);
   eq('feature class alias', parsed.entries[4].className, 'Fighter');
   eq('spell class list', parsed.entries[0].classes, ['Wizard', 'Sorcerer']);
   eq('gear qty', parsed.entries[3].qty, 2);
   eq('cost text', parsed.entries[1].cost, { quantity: 25, unit: 'gp' });
-  eq('summary', api.homebrewSummary(parsed.entries), '1 spell · 1 weapon · 1 armor · 1 item · 1 feature');
+  eq('species traits become the description', parsed.entries[5].desc,
+    'You can breathe salt water and hold your breath for an hour.');
+  eq('subclass class', parsed.entries[6].className, 'Fighter');
+  eq('summary', api.homebrewSummary(parsed.entries),
+    '1 spell · 1 weapon · 1 armor · 1 item · 1 feature · 1 species · 1 subclass');
 }
 
 /* 2. A bare array and the SRD's own shape are accepted too. */
 {
-  eq('bare array', api.parseHomebrewJson(JSON.stringify(PACK.entries)).entries.length, 5);
+  eq('bare array', api.parseHomebrewJson(JSON.stringify(PACK.entries)).entries.length, 7);
   const shaped = api.parseHomebrewJson(JSON.stringify({
     spells: [PACK.entries[0]],
     items: [PACK.entries[3]],
     features: [PACK.entries[4]],
+    species: [PACK.entries[5]],
+    subclasses: [PACK.entries[6]],
   }));
-  eq('SRD-shaped pack count', shaped.entries.length, 3);
-  eq('SRD-shaped types', shaped.entries.map((entry) => entry.type).sort(), ['feature', 'gear', 'spell']);
+  eq('SRD-shaped pack count', shaped.entries.length, 5);
+  eq('SRD-shaped types', shaped.entries.map((entry) => entry.type).sort(),
+    ['feature', 'gear', 'species', 'spell', 'subclass']);
 }
 
 /* 3. Each unusable row is skipped with a reason, and the good row survives. */
@@ -250,6 +270,22 @@ const PACK = {
   ok('AC reported', result.problems[3] === 'entry 5: missing AC', result.problems[3]);
   ok('level reported', result.problems[4] === 'entry 6: Level must be a number', result.problems[4]);
   ok('bonus damage is legal', result.entries[0].dmg === '1d8+1');
+}
+
+/* 3b. A subclass needs its class; species may arrive under the "race" name. */
+{
+  const parsed = api.parseHomebrewJson(JSON.stringify([
+    { type: 'subclass', name: 'Nameless Path' },
+    { type: 'race', name: 'Reefkin', traits: 'You can see in dim light.' },
+    { type: 'species', name: 'Tidekin', traits: ['Darkvision', 'Swim speed'] },
+    { type: 'archetype', name: 'Tidecaller', class: 'Druid', level: 'soon' },
+  ]));
+  eq('subclass without a class is refused', parsed.entries.map((entry) => entry.name), ['Reefkin', 'Tidekin']);
+  eq('race alias lands as a species', parsed.entries[0].type, 'species');
+  eq('species traits kept', parsed.entries[0].desc, 'You can see in dim light.');
+  eq('species trait lists join up', parsed.entries[1].desc, 'Darkvision · Swim speed');
+  ok('missing class reported', parsed.problems[0] === 'entry 1: missing Class', parsed.problems[0]);
+  ok('subclass level reported', parsed.problems[1] === 'entry 4: Level must be a number', parsed.problems[1]);
 }
 
 /* 4. JSON that is not a pack is refused with a readable reason. */
@@ -296,6 +332,9 @@ const PACK = {
   eq('spells alias', api.homebrewType('Spells'), 'spell');
   eq('armour alias', api.homebrewType('Armour'), 'armor');
   eq('item alias', api.homebrewType('items'), 'gear');
+  eq('race alias', api.homebrewType('Race'), 'species');
+  eq('ancestry alias', api.homebrewType('ancestry'), 'species');
+  eq('archetype alias', api.homebrewType('Archetype'), 'subclass');
   eq('unknown alias', api.homebrewType('monster'), '');
   eq('boolean yes', api.homebrewBool('Yes'), true);
   eq('boolean no', api.homebrewBool('No'), false);
@@ -315,17 +354,21 @@ const PACK = {
     { type: 'spell', name: 'Overreach', level: 12 },
     { type: 'feature', name: 'Early', level: 0 },
     { type: 'armor', name: 'Tower', ac: 40 },
+    { type: 'subclass', name: 'Late Path', class: 'Rogue', level: 0 },
   ]));
   eq('spell clamp', parsed.entries[0].level, 9);
   eq('feature clamp', parsed.entries[1].level, 1);
   eq('armor clamp', parsed.entries[2].ac, 30);
+  eq('subclass clamp', parsed.entries[3].level, 1);
 }
 
 /* 10. A bulk add skips what the sheet already records. */
 {
   const spell = api.normalizeHomebrewEntry({ type: 'spell', name: 'Ember Lash' }).entry;
   const feature = api.normalizeHomebrewEntry({ type: 'feature', name: 'Steady Stance', level: 3 }).entry;
-  const empty = () => ({ spellcasting: { spells: [] }, attacks: [], inventory: [], features: [] });
+  const species = api.normalizeHomebrewEntry({ type: 'species', name: 'Saltborn' }).entry;
+  const subclass = api.normalizeHomebrewEntry({ type: 'subclass', name: 'Harbour Warden', class: 'Fighter' }).entry;
+  const empty = () => ({ meta: {}, spellcasting: { spells: [] }, attacks: [], inventory: [], features: [] });
 
   api.setState(empty());
   eq('nothing on an empty sheet', api.sheetHasHomebrew(spell), false);
@@ -342,6 +385,11 @@ const PACK = {
   api.setState({ ...empty(), features: [{ name: 'Steady Stance' }] });
   eq('features match in their own list', api.sheetHasHomebrew(feature), true);
   eq('spell is not found in features', api.sheetHasHomebrew(spell), false);
+
+  api.setState({ ...empty(), meta: { race: 'saltborn' } });
+  eq('species is found on meta', api.sheetHasHomebrew(species), true);
+  api.setState({ ...empty(), meta: { race: 'Saltborn', subclass: 'Harbour Warden' } });
+  eq('subclass is found on meta', api.sheetHasHomebrew(subclass), true);
   api.setState(empty());
 }
 
@@ -358,7 +406,7 @@ const PACK = {
   })).entries;
   const merged = api.mergeHomebrewEntries(existing, incoming);
   eq('merge counts', [merged.added, merged.updated], [1, 1]);
-  eq('merge size', merged.entries.length, 6);
+  eq('merge size', merged.entries.length, 8);
   eq('merge updated level', merged.entries.find((entry) => entry.name === 'ember lash').level, 2);
   eq('merge keeps id', merged.entries.find((entry) => entry.name === 'ember lash').id, target.id);
   eq('merge leaves others alone', merged.entries.find((entry) => entry.name === 'Cutlass').id, other.id);
@@ -399,7 +447,7 @@ const PACK = {
 {
   const entries = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
   const sheet = {
-    meta: { name: 'Salt' },
+    meta: { name: 'Salt', race: 'Saltborn', subclass: 'Harbour Warden' },
     spellcasting: { spells: [{ name: 'Ember Lash', srd: 'Ember Lash' }] },
     attacks: [{ name: 'Cutlass +1', srd: 'Cutlass' }, { name: 'Longsword' }],
     inventory: [{ name: 'Dented Plate', srd: 'dented plate' }, { name: 'Rope' }],
@@ -407,14 +455,14 @@ const PACK = {
   };
   const payload = api.sheetExportPayload(sheet, entries);
   eq('carried entries', payload.homebrew.map((entry) => entry.name).sort(),
-    ['Cutlass', 'Dented Plate', 'Ember Lash', 'Steel Resolve']);
+    ['Cutlass', 'Dented Plate', 'Ember Lash', 'Harbour Warden', 'Saltborn', 'Steel Resolve']);
   ok('no library ids travel', payload.homebrew.every((entry) => entry.id === undefined));
   eq('payload keeps the sheet', payload.meta.name, 'Salt');
   eq('unused homebrew stays home', payload.homebrew.some((entry) => entry.name === 'Potion of Vigor'), false);
 
   const split = api.splitSheetPayload(JSON.parse(JSON.stringify(payload)));
   eq('split removes the carried block', Object.prototype.hasOwnProperty.call(split.sheet, 'homebrew'), false);
-  eq('split validates the block', split.carried.entries.length, 4);
+  eq('split validates the block', split.carried.entries.length, 6);
   eq('split problems', split.carried.problems, []);
   eq('carried text arrives intact', split.carried.entries.find((entry) => entry.name === 'Cutlass').desc,
     'A short, broad blade for close work.');
@@ -437,8 +485,8 @@ const PACK = {
   const fromCsv = api.parseHomebrewCsv(csvText);
   eq('sample JSON problems', fromJson.problems, []);
   eq('sample CSV problems', fromCsv.problems, []);
-  eq('sample covers five types', [...new Set(fromJson.entries.map((entry) => entry.type))].sort(),
-    ['armor', 'feature', 'gear', 'spell', 'weapon']);
+  eq('sample covers seven types', [...new Set(fromJson.entries.map((entry) => entry.type))].sort(),
+    ['armor', 'feature', 'gear', 'species', 'spell', 'subclass', 'weapon']);
   eq('sample CSV matches the JSON', strip(fromCsv.entries), strip(fromJson.entries));
   ok('sample keeps a description on every entry',
     fromJson.entries.every((entry) => entry.desc && entry.desc.length > 20));

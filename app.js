@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.11';
+const APP_VERSION = '1.9.12';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -70,6 +70,8 @@ const SRD_TABS = [
   { key: 'armor', label: 'Armor' },
   { key: 'gear', label: 'Gear' },
   { key: 'features', label: 'Features' },
+  { key: 'species', label: 'Species' },
+  { key: 'subclasses', label: 'Subclasses' },
 ];
 
 const SRD_LIMIT = 60;
@@ -120,6 +122,7 @@ function defaultState() {
       className: 'Fighter',
       level: 1,
       race: 'Human',
+      subclass: '',
       background: 'Soldier',
       alignment: 'Neutral Good',
       xp: 0,
@@ -218,6 +221,7 @@ function normalize(sheet) {
   // so clamp them here: every derived number (skills, saves, passive scores)
   // is then legal no matter where the sheet came from.
   sheet.meta.level = clamp(Math.round(num(sheet.meta.level, 1)), 1, 20);
+  sheet.meta.subclass = String(sheet.meta.subclass || '');
   ABILITIES.forEach((ability) => {
     sheet.abilities[ability.key] = clamp(Math.round(num(sheet.abilities[ability.key], 10)), 1, 30);
   });
@@ -610,11 +614,11 @@ function renderSrdPanel() {
       <div class="srd-head">
         <div>
           <h2 id="srd-title">SRD library</h2>
-          <p class="hint">Add a standard entry, then edit it on the sheet to make it homebrew.</p>
+          <p class="hint">Add a standard entry, or a homebrew one. Species and subclasses fill the identity pickers.</p>
         </div>
         <div class="srd-head-actions">
           <button type="button" class="btn small" data-srd-action="homebrew"
-            title="Import homebrew spells, weapons, armour, items and features">Homebrew…</button>
+            title="Import homebrew spells, weapons, armour, items, features, species and subclasses">Homebrew…</button>
           <button type="button" class="icon-btn" data-srd-action="close" aria-label="Close SRD library">×</button>
         </div>
       </div>
@@ -637,7 +641,7 @@ function renderSrdPanel() {
       <ul class="srd-list" id="srd-list"></ul>
       <div class="srd-foot">
         Spells, equipment and features from SRD 5.1 (2014) and SRD 5.2 (2024), © Wizards of the Coast, licensed CC BY 4.0.
-        Added entries are copies — edit them on the sheet and your homebrew wins.
+        Added spells, gear and features are copies — edit them on the sheet and your homebrew wins. Species and subclasses are chosen rather than copied.
       </div>
     </div>`;
 }
@@ -690,6 +694,13 @@ function srdRow(item, index) {
     meta = [item.category, formatCost(item.cost), item.weight ? `${item.weight} lb` : ''].filter(Boolean).join(' · ');
     extra = item.contents ? `Contains ${item.contents}` : '';
     actions = addButton('pack', 'Add to pack');
+  } else if (srdTab === 'species') {
+    meta = 'Species';
+    actions = addButton('species', 'Use species');
+  } else if (srdTab === 'subclasses') {
+    meta = [item.className && `${item.className} subclass`, item.level ? `Level ${num(item.level)}` : '']
+      .filter(Boolean).join(' · ') || 'Subclass';
+    actions = addButton('subclass', 'Use subclass');
   } else {
     meta = [item.className && `${item.className}${item.level ? ` ${item.level}` : ''}`, 'Class feature']
       .filter(Boolean).join(' · ');
@@ -713,8 +724,11 @@ function renderSrdList() {
   if (!list) return;
   const count = document.getElementById('srd-count');
   const data = srdData();
+  // Species and subclasses are homebrew-only tabs, so they still list even if
+  // the edition's data file has not loaded (or could not).
+  const localBrew = homebrewTabEntries(srdTab);
 
-  if (!data) {
+  if (!data && !localBrew.length) {
     srdVisible = [];
     list.innerHTML = srdFailed
       ? `<li class="srd-empty">Could not load ${esc(RULESETS[rulesetKey()].file)}. Check that it sits next to index.html, then reopen this panel.</li>`
@@ -736,7 +750,11 @@ function renderSrdList() {
   }
   list.innerHTML = srdVisible.length
     ? srdVisible.map(srdRow).join('')
-    : '<li class="srd-empty">Nothing matches that search.</li>';
+    : srdQuery.trim()
+      ? '<li class="srd-empty">Nothing matches that search.</li>'
+      : ['species', 'subclasses'].includes(srdTab)
+        ? `<li class="srd-empty">No homebrew ${esc(srdTabLabel())} yet. Import a pack with the Homebrew… button.</li>`
+        : '<li class="srd-empty">Nothing matches that search.</li>';
 }
 
 function startSrdLoad() {
@@ -801,6 +819,24 @@ function srdCopyRow(mode, item) {
 
 function addFromSrd(mode, item) {
   if (!item) return;
+  // Species and subclasses are identity choices rather than sheet rows, so they
+  // set the picker instead of being copied into a list.
+  if (mode === 'species') {
+    state.meta.race = item.name;
+    commit();
+    toast(`${item.name} chosen`, 'Species is set on the identity card.');
+    return;
+  }
+  if (mode === 'subclass') {
+    state.meta.subclass = item.name;
+    const mismatch = item.className
+      && String(item.className).toLowerCase() !== String(state.meta.className || '').toLowerCase();
+    commit();
+    toast(`${item.name} chosen`, mismatch
+      ? `It is a ${item.className} subclass — set Class to ${item.className} to match.`
+      : 'Subclass is set on the identity card.');
+    return;
+  }
   const row = srdCopyRow(mode, item);
   if (!row) return;
   if (mode === 'spell') state.spellcasting.spells.push(row);
@@ -889,6 +925,8 @@ const HOMEBREW_TYPES = {
   armor: { tab: 'armor', label: 'Armor', plural: 'armor', copy: 'pack' },
   gear: { tab: 'gear', label: 'Item', plural: 'items', copy: 'pack' },
   feature: { tab: 'features', label: 'Feature', plural: 'features', copy: 'feature' },
+  species: { tab: 'species', label: 'Species', plural: 'species', copy: 'species' },
+  subclass: { tab: 'subclasses', label: 'Subclass', plural: 'subclasses', copy: 'subclass' },
 };
 
 const HOMEBREW_TYPE_ALIASES = {
@@ -897,6 +935,8 @@ const HOMEBREW_TYPE_ALIASES = {
   armor: 'armor', armour: 'armor', armors: 'armor', armours: 'armor',
   gear: 'gear', item: 'gear', items: 'gear', equipment: 'gear',
   feature: 'feature', features: 'feature',
+  species: 'species', specie: 'species', race: 'species', races: 'species', ancestry: 'species', lineage: 'species',
+  subclass: 'subclass', subclasses: 'subclass', archetype: 'subclass', archetypes: 'subclass', path: 'subclass',
 };
 
 /** The spreadsheet's header names, mapped to the keys a pack entry uses. */
@@ -983,7 +1023,8 @@ function normalizeHomebrewEntry(raw) {
   const weightProblem = numberProblem(weightRaw, 'Weight');
   if (weightProblem) return { problem: weightProblem };
   const cost = parseCostText(raw.cost);
-  const desc = text(raw.desc ?? raw.description ?? raw.notes);
+  const traits = Array.isArray(raw.traits) ? raw.traits.join(' · ') : raw.traits;
+  const desc = text(raw.desc ?? raw.description ?? raw.notes ?? (type === 'species' ? traits : ''));
 
   if (type === 'spell') {
     const levelProblem = numberProblem(raw.level, 'Level');
@@ -1065,6 +1106,24 @@ function normalizeHomebrewEntry(raw) {
     };
   }
 
+  if (type === 'species') return { entry: { type, name, desc } };
+
+  if (type === 'subclass') {
+    const className = text(raw.className ?? raw.class);
+    if (!className) return { problem: 'missing Class' };
+    const levelProblem = numberProblem(raw.level, 'Level');
+    if (levelProblem) return { problem: levelProblem };
+    return {
+      entry: {
+        type,
+        name,
+        className,
+        level: clamp(Math.round(num(raw.level, 3)), 1, 20),
+        desc,
+      },
+    };
+  }
+
   const levelProblem = numberProblem(raw.level, 'Level');
   if (levelProblem) return { problem: levelProblem };
   return {
@@ -1100,9 +1159,10 @@ function parseHomebrewJson(text) {
   }
   if (Array.isArray(parsed)) return collectHomebrew(parsed, 'entry', 1);
   if (isObject(parsed) && Array.isArray(parsed.entries)) return collectHomebrew(parsed.entries, 'entry', 1);
-  if (isObject(parsed) && ['spells', 'weapons', 'armor', 'gear', 'items', 'features'].some((key) => Array.isArray(parsed[key]))) {
+  const groups = ['spells', 'weapons', 'armor', 'gear', 'items', 'features', 'species', 'subclasses', 'races'];
+  if (isObject(parsed) && groups.some((key) => Array.isArray(parsed[key]))) {
     const list = [];
-    ['spells', 'weapons', 'armor', 'gear', 'items', 'features'].forEach((key) => {
+    groups.forEach((key) => {
       (parsed[key] || []).forEach((item) => {
         if (isObject(item)) list.push({ ...item, type: homebrewType(key) });
       });
@@ -1148,11 +1208,12 @@ function homebrewCsvRows(entries) {
     const weapon = type === 'weapon';
     const armor = type === 'armor';
     const gear = type === 'gear';
+    const subclass = type === 'subclass';
     const row = {
       Type: HOMEBREW_TYPES[type] ? HOMEBREW_TYPES[type].label : '',
       Name: entry.name,
       Qty: gear ? num(entry.qty, 1) : '',
-      Level: spell || type === 'feature' ? num(entry.level) : '',
+      Level: spell || type === 'feature' || subclass ? num(entry.level) : '',
       School: spell ? entry.school || '' : '',
       'Cast Time': spell ? entry.time || '' : '',
       Range: spell ? entry.range || '' : weapon ? entry.range || '' : '',
@@ -1160,7 +1221,7 @@ function homebrewCsvRows(entries) {
       Duration: spell ? entry.duration || '' : '',
       Concentration: spell && entry.concentration ? 'Yes' : '',
       Ritual: spell && entry.ritual ? 'Yes' : '',
-      Class: spell ? (entry.classes || []).join('; ') : type === 'feature' ? entry.className || '' : '',
+      Class: spell ? (entry.classes || []).join('; ') : type === 'feature' || subclass ? entry.className || '' : '',
       Category: weapon || armor || gear ? entry.category || '' : '',
       AC: armor ? num(entry.ac) : '',
       Strength: armor && entry.strMin ? num(entry.strMin) : '',
@@ -1168,7 +1229,7 @@ function homebrewCsvRows(entries) {
       Damage: weapon ? entry.dmg || '' : '',
       'Damage Type': weapon ? entry.dtype || '' : '',
       Properties: weapon ? (entry.props || []).join('; ') : '',
-      'Weight (lb)': spell || type === 'feature' ? '' : num(entry.weight) || '',
+      'Weight (lb)': spell || type === 'feature' || subclass || type === 'species' ? '' : num(entry.weight) || '',
       Cost: weapon || armor || gear ? cost : '',
       Description: entry.desc || '',
     };
@@ -1310,6 +1371,11 @@ function homebrewEntryDetail(entry) {
     return [entry.category, `${entry.dmg || ''} ${String(entry.dtype || '').toLowerCase()}`.trim(),
       entry.weight ? `${num(entry.weight)} lb` : ''].filter(Boolean).join(' · ');
   }
+  if (entry.type === 'species') return '';
+  if (entry.type === 'subclass') {
+    return [entry.className && `${entry.className} subclass`, entry.level ? `Level ${num(entry.level)}` : '']
+      .filter(Boolean).join(' · ');
+  }
   if (entry.type === 'armor') {
     return [entry.category, `AC ${num(entry.ac)}`, entry.weight ? `${num(entry.weight)} lb` : '']
       .filter(Boolean).join(' · ');
@@ -1346,7 +1412,7 @@ function renderHomebrewPanel() {
       <div class="srd-head">
         <div>
           <h2 id="homebrew-title">Homebrew library</h2>
-          <p class="hint">Spells, weapons, armour, items and class features of your own. They appear in the SRD library on every sheet, and homebrew features are offered by level-up.</p>
+          <p class="hint">Spells, weapons, armour, items, class features, species and subclasses of your own. They appear in the SRD library on every sheet, homebrew features are offered by level-up, and species and subclasses fill the identity pickers.</p>
         </div>
         <button type="button" class="icon-btn" data-brew-action="close" aria-label="Close homebrew library">×</button>
       </div>
@@ -1493,7 +1559,10 @@ function addHomebrewToSheet(entries) {
   lastEditAt = Date.now();
   entries.forEach((entry) => {
     const meta = HOMEBREW_TYPES[entry.type];
-    const row = meta ? srdCopyRow(meta.copy, entry) : null;
+    if (!meta) return;
+    if (meta.copy === 'species') { state.meta.race = entry.name; return; }
+    if (meta.copy === 'subclass') { state.meta.subclass = entry.name; return; }
+    const row = srdCopyRow(meta.copy, entry);
     if (!row) return;
     if (meta.copy === 'spell') state.spellcasting.spells.push(row);
     else if (meta.copy === 'attack') state.attacks.push(row);
@@ -1507,21 +1576,31 @@ function addHomebrewToSheet(entries) {
 function sheetHasHomebrew(entry) {
   const meta = HOMEBREW_TYPES[entry.type];
   if (!meta) return false;
+  const name = String(entry.name || '').trim().toLowerCase();
+  if (meta.copy === 'species') return String((state.meta || {}).race || '').trim().toLowerCase() === name;
+  if (meta.copy === 'subclass') return String((state.meta || {}).subclass || '').trim().toLowerCase() === name;
   const list = meta.copy === 'spell' ? state.spellcasting.spells
     : meta.copy === 'attack' ? state.attacks
       : meta.copy === 'feature' ? state.features
         : state.inventory;
-  const name = String(entry.name || '').trim().toLowerCase();
   return list.some((row) => String(row.srd || '').trim().toLowerCase() === name
     || String(row.name || '').trim().toLowerCase() === name);
 }
 
 function addAllHomebrewToSheet() {
   if (!homebrew.entries.length) return;
-  const pending = homebrew.entries.filter((entry) => !sheetHasHomebrew(entry));
-  const skipped = homebrew.entries.length - pending.length;
+  // Species and subclasses set one picker each, so a bulk add would only keep
+  // the last one; they are chosen individually from the library instead.
+  const copyable = homebrew.entries.filter((entry) => {
+    const meta = HOMEBREW_TYPES[entry.type];
+    return meta && meta.copy !== 'species' && meta.copy !== 'subclass';
+  });
+  const pending = copyable.filter((entry) => !sheetHasHomebrew(entry));
+  const skipped = copyable.length - pending.length;
   if (!pending.length) {
-    toast('Already on the sheet', 'Every homebrew entry has been copied already.');
+    toast('Nothing to add', copyable.length
+      ? 'Every homebrew entry has been copied already.'
+      : 'Species and subclasses are chosen with the pickers on the sheet.');
     return;
   }
   const confirmed = window.confirm(
@@ -2015,6 +2094,9 @@ function sheetSourceKeys(sheet) {
     add('gear', row.srd);
   });
   (source.features || []).forEach((row) => row && add('feature', row.srd));
+  // Species and subclasses live on meta rather than a sheet row.
+  add('species', (source.meta || {}).race);
+  add('subclass', (source.meta || {}).subclass);
   return keys;
 }
 
@@ -2742,6 +2824,7 @@ function builderDraftSheet() {
     className: 'Fighter',
     level: 1,
     race: '',
+    subclass: '',
     alignment: '',
     ruleset: rulesetKey(),
     abilities: { method: 'pointbuy', scores: { ...BUILDER_SCORES } },
@@ -2761,12 +2844,22 @@ function builderDraftSheet() {
 
 /* ----------------------------- steps ----------------------------- */
 
-/** The SRD race options for a draft, keeping a homebrew or imported value as one. */
+/** The species options for a draft, keeping a homebrew or imported value as one. */
 function builderRaceOptions(draft) {
   const current = String(draft.race || '').trim();
-  const races = srdRaces(draft.ruleset);
+  const races = speciesOptions(draft.ruleset);
   const options = !current || races.includes(current) ? races : [...races, current];
-  return `${current ? '' : '<option value="" selected>Choose a race…</option>'}`
+  return `${current ? '' : '<option value="" selected>Choose a species…</option>'}`
+    + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
+    + '<option value="__other">Other…</option>';
+}
+
+/** The homebrew subclasses for a draft's class, keeping a typed value. */
+function builderSubclassOptions(draft) {
+  const current = String(draft.subclass || '').trim();
+  const names = subclassNames(draft.className);
+  const options = !current || names.includes(current) ? names : [...names, current];
+  return `<option value="" ${current ? '' : 'selected'}>— none —</option>`
     + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
     + '<option value="__other">Other…</option>';
 }
@@ -2788,14 +2881,19 @@ function builderCharacterStep(draft) {
       <label class="field"><span class="label">Character name</span>
         <input type="text" data-builder-field="name" value="${esc(draft.name)}" placeholder="Name your adventurer" aria-label="Character name">
       </label>
-      <label class="field"><span class="label">Race or species</span>
-        <select data-builder-field="race" aria-label="Race or species">
+      <label class="field"><span class="label">Species</span>
+        <select data-builder-field="race" aria-label="Species">
           ${builderRaceOptions(draft)}
         </select>
       </label>
       <label class="field"><span class="label">Alignment</span>
         <select data-builder-field="alignment" aria-label="Alignment">
           ${builderAlignmentOptions(draft)}
+        </select>
+      </label>
+      <label class="field"><span class="label">Subclass</span>
+        <select data-builder-field="subclass" aria-label="Subclass">
+          ${builderSubclassOptions(draft)}
         </select>
       </label>
       <label class="field"><span class="label">Level</span>
@@ -2822,7 +2920,7 @@ function builderCharacterStep(draft) {
         <div class="builder-summary-row"><span>Proficiency bonus</span><strong>${fmt(profBonus(draft.level))}</strong></div>
         <div class="builder-summary-row"><span>Hit dice</span><strong>${clamp(num(draft.level, 1), 1, 20)}${esc(info.die)}</strong></div>
       </div>
-      <p class="hint">The race list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — but the bundled data carries no racial traits, so add those on the sheet as homebrew. Backgrounds and subclasses are free text.</p>
+      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. The bundled data carries no racial traits, so keep those in the homebrew description. Subclass options are the homebrew subclasses for the chosen class; backgrounds are free text.</p>
     </section>`;
 }
 
@@ -3003,7 +3101,7 @@ function builderKitStep(draft) {
     ? builderSpellSection(draft, data)
     : `<section class="builder-section"><h3>Spells</h3><p class="hint">The SRD gives ${esc(draft.className)} no spell list.</p></section>`}
     ${builderFeatureSection(draft)}
-    <p class="hint">Homebrew spells, weapons, armour, gear and features sit alongside the SRD's here and on the sheet. Import packs from the Homebrew library.</p>`;
+    <p class="hint">Homebrew spells, weapons, armour, gear and features sit alongside the SRD's here and on the sheet. Homebrew species and subclasses are chosen in step 1. Import packs from the Homebrew library.</p>`;
 }
 
 function builderReviewStep(draft) {
@@ -3018,7 +3116,8 @@ function builderReviewStep(draft) {
     <div class="builder-summary-list">
       ${row('Name', esc(draft.name || 'New Adventurer'))}
       ${row('Class &amp; level', `${esc(draft.className)} ${clamp(num(draft.level, 1), 1, 20)}`)}
-      ${row('Race', esc(draft.race || '—'))}
+      ${row('Subclass', esc(draft.subclass || '—'))}
+      ${row('Species', esc(draft.race || '—'))}
       ${row('Alignment', esc(draft.alignment || '—'))}
       ${row('Scores', ABILITIES.map((ability) => `${ability.short} ${num(scores[ability.key])} (${fmt(abilityMod(scores[ability.key]))})`).join(' · '))}
       ${row('Hit points', String(hp))}
@@ -3118,6 +3217,8 @@ function builderSetClass(name) {
   builderDraft.featureKey = '';
   builderDraft.skills = {};
   builderDraft.spells = [];
+  // A subclass belongs to its class, so changing class starts that choice again.
+  builderDraft.subclass = '';
   builderFocus = `[data-builder-class="${name}"]`;
   renderBuilder();
 }
@@ -3237,6 +3338,7 @@ function applyBuilder() {
   sheet.meta.className = draft.className;
   sheet.meta.level = clamp(num(draft.level, 1), 1, 20);
   sheet.meta.race = draft.race;
+  sheet.meta.subclass = String(draft.subclass || '').trim();
   // A draft opened before alignment was asked for has no value: leave the
   // sheet's own blank rather than writing "undefined" into the field.
   sheet.meta.alignment = String(draft.alignment || '').trim();
@@ -3340,6 +3442,19 @@ builderOverlay.addEventListener('input', (event) => {
       if (name) draft.alignment = name;
       // Re-render so the select shows the typed alignment instead of "Other…".
       builderFocus = '[data-builder-field="alignment"]';
+      renderBuilder();
+      return;
+    }
+    if (key === 'subclass') {
+      if (field.value !== '__other') {
+        draft.subclass = field.value;
+        return;
+      }
+      const entered = window.prompt('Subclass', draft.subclass || '');
+      const name = String(entered || '').trim();
+      if (name) draft.subclass = name;
+      // Re-render so the select shows the typed subclass instead of "Other…".
+      builderFocus = '[data-builder-field="subclass"]';
       renderBuilder();
       return;
     }
@@ -3728,8 +3843,11 @@ function renderIdentity(pb) {
           <label class="field"><span class="label">Level</span>
             <input type="number" min="1" max="20" data-path="meta.level" data-focus-key="meta.level" value="${esc(meta.level)}" aria-label="Level">
           </label>
-          <label class="field"><span class="label">Race</span>
+          <label class="field"><span class="label">Species</span>
             ${racePicker(meta)}
+          </label>
+          <label class="field"><span class="label">Subclass</span>
+            ${subclassPicker(meta)}
           </label>
           <label class="field"><span class="label">Background</span>
             <input type="text" data-path="meta.background" data-focus-key="meta.background" value="${esc(meta.background)}" aria-label="Background">
@@ -3757,6 +3875,7 @@ function renderIdentity(pb) {
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
         <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
+        ${identityHomebrewNote()}
       </div>
       <div class="quick-stats">
         <div class="stat"><span class="stat-label">Proficiency</span><span class="stat-value">${fmt(pb)}</span></div>
@@ -3825,20 +3944,95 @@ function srdRaces(ruleset) {
   return SRD_RACES[ruleset] || SRD_RACES['2014'];
 }
 
+/** Homebrew species names, so the pickers can offer them beside the SRD's. */
+function homebrewSpeciesNames() {
+  return homebrew.entries
+    .filter((entry) => entry.type === 'species')
+    .map((entry) => String(entry.name || '').trim())
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** The SRD species for an edition plus homebrew species, which shadow by name. */
+function speciesOptions(ruleset) {
+  const brew = homebrewSpeciesNames();
+  const brewKeys = new Set(brew.map((name) => name.toLowerCase()));
+  return [...brew, ...srdRaces(ruleset).filter((name) => !brewKeys.has(name.toLowerCase()))];
+}
+
+/** Homebrew subclasses for a class; one with no class is offered to every class. */
+function homebrewSubclasses(className) {
+  const wanted = String(className || '').trim().toLowerCase();
+  return homebrew.entries
+    .filter((entry) => entry.type === 'subclass'
+      && (!wanted || !String(entry.className || '').trim()
+        || String(entry.className).trim().toLowerCase() === wanted))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+function subclassNames(className) {
+  return homebrewSubclasses(className).map((entry) => String(entry.name || '').trim()).filter(Boolean);
+}
+
 function racePicker(meta) {
   const current = String(meta.race || '').trim();
-  const races = srdRaces(rulesetKey());
+  const races = speciesOptions(rulesetKey());
   const options = !current || races.includes(current) ? races : [...races, current];
-  return `<select data-race-picker data-focus-key="meta.race" aria-label="Race">
-    ${current ? '' : '<option value="" selected>Choose a race…</option>'}
+  return `<select data-race-picker data-focus-key="meta.race" aria-label="Species">
+    ${current ? '' : '<option value="" selected>Choose a species…</option>'}
     ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
     <option value="__other">Other…</option>
   </select>`;
 }
 
+function subclassPicker(meta) {
+  const current = String(meta.subclass || '').trim();
+  const names = subclassNames(meta.className);
+  const options = !current || names.includes(current) ? names : [...names, current];
+  return `<select data-subclass-picker data-focus-key="meta.subclass" aria-label="Subclass">
+    <option value="" ${current ? '' : 'selected'}>— none —</option>
+    ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+    <option value="__other">Other…</option>
+  </select>`;
+}
+
+function pickSubclass(value) {
+  if (value === '__other') {
+    const entered = window.prompt('Subclass', String(state.meta.subclass || ''));
+    const name = String(entered || '').trim();
+    // Cancelled or blank: re-render so the picker falls back to the real value.
+    if (!name) {
+      render();
+      return;
+    }
+    state.meta.subclass = name;
+    commit();
+    return;
+  }
+  state.meta.subclass = value || '';
+  commit();
+}
+
+/** The description of a homebrew species or subclass chosen on this sheet. */
+function identityHomebrewNote() {
+  const picks = [['species', state.meta.race], ['subclass', state.meta.subclass]]
+    .map(([type, value]) => {
+      const key = String(value || '').trim().toLowerCase();
+      if (!key) return '';
+      const entry = homebrew.entries.find((item) => item.type === type
+        && String(item.name || '').trim().toLowerCase() === key);
+      if (!entry || !entry.desc) return '';
+      const desc = String(entry.desc);
+      const short = desc.length > 180 ? `${desc.slice(0, 180)}…` : desc;
+      return `<span><strong>${esc(entry.name)}</strong> — ${esc(short)}</span>`;
+    })
+    .filter(Boolean);
+  return picks.length ? `<p class="ruleset-note identity-brew">${picks.join('<br>')}</p>` : '';
+}
+
 function pickRace(value) {
   if (value === '__other') {
-    const entered = window.prompt('Race or species', String(state.meta.race || ''));
+    const entered = window.prompt('Species', String(state.meta.race || ''));
     const name = String(entered || '').trim();
     // Cancelled or blank: re-render so the picker falls back to the real race
     // instead of sitting on "Other…".
@@ -4304,7 +4498,7 @@ function view() {
         <button type="button" class="btn small" data-action="export-csv"
           title="Download inventory, attacks and spells as a spreadsheet you can edit and import back">Export CSV</button>
         <button type="button" class="btn small" data-action="homebrew"
-          title="Import or export homebrew spells, weapons, armour, items and class features">Homebrew</button>
+          title="Import or export homebrew spells, weapons, armour, items, class features, species and subclasses">Homebrew</button>
         <button type="button" class="btn small" data-action="import"
           title="Import a JSON backup, or a CSV of inventory, attacks and spells">Import</button>
         <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
@@ -4425,6 +4619,10 @@ app.addEventListener('change', (event) => {
   }
   if (target.dataset && target.dataset.alignmentPicker !== undefined) {
     pickAlignment(target.value);
+    return;
+  }
+  if (target.dataset && target.dataset.subclassPicker !== undefined) {
+    pickSubclass(target.value);
     return;
   }
   if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;

@@ -56,23 +56,24 @@ Then open http://localhost:8000.
 - **Build scores** on the Ability Scores card is the stat builder on its own: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up). Features the SRD renamed between printings (Action Surge, Indomitable, Mystic Arcanum) are matched by their base name, so a sheet saved before the rename is not offered them a second time.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
-- **Race** is a picker too, from the SRD's own list for the current edition: nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc). **Other…** names a homebrew race, and a value the list doesn't know — an older import, or a race from the other edition — is kept as an option rather than dropped.
+- **Species** is a picker, from the SRD's own list for the current edition — nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc) — plus the species in your homebrew library. **Other…** names a species, and a value the list doesn't know — an older import, or a species from the other edition — is kept as an option rather than dropped.
+- **Subclass** is a picker of the homebrew subclasses for the class on the sheet (a subclass with no class is offered to every class). **— none —** clears it, **Other…** takes a free-text subclass, and a value the list doesn't know is kept as an option rather than dropped. A homebrew species or subclass shows its description under the identity block once chosen.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.9.11`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.9.12`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
-- **Homebrew** imports spells, weapons, armour, items and class features from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
+- **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
 ## Building a whole character
 
-**Build character**, beside **Level up**, opens a five-step wizard built from the bundled SRD and the sheet's own model. It always opens the same way — a blank name and race, Fighter, level 1 and a legal 27-point spread — rather than half-copying the sheet you already have:
+**Build character**, beside **Level up**, opens a five-step wizard built from the bundled SRD and the sheet's own model. It always opens the same way — a blank name and species, Fighter, level 1 and a legal 27-point spread — rather than half-copying the sheet you already have:
 
-1. **Class & level** — the twelve SRD classes, level 1–20, character name, the SRD race list for the chosen edition, the same alignment picker as the sheet (including **— none —** for an undecided character) and the rules edition. Hit die, saving throws, skill picks and spellcasting are shown as you choose; hit points (full hit die at level 1, average after that, plus CON) and proficiency update live.
+1. **Class & level** — the twelve SRD classes, level 1–20, character name, the SRD species list for the chosen edition plus any homebrew species, a subclass picker drawn from the homebrew subclasses for that class, the same alignment picker as the sheet (including **— none —** for an undecided character) and the rules edition. Hit die, saving throws, skill picks and spellcasting are shown as you choose; hit points (full hit die at level 1, average after that, plus CON) and proficiency update live.
 2. **Ability scores** — the same point buy / standard array / manual controls as the Ability Scores card, with the budget enforced.
 3. **Skills** — your class's own list with its pick count, and the other skills under a fold for a background or homebrew. Bonuses update as you pick, and extra picks are allowed.
 4. **Kit** — SRD and homebrew weapons (each with a magic-bonus box), armour and shields with a live AC, gear, the class's spells filtered by level, and every class feature at or below your level, ticked by default. Homebrew rows carry a **Homebrew** note so they are easy to tell apart. Weapons you have added are rebuilt from the class, level and scores the draft has when you next see them, so going back to change a level or a score updates their attack bonus and damage instead of leaving the old numbers behind.
-5. **Review** — the whole character at a glance: race, alignment, scores, HP, AC, saves, skills, attacks with their totals, features and spells. **Create character** confirms first, takes a restore point, and replaces the sheet; the previous one stays under History.
+5. **Review** — the whole character at a glance: species, subclass, alignment, scores, HP, AC, saves, skills, attacks with their totals, features and spells. **Create character** confirms first, takes a restore point, and replaces the sheet; the previous one stays under History.
 
-What the wizard deliberately leaves out: the bundled data holds no racial traits, backgrounds or subclass data, so the race name comes from the SRD list but its traits are homebrew, and subclass features appear in the ticked list for you to untick. Spell slots are not computed — the same reason level-up doesn't compute them — and are set on the Spellcasting card.
+What the wizard deliberately leaves out: the bundled data holds no racial traits, backgrounds or subclass data, so the species name comes from the SRD list and its traits from the homebrew description, subclasses come from your homebrew library, and subclass features appear in the ticked list for you to untick. Spell slots are not computed — the same reason level-up doesn't compute them — and are set on the Spellcasting card.
 
 ## Homebrew and magic items
 
@@ -82,9 +83,9 @@ Anything else homebrew is a normal row: add an attack, item, spell or feature an
 
 ## Importing homebrew content
 
-**Homebrew** in the toolbar (or **Homebrew…** in the SRD library) opens the homebrew library: your own spells, weapons, armour, items and class features, kept in this browser and shown in the SRD library of every sheet, in **Build character**'s kit, and in level-up. Import a whole pack from a plain JSON file or from a spreadsheet's CSV. Re-import the edited file and entries with the same type and name are updated, so nothing is retyped.
+**Homebrew** in the toolbar (or **Homebrew…** in the SRD library) opens the homebrew library: your own spells, weapons, armour, items, class features, species and subclasses, kept in this browser and shown in the SRD library of every sheet, in **Build character**'s kit, on the sheet's species and subclass pickers, and in level-up. Import a whole pack from a plain JSON file or from a spreadsheet's CSV. Re-import the edited file and entries with the same type and name are updated, so nothing is retyped.
 
-A worked example of all five types ships in `samples/`: **Load sample** in the panel imports `samples/homebrew-sample.json`, and `samples/homebrew-sample.csv` is the same pack written for a spreadsheet.
+A worked example of all seven types ships in `samples/`: **Load sample** in the panel imports `samples/homebrew-sample.json`, and `samples/homebrew-sample.csv` is the same pack written for a spreadsheet.
 
 **JSON** is an object with an `entries` array. A bare array, or an object shaped like the bundled data (`{"spells": [...]}` and friends), also works:
 
@@ -102,20 +103,24 @@ A worked example of all five types ships in `samples/`: **Load sample** in the p
     { "type": "item", "name": "Potion of Vigor", "category": "Potion",
       "qty": 2, "weight": 0.5, "cost": "50 gp", "desc": "Tastes of iron and honey." },
     { "type": "feature", "name": "Steel Resolve", "class": "Fighter", "level": 3,
-      "desc": "You steady yourself as a reaction." }
+      "desc": "You steady yourself as a reaction." },
+    { "type": "species", "name": "Saltborn",
+      "desc": "You can breathe salt water and hold your breath for an hour." },
+    { "type": "subclass", "name": "Harbour Warden", "class": "Fighter", "level": 3,
+      "desc": "Your 3rd-level subclass features, and the tide answers when you call." }
   ]
 }
 ```
 
-`armor` is the fifth type (`category`, `ac`, `strength`, `stealth`, `weight`, `cost`). `type` and `name` are the only required fields; armour also needs an `ac`, and a weapon's `dmg` must look like `1d8` or `1d8+1`. `desc` is shown in the library. A spell may name its `classes`; one with no class list is offered to every spellcasting class in **Build character**, which is friendlier for a pack whose spells are not class-bound.
+`armor` is the fifth type (`category`, `ac`, `strength`, `stealth`, `weight`, `cost`). `type` and `name` are the only required fields; armour also needs an `ac`, a weapon's `dmg` must look like `1d8` or `1d8+1`, and a `subclass` also needs its `class` (its `level` defaults to 3). A `species` takes `traits` as well as `desc`. `desc` is shown in the library and under the identity block when the species or subclass is chosen. A spell may name its `classes`; one with no class list is offered to every spellcasting class in **Build character**, which is friendlier for a pack whose spells are not class-bound.
 
-**CSV** is the spreadsheet route. **Export CSV** writes the header and every entry — with an empty library that is a blank template to fill in Excel, Numbers or Sheets. The columns are `Type, Name, Qty, Level, School, Cast Time, Range, Components, Duration, Concentration, Ritual, Class, Category, AC, Strength, Stealth, Damage, Damage Type, Properties, Weight (lb), Cost, Description`. `Type` accepts Spell, Weapon, Armor (or Armour), Item/Gear and Feature; `Properties` is `;`-separated; Concentration, Ritual and Stealth are `Yes`/`No`; `Cost` is text such as `25 gp`, and `Class` takes a feature's class or a spell's `;`-separated class list. Column order does not matter and extra columns are ignored.
+**CSV** is the spreadsheet route. **Export CSV** writes the header and every entry — with an empty library that is a blank template to fill in Excel, Numbers or Sheets. The columns are `Type, Name, Qty, Level, School, Cast Time, Range, Components, Duration, Concentration, Ritual, Class, Category, AC, Strength, Stealth, Damage, Damage Type, Properties, Weight (lb), Cost, Description`. `Type` accepts Spell, Weapon, Armor (or Armour), Item/Gear, Feature, Species (or Race/Ancestry) and Subclass (or Archetype); `Properties` is `;`-separated; Concentration, Ritual and Stealth are `Yes`/`No`; `Cost` is text such as `25 gp`, and `Class` takes a feature's or subclass's class, or a spell's `;`-separated class list. A subclass's `Level` is the level its features begin. Column order does not matter and extra columns are ignored.
 
 On import the file is checked row by row. Usable rows are added or updated by type + name; unusable rows are skipped with a reason in the confirmation (`row 7: missing Name`), so one typo does not sink the pack. The library keeps the version from before the change as a restore point — **Restore previous** swaps back — and **Remove** takes a single entry out without touching sheets that already copied it.
 
 A homebrew entry with the same name as an SRD one takes its place in the library, carrying the **Homebrew** badge, so an import can also correct an official entry.
 
-Homebrew is stored in this browser, like the sheet, so **Export JSON** in the homebrew panel is the backup to keep or move the whole pack elsewhere. A character's own **Export JSON** also carries the library entries its rows point at: importing that sheet on another browser merges them back into the library, so the spell, weapon, armour, item and feature text arrives with the character. The library itself is never trimmed by a sheet import. **Add all to this sheet** copies the library onto the current character as one restore point, skipping entries already recorded (by homebrew tag or name); single entries have their own **Add** button, and in the SRD library they carry a **Homebrew** badge. Homebrew spells, weapons, armour and gear also join **Build character**'s kit, and homebrew features join level-up and the builder's feature list, in both editions.
+Homebrew is stored in this browser, like the sheet, so **Export JSON** in the homebrew panel is the backup to keep or move the whole pack elsewhere. A character's own **Export JSON** also carries the library entries its rows point at, plus the homebrew species and subclass its identity names: importing that sheet on another browser merges them back into the library, so the spell, weapon, armour, item, feature, species and subclass text arrives with the character. The library itself is never trimmed by a sheet import. **Add all to this sheet** copies the library onto the current character as one restore point, skipping entries already recorded (by homebrew tag or name); species and subclasses are picked individually instead of bulk-added. Single entries have their own **Add** button, and in the SRD library they carry a **Homebrew** badge. Homebrew spells, weapons, armour and gear also join **Build character**'s kit, homebrew features join level-up and the builder's feature list, and homebrew species and subclasses fill the identity pickers in both editions.
 
 ## Building ability scores
 
@@ -227,7 +232,7 @@ Checks every skill against every level, ability score and proficiency rank (32,4
 node tools/test-homebrew.js
 ```
 
-Round-trips a pack of all five types through JSON and CSV, checks header aliasing and column-order independence, the per-row validation reasons, the type + name merge, the level and AC clamps, the homebrew rows the builder gains, and that a sheet export carries only the entries its rows use. Exits non-zero, needs Node but no packages.
+Round-trips a pack of all seven types through JSON and CSV, checks header aliasing and column-order independence, the per-row validation reasons (including a subclass's required class), the type + name merge, the level and AC clamps, the homebrew rows the builder gains, and that a sheet export carries only the entries its rows and identity use. Exits non-zero, needs Node but no packages.
 
 ## Licensing
 

@@ -4,3 +4,5 @@ Weapon,Boat Hook,,,,,Melee,,,,,,Simple Melee,,,,1d6,Piercing,Reach; Special,4,2 
 Armor,Salt-Stained Brigandine,,,,,,,,,,,Medium,14,,,,,,20,40 gp,"Canvas over riveted plates, stiff with salt. It smells of low tide and never quite dries."
 Item,Lantern of the Tide,1,,,,,,,,,,Wondrous item,,,,,,,2,25 gp,"Sheds bright light for 20 feet and dim light for another 20. A flask of oil burns for 6 hours, and the flame gutters blue within a mile of the sea."
 Feature,Sea Legs,,3,,,,,,,,Fighter,,,,,,,,,,You have advantage on ability checks and saving throws to avoid being knocked prone or moved against your will while aboard a ship or standing in shallow water.
+Species,Saltborn,,,,,,,,,,,,,,,,,,,,"Born between tide and hearth. You can breathe salt water, hold your breath for an hour, and see in dim light within 60 feet as if it were bright light."
+Subclass,Harbour Warden,,3,,,,,,,,Fighter,,,,,,,,,,A Fighter subclass for guards of the docks. At 3rd level you gain a swim speed equal to your walking speed and can shout a warning that gives one ally within 30 feet advantage on its next saving throw.
