@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.9';
+const APP_VERSION = '1.9.10';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1023,6 +1023,7 @@ function normalizeHomebrewEntry(raw) {
         cost: cost || undefined,
         versatile: text(raw.versatile) || undefined,
         mastery: text(raw.mastery) || undefined,
+        desc,
       },
     };
   }
@@ -1043,6 +1044,7 @@ function normalizeHomebrewEntry(raw) {
         stealth: homebrewBool(raw.stealth),
         weight: Math.max(0, num(weightRaw)),
         cost: cost || undefined,
+        desc,
       },
     };
   }
@@ -1350,6 +1352,8 @@ function renderHomebrewPanel() {
       <div class="homebrew-controls">
         <div class="homebrew-actions">
           <button type="button" class="btn primary small" data-brew-action="import">Import file…</button>
+          <button type="button" class="btn small" data-brew-action="sample"
+            title="Import the sample pack that ships in samples/homebrew-sample.json">Load sample</button>
           <button type="button" class="btn small" data-brew-action="export-json">Export JSON</button>
           <button type="button" class="btn small" data-brew-action="export-csv"
             title="Export every entry as a spreadsheet; an empty library exports just the header, ready to fill in">Export CSV</button>
@@ -1413,6 +1417,31 @@ function exportHomebrewCsv() {
   const filename = downloadBlob(`${homebrewExportName()}.csv`, blob);
   toast(homebrew.entries.length ? 'Homebrew CSV exported' : 'CSV template exported',
     `${rows.length - 1} row${rows.length === 1 ? '' : 's'} · ${filename}`);
+}
+
+/**
+ * The worked example that ships with the app. Fetching keeps one copy of the
+ * data in samples/ instead of embedding it here; a page opened straight from
+ * disk cannot fetch it, so the failure points at the file to import by hand.
+ */
+function loadHomebrewSample() {
+  if (typeof fetch !== 'function') {
+    homebrewMessage = 'Open the site over http:// or import samples/homebrew-sample.json directly.';
+    renderHomebrewPanel();
+    toast('Could not load the sample', 'Import samples/homebrew-sample.json instead.');
+    return;
+  }
+  fetch('samples/homebrew-sample.json', { cache: 'no-cache' })
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    })
+    .then((text) => applyHomebrewImport(parseHomebrewJson(text), 'homebrew-sample.json'))
+    .catch(() => {
+      homebrewMessage = 'The sample sits beside index.html — import samples/homebrew-sample.json directly.';
+      renderHomebrewPanel();
+      toast('Could not load the sample', 'Import samples/homebrew-sample.json instead.');
+    });
 }
 
 function importHomebrewFile(file) {
@@ -1531,6 +1560,7 @@ homebrewOverlay.addEventListener('click', (event) => {
         if (input) input.click();
         break;
       }
+      case 'sample': loadHomebrewSample(); break;
       case 'export-json': exportHomebrewJson(); break;
       case 'export-csv': exportHomebrewCsv(); break;
       case 'restore': restoreHomebrewBackup(); break;

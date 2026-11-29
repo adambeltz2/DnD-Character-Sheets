@@ -1,0 +1,58 @@
+{
+  "format": "adventurers-ledger-homebrew",
+  "version": 1,
+  "name": "Saltmarsh sample pack",
+  "entries": [
+    {
+      "type": "spell",
+      "name": "Brine Bolt",
+      "level": 0,
+      "school": "Evocation",
+      "time": "1 action",
+      "range": "60 feet",
+      "comp": "VS",
+      "duration": "Instantaneous",
+      "concentration": false,
+      "ritual": false,
+      "desc": "A spat of stinging salt water flies at one creature within range. Make a ranged spell attack; on a hit the target takes 1d6 cold damage and has disadvantage on its next weapon attack before the end of its next turn."
+    },
+    {
+      "type": "weapon",
+      "name": "Boat Hook",
+      "category": "Simple Melee",
+      "range": "Melee",
+      "dmg": "1d6",
+      "dtype": "Piercing",
+      "props": ["Reach", "Special"],
+      "weight": 4,
+      "cost": "2 gp",
+      "desc": "A pole with a hooked head. On a hit you can pull a floating crate, or a swimming creature one size larger than you or smaller, 5 feet closer."
+    },
+    {
+      "type": "armor",
+      "name": "Salt-Stained Brigandine",
+      "category": "Medium",
+      "ac": 14,
+      "stealth": false,
+      "weight": 20,
+      "cost": "40 gp",
+      "desc": "Canvas over riveted plates, stiff with salt. It smells of low tide and never quite dries."
+    },
+    {
+      "type": "item",
+      "name": "Lantern of the Tide",
+      "category": "Wondrous item",
+      "qty": 1,
+      "weight": 2,
+      "cost": "25 gp",
+      "desc": "Sheds bright light for 20 feet and dim light for another 20. A flask of oil burns for 6 hours, and the flame gutters blue within a mile of the sea."
+    },
+    {
+      "type": "feature",
+      "name": "Sea Legs",
+      "class": "Fighter",
+      "level": 3,
+      "desc": "You have advantage on ability checks and saving throws to avoid being knocked prone or moved against your will while aboard a ship or standing in shallow water."
+    }
+  ]
+}

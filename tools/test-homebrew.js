@@ -172,6 +172,7 @@ const PACK = {
       props: ['Finesse', 'Light'],
       weight: 3,
       cost: '25 gp',
+      desc: 'A short, broad blade for close work.',
     },
     {
       type: 'armor',
@@ -182,6 +183,7 @@ const PACK = {
       stealth: true,
       weight: 65,
       cost: '1500 gp',
+      desc: 'Battered plate that has seen better campaigns.',
     },
     {
       type: 'item',
@@ -366,6 +368,21 @@ const PACK = {
   const parsed = api.parseHomebrewJson(JSON.stringify(crowd));
   eq('cap keeps the limit', parsed.entries.length, api.HOMEBREW_LIMIT);
   ok('cap is reported', /only the first 500 entries/.test(parsed.problems[0]), parsed.problems[0]);
+}
+
+/* 13. The shipped sample pack is valid, and both formats agree. */
+{
+  const jsonText = fs.readFileSync(path.join(__dirname, '..', 'samples', 'homebrew-sample.json'), 'utf8');
+  const csvText = fs.readFileSync(path.join(__dirname, '..', 'samples', 'homebrew-sample.csv'), 'utf8');
+  const fromJson = api.parseHomebrewJson(jsonText);
+  const fromCsv = api.parseHomebrewCsv(csvText);
+  eq('sample JSON problems', fromJson.problems, []);
+  eq('sample CSV problems', fromCsv.problems, []);
+  eq('sample covers five types', [...new Set(fromJson.entries.map((entry) => entry.type))].sort(),
+    ['armor', 'feature', 'gear', 'spell', 'weapon']);
+  eq('sample CSV matches the JSON', strip(fromCsv.entries), strip(fromJson.entries));
+  ok('sample keeps a description on every entry',
+    fromJson.entries.every((entry) => entry.desc && entry.desc.length > 20));
 }
 
 /* ---------------------------------------------------------------- */

@@ -19,6 +19,8 @@ Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** —
 | `tools/test-rules.js` | Rules-maths test. `node tools/test-rules.js`. |
 | `tools/test-csv.js` | CSV round-trip test. `node tools/test-csv.js`. |
 | `tools/test-homebrew.js` | Homebrew pack import test. `node tools/test-homebrew.js`. |
+| `samples/homebrew-sample.json` | Worked example pack, one entry of each type. **Load sample** imports it. |
+| `samples/homebrew-sample.csv` | The same sample pack as a spreadsheet. |
 | `DnD-Character-Sheets.bundle` | Git bundle preserving the original commit `6f024c0` and its history on `main`. |
 
 The two SRD files are loaded lazily by `app.js` — the sheet works without them, and the SRD library buttons appear once the data is available.
@@ -56,7 +58,7 @@ Then open http://localhost:8000.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
 - **Race** is a picker too, from the SRD's own list for the current edition: nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc). **Other…** names a homebrew race, and a value the list doesn't know — an older import, or a race from the other edition — is kept as an option rather than dropped.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.9.9`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.9.10`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items and class features from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -81,6 +83,8 @@ Anything else homebrew is a normal row: add an attack, item, spell or feature an
 ## Importing homebrew content
 
 **Homebrew** in the toolbar (or **Homebrew…** in the SRD library) opens the homebrew library: your own spells, weapons, armour, items and class features, kept in this browser and shown in the SRD library of every sheet. Import a whole pack from a plain JSON file or from a spreadsheet's CSV. Re-import the edited file and entries with the same type and name are updated, so nothing is retyped.
+
+A worked example of all five types ships in `samples/`: **Load sample** in the panel imports `samples/homebrew-sample.json`, and `samples/homebrew-sample.csv` is the same pack written for a spreadsheet.
 
 **JSON** is an object with an `entries` array. A bare array, or an object shaped like the bundled data (`{"spells": [...]}` and friends), also works:
 
