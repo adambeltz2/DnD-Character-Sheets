@@ -12,6 +12,7 @@
       "range": "60 feet",
       "comp": "VS",
       "duration": "Instantaneous",
+      "classes": ["Druid", "Sorcerer", "Wizard"],
       "concentration": false,
       "ritual": false,
       "desc": "A spat of stinging salt water flies at one creature within range. Make a ranged spell attack; on a hit the target takes 1d6 cold damage and has disadvantage on its next weapon attack before the end of its next turn."

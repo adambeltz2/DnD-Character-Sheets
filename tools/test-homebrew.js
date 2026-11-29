@@ -92,6 +92,8 @@ const functions = [
   'normalizeHomebrewEntry', 'collectHomebrew', 'parseHomebrewJson',
   'homebrewCsvColumns', 'parseHomebrewCsv', 'homebrewCsvRows', 'homebrewSummary',
   'mergeHomebrewEntries', 'sheetHasHomebrew', 'parseCsv', 'csvValue', 'csvCell',
+  'withHomebrewData', 'sheetSourceKeys', 'homebrewUsedBySheet', 'sheetExportPayload',
+  'homebrewCarriedBySheet', 'splitSheetPayload',
 ];
 
 const api = eval([
@@ -160,6 +162,7 @@ const PACK = {
       duration: 'Instantaneous',
       concentration: true,
       ritual: false,
+      classes: ['Wizard', 'Sorcerer'],
       desc: 'A whip of embers lashes out.',
     },
     {
@@ -211,6 +214,7 @@ const PACK = {
   eq('pack problems', parsed.problems, []);
   eq('pack types', parsed.entries.map((entry) => entry.type), ['spell', 'weapon', 'armor', 'gear', 'feature']);
   eq('feature class alias', parsed.entries[4].className, 'Fighter');
+  eq('spell class list', parsed.entries[0].classes, ['Wizard', 'Sorcerer']);
   eq('gear qty', parsed.entries[3].qty, 2);
   eq('cost text', parsed.entries[1].cost, { quantity: 25, unit: 'gp' });
   eq('summary', api.homebrewSummary(parsed.entries), '1 spell · 1 weapon · 1 armor · 1 item · 1 feature');
@@ -370,7 +374,62 @@ const PACK = {
   ok('cap is reported', /only the first 500 entries/.test(parsed.problems[0]), parsed.problems[0]);
 }
 
-/* 13. The shipped sample pack is valid, and both formats agree. */
+/* 13. The builder gets homebrew tabs, with homebrew shadowing the SRD. */
+{
+  const entries = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
+  const srd = {
+    spells: [{ name: 'Fire Bolt', classes: ['Wizard'], level: 0 }],
+    weapons: [{ name: 'Cutlass', dmg: '1d6', dtype: 'Slashing', category: 'Martial Melee' }],
+    armor: [{ name: 'Chain Mail', ac: 16, category: 'Heavy' }],
+    gear: [{ name: 'Rope', category: 'Adventuring gear' }],
+  };
+  const merged = api.withHomebrewData(srd, entries);
+  eq('builder keeps the SRD spell', merged.spells.map((spell) => spell.name), ['Ember Lash', 'Fire Bolt']);
+  eq('builder weapon is shadowed by homebrew', merged.weapons.map((weapon) => weapon.name), ['Cutlass']);
+  eq('builder uses the homebrew damage', merged.weapons[0].dmg, '1d8');
+  eq('builder gear joins homebrew', merged.gear.map((item) => item.name), ['Potion of Vigor', 'Rope']);
+  eq('builder armour joins homebrew', merged.armor.map((item) => item.name), ['Dented Plate', 'Chain Mail']);
+  eq('builder marks homebrew', [merged.spells[0].homebrew, merged.weapons[0].homebrew], [true, true]);
+  eq('SRD input is untouched', srd.weapons[0].dmg, '1d6');
+  eq('spell classes survive the merge', merged.spells[0].classes, ['Wizard', 'Sorcerer']);
+  eq('no homebrew leaves SRD-only data alone', api.withHomebrewData({ spells: [], weapons: [] }, []).spells, []);
+}
+
+/* 14. An export carries only the homebrew the sheet still uses. */
+{
+  const entries = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
+  const sheet = {
+    meta: { name: 'Salt' },
+    spellcasting: { spells: [{ name: 'Ember Lash', srd: 'Ember Lash' }] },
+    attacks: [{ name: 'Cutlass +1', srd: 'Cutlass' }, { name: 'Longsword' }],
+    inventory: [{ name: 'Dented Plate', srd: 'dented plate' }, { name: 'Rope' }],
+    features: [{ name: 'Steel Resolve', srd: 'Steel Resolve' }],
+  };
+  const payload = api.sheetExportPayload(sheet, entries);
+  eq('carried entries', payload.homebrew.map((entry) => entry.name).sort(),
+    ['Cutlass', 'Dented Plate', 'Ember Lash', 'Steel Resolve']);
+  ok('no library ids travel', payload.homebrew.every((entry) => entry.id === undefined));
+  eq('payload keeps the sheet', payload.meta.name, 'Salt');
+  eq('unused homebrew stays home', payload.homebrew.some((entry) => entry.name === 'Potion of Vigor'), false);
+
+  const split = api.splitSheetPayload(JSON.parse(JSON.stringify(payload)));
+  eq('split removes the carried block', Object.prototype.hasOwnProperty.call(split.sheet, 'homebrew'), false);
+  eq('split validates the block', split.carried.entries.length, 4);
+  eq('split problems', split.carried.problems, []);
+  eq('carried text arrives intact', split.carried.entries.find((entry) => entry.name === 'Cutlass').desc,
+    'A short, broad blade for close work.');
+
+  eq('a plain sheet exports as before', api.sheetExportPayload({ meta: {} }, entries).homebrew, undefined);
+  eq('a plain sheet has nothing to import', api.splitSheetPayload({ meta: {} }).carried.entries, []);
+  const broken = api.splitSheetPayload({
+    meta: {},
+    homebrew: [{ type: 'spell', name: '' }, { type: 'spell', name: 'Good', level: 1 }],
+  });
+  eq('bad carried rows are skipped', broken.carried.entries.map((entry) => entry.name), ['Good']);
+  eq('bad carried rows are reported', broken.carried.problems.length, 1);
+}
+
+/* 15. The shipped sample pack is valid, and both formats agree. */
 {
   const jsonText = fs.readFileSync(path.join(__dirname, '..', 'samples', 'homebrew-sample.json'), 'utf8');
   const csvText = fs.readFileSync(path.join(__dirname, '..', 'samples', 'homebrew-sample.csv'), 'utf8');
@@ -383,6 +442,8 @@ const PACK = {
   eq('sample CSV matches the JSON', strip(fromCsv.entries), strip(fromJson.entries));
   ok('sample keeps a description on every entry',
     fromJson.entries.every((entry) => entry.desc && entry.desc.length > 20));
+  ok('sample spell names its classes',
+    fromJson.entries.find((entry) => entry.type === 'spell').classes.includes('Wizard'));
 }
 
 /* ---------------------------------------------------------------- */

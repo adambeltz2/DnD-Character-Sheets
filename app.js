@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.10';
+const APP_VERSION = '1.9.11';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1000,6 +1000,7 @@ function normalizeHomebrewEntry(raw) {
         duration: text(raw.duration),
         concentration: homebrewBool(raw.concentration),
         ritual: homebrewBool(raw.ritual),
+        classes: splitHomebrewList(raw.classes ?? raw.className ?? raw.class),
         desc,
       },
     };
@@ -1159,7 +1160,7 @@ function homebrewCsvRows(entries) {
       Duration: spell ? entry.duration || '' : '',
       Concentration: spell && entry.concentration ? 'Yes' : '',
       Ritual: spell && entry.ritual ? 'Yes' : '',
-      Class: type === 'feature' ? entry.className || '' : '',
+      Class: spell ? (entry.classes || []).join('; ') : type === 'feature' ? entry.className || '' : '',
       Category: weapon || armor || gear ? entry.category || '' : '',
       AC: armor ? num(entry.ac) : '',
       Strength: armor && entry.strMin ? num(entry.strMin) : '',
@@ -1998,9 +1999,63 @@ function downloadBlob(filename, blob) {
   return filename;
 }
 
+/** `type:name` keys for the library copies a sheet still points at. */
+function sheetSourceKeys(sheet) {
+  const source = sheet || {};
+  const keys = new Set();
+  const add = (type, name) => {
+    const key = String(name || '').trim().toLowerCase();
+    if (key) keys.add(`${type}:${key}`);
+  };
+  ((source.spellcasting || {}).spells || []).forEach((row) => row && add('spell', row.srd));
+  (source.attacks || []).forEach((row) => row && add('weapon', row.srd));
+  (source.inventory || []).forEach((row) => {
+    if (!row) return;
+    add('armor', row.srd);
+    add('gear', row.srd);
+  });
+  (source.features || []).forEach((row) => row && add('feature', row.srd));
+  return keys;
+}
+
+/** The library entries the sheet's rows were copied from. */
+function homebrewUsedBySheet(sheet, entries) {
+  const keys = sheetSourceKeys(sheet || {});
+  if (!keys.size) return [];
+  return (entries || []).filter((entry) => keys.has(`${entry.type}:${String(entry.name || '').trim().toLowerCase()}`));
+}
+
+/**
+ * A sheet export carries the homebrew its rows point at, so the text survives a
+ * move to another browser even though the library itself lives in its own store.
+ * Ids stay behind: the importing browser assigns its own.
+ */
+function sheetExportPayload(sheet, entries) {
+  const used = homebrewUsedBySheet(sheet, entries).map(({ id, ...entry }) => entry);
+  return used.length ? { ...sheet, homebrew: used } : { ...sheet };
+}
+
+/** Validates the carried block of an imported sheet; unknown shapes are ignored. */
+function homebrewCarriedBySheet(payload) {
+  if (!isObject(payload) || !Array.isArray(payload.homebrew)) return { entries: [], problems: [] };
+  return collectHomebrew(payload.homebrew, 'carried entry', 1);
+}
+
+/** Splits an imported sheet into sheet state and the homebrew it brought. */
+function splitSheetPayload(payload) {
+  const sheet = { ...payload };
+  delete sheet.homebrew;
+  return { sheet, carried: homebrewCarriedBySheet(payload) };
+}
+
 function exportSheet() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-  toast('Sheet exported', downloadBlob(`${fileSlug()}-sheet-${dateStamp()}.json`, blob));
+  const payload = sheetExportPayload(state, homebrew.entries);
+  const carried = payload.homebrew ? payload.homebrew.length : 0;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const filename = downloadBlob(`${fileSlug()}-sheet-${dateStamp()}.json`, blob);
+  toast('Sheet exported', carried
+    ? `${filename} · ${carried} homebrew ${carried === 1 ? 'entry' : 'entries'} included`
+    : filename);
 }
 
 /* CSV export: one row per item, filtered by the Type column. */
@@ -2639,7 +2694,7 @@ function builderAttackFor(scores, level, weapon, magic) {
  */
 function builderSyncAttacks(draft) {
   if (!draft || !draft.attacks || !draft.attacks.length) return;
-  const data = (window.SRD && window.SRD[draft.ruleset]) || null;
+  const data = withHomebrewData((window.SRD && window.SRD[draft.ruleset]) || null, homebrew.entries);
   if (!data || !data.weapons) return;
   draft.attacks.forEach((attack) => {
     if (!attack.srd) return;
@@ -2649,9 +2704,30 @@ function builderSyncAttacks(draft) {
   });
 }
 
+/**
+ * The SRD tabs plus the homebrew library, homebrew first and shadowing a
+ * same-named SRD entry — the same rule the SRD library panel uses.
+ */
+function withHomebrewData(srd, entries) {
+  if (!srd) return null;
+  const merged = { ...srd };
+  ['spells', 'weapons', 'armor', 'gear'].forEach((tab) => {
+    const brew = (entries || [])
+      .filter((entry) => HOMEBREW_TYPES[entry.type] && HOMEBREW_TYPES[entry.type].tab === tab)
+      .map((entry) => ({ ...entry, homebrew: true }));
+    if (!brew.length) return;
+    const shadowed = new Set(brew.map((entry) => String(entry.name || '').trim().toLowerCase()));
+    merged[tab] = [
+      ...brew,
+      ...((srd[tab] || []).filter((entry) => !shadowed.has(String(entry.name || '').trim().toLowerCase()))),
+    ];
+  });
+  return merged;
+}
+
 function builderData() {
   const edition = builderDraft ? builderDraft.ruleset : rulesetKey();
-  return (window.SRD && window.SRD[edition]) || null;
+  return withHomebrewData((window.SRD && window.SRD[edition]) || null, homebrew.entries);
 }
 
 /**
@@ -2801,7 +2877,8 @@ function builderWeaponPicks(draft, data) {
   if (!weapons.length) return '<p class="hint">No weapon matches that search.</p>';
   return weapons.slice(0, 40).map((weapon) => {
     const added = draft.attacks.some((attack) => attack.srd === weapon.name);
-    return builderPickRow('weapon', weapon.name, weapon.name, `${weapon.dmg || '—'} ${String(weapon.dtype || '').toLowerCase()} · ${weapon.category || ''}`, !added);
+    return builderPickRow('weapon', weapon.name, weapon.name,
+      `${weapon.dmg || '—'} ${String(weapon.dtype || '').toLowerCase()} · ${weapon.category || ''}${weapon.homebrew ? ' · Homebrew' : ''}`, !added);
   }).join('');
 }
 
@@ -2824,7 +2901,8 @@ function builderArmorSection(draft, data) {
       <div class="builder-picks">
         ${armor.length ? armor.map((item) => {
     const added = draft.armor.some((worn) => worn.name === item.name);
-    return builderPickRow('armor', item.name, item.name, `${item.ac} · ${item.category || ''}`, !added);
+    return builderPickRow('armor', item.name, item.name,
+      `${item.ac} · ${item.category || ''}${item.homebrew ? ' · Homebrew' : ''}`, !added);
   }).join('') : '<p class="hint">SRD data is still loading…</p>'}
       </div>
     </section>`;
@@ -2837,7 +2915,8 @@ function builderGearPicks(draft, data) {
   if (!gear.length) return '<p class="hint">No gear matches that search.</p>';
   const rows = gear.slice(0, 40).map((item) => {
     const added = draft.inventory.some((entry) => entry.name === item.name);
-    return builderPickRow('gear', item.name, item.name, `${item.category || ''} · ${formatCost(item.cost)}`, !added);
+    return builderPickRow('gear', item.name, item.name,
+      `${item.category || ''} · ${formatCost(item.cost)}${item.homebrew ? ' · Homebrew' : ''}`, !added);
   }).join('');
   return `${rows}${gear.length > 40 ? `<p class="hint">Showing 40 of ${gear.length} — narrow the search.</p>` : ''}`;
 }
@@ -2856,7 +2935,11 @@ function builderSpellPicks(draft, data) {
   const query = String(draft.sq || '').trim().toLowerCase();
   const level = String(draft.sl === undefined ? 'all' : draft.sl);
   const spells = data.spells.filter((spell) => {
-    const forClass = (spell.classes || []).some((name) => String(name).toLowerCase() === String(draft.className).toLowerCase());
+    const classes = Array.isArray(spell.classes) ? spell.classes : [];
+    // A homebrew spell that names no class is offered to every spellcaster.
+    const forClass = classes.length
+      ? classes.some((name) => String(name).toLowerCase() === String(draft.className).toLowerCase())
+      : Boolean(spell.homebrew);
     const byLevel = level === 'all' || num(spell.level) === num(level);
     return forClass && byLevel && (!query || spell.name.toLowerCase().includes(query));
   });
@@ -2864,7 +2947,8 @@ function builderSpellPicks(draft, data) {
   const shown = spells.slice(0, 40);
   const rows = shown.map((spell) => {
     const added = draft.spells.some((known) => known.name === spell.name);
-    return builderPickRow('spell', spell.name, spell.name, `${num(spell.level) === 0 ? 'Cantrip' : `Level ${num(spell.level)}`} · ${spell.school || ''}`, !added);
+    return builderPickRow('spell', spell.name, spell.name,
+      `${num(spell.level) === 0 ? 'Cantrip' : `Level ${num(spell.level)}`} · ${spell.school || ''}${spell.homebrew ? ' · Homebrew' : ''}`, !added);
   }).join('');
   return `${rows}${spells.length > shown.length ? `<p class="hint">Showing ${shown.length} of ${spells.length} — narrow the filter.</p>` : ''}`;
 }
@@ -2919,7 +3003,7 @@ function builderKitStep(draft) {
     ? builderSpellSection(draft, data)
     : `<section class="builder-section"><h3>Spells</h3><p class="hint">The SRD gives ${esc(draft.className)} no spell list.</p></section>`}
     ${builderFeatureSection(draft)}
-    <p class="hint">Anything the SRD does not list — a homebrew weapon, item or feature — can be typed on the sheet after creation.</p>`;
+    <p class="hint">Homebrew spells, weapons, armour, gear and features sit alongside the SRD's here and on the sheet. Import packs from the Homebrew library.</p>`;
 }
 
 function builderReviewStep(draft) {
@@ -3067,12 +3151,14 @@ function builderAdd(kind, name, magic) {
     const item = data.armor.find((entry) => entry.name === name);
     if (!item || draft.armor.some((worn) => worn.name === item.name)) return;
     const id = uid();
-    draft.armor.push({ id, name: item.name, category: item.category, ac: item.ac });
-    draft.inventory.push({ id, name: item.name, qty: 1, weight: num(item.weight) });
+    draft.armor.push({ id, name: item.name, category: item.category, ac: item.ac, srd: item.name });
+    draft.inventory.push({ id, name: item.name, qty: 1, weight: num(item.weight), srd: item.name });
   } else if (kind === 'gear') {
     const item = data.gear.find((entry) => entry.name === name);
     if (!item || draft.inventory.some((entry) => entry.name === item.name)) return;
-    draft.inventory.push({ id: uid(), name: item.name, qty: Math.max(1, num(item.qty, 1) || 1), weight: num(item.weight) });
+    draft.inventory.push({
+      id: uid(), name: item.name, qty: Math.max(1, num(item.qty, 1) || 1), weight: num(item.weight), srd: item.name,
+    });
     builderFocus = '[data-builder-field="gq"]';
   } else if (kind === 'spell') {
     const spell = data.spells.find((entry) => entry.name === name);
@@ -4490,13 +4576,26 @@ document.addEventListener('change', (event) => {
       toast('Import failed', 'That file is not a character sheet.');
       return;
     }
-    const who = String((parsed.meta && parsed.meta.name) || file.name);
-    if (!window.confirm(`Import ${who}? Your current sheet is kept under History.`)) return;
+    const { sheet: imported, carried: carriedHomebrew } = splitSheetPayload(parsed);
+    const who = String((imported.meta && imported.meta.name) || file.name);
+    const carriedNote = carriedHomebrew.entries.length
+      ? `\n\n${carriedHomebrew.entries.length} homebrew ${carriedHomebrew.entries.length === 1 ? 'entry' : 'entries'} will join your library.`
+      : '';
+    if (!window.confirm(`Import ${who}? Your current sheet is kept under History.${carriedNote}`)) return;
     pushRestorePoint('Before import', state);
     lastEditAt = Date.now();
-    state = normalize(mergeDefaults(defaultState(), parsed));
+    state = normalize(mergeDefaults(defaultState(), imported));
+    let mergedHomebrew = null;
+    if (carriedHomebrew.entries.length) {
+      mergedHomebrew = mergeHomebrewEntries(homebrew.entries, carriedHomebrew.entries);
+      setHomebrewPack({ ...homebrew, entries: mergedHomebrew.entries });
+    }
     commit();
-    toast('Sheet imported', file.name);
+    toast('Sheet imported', [
+      file.name,
+      mergedHomebrew ? `${mergedHomebrew.added} homebrew added · ${mergedHomebrew.updated} updated` : '',
+      carriedHomebrew.problems.length ? `${carriedHomebrew.problems.length} homebrew entries skipped` : '',
+    ].filter(Boolean).join(' · '));
   };
   reader.onerror = () => toast('Import failed', 'The file could not be read.');
   reader.readAsText(file);
