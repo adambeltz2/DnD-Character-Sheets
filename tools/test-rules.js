@@ -75,12 +75,12 @@ function functionDeclaration(name) {
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
-  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS'];
+  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
-  'classFeaturesUpTo', 'featureNameKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
+  'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
@@ -94,11 +94,11 @@ const code = [
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
-  '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS,',
+  '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
-  '  classFeaturesUpTo, featureNameKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
+  '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
@@ -409,6 +409,13 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('name keys ignore extra spaces', api.featureNameKey('Action  Surge '), 'action surge');
   eq('a blank name has no key', api.featureNameKey(null), '');
 
+  eq('a rename folds onto the 2024 name', api.featureMatchKey('Action Surge'), api.featureMatchKey('Action Surge (one use)'));
+  eq('the 2014 and 2024 spellings match', api.featureMatchKey('Action Surge (1 use)'), api.featureMatchKey('Action Surge (one use)'));
+  eq('an old Indomitable matches its first tier', api.featureMatchKey('Indomitable'), api.featureMatchKey('Indomitable (one use)'));
+  eq('Indomitable keeps its tiers apart', api.featureMatchKey('Indomitable (one use)') === api.featureMatchKey('Indomitable (two uses)'), false);
+  eq('an old Mystic Arcanum matches the level 6 row', api.featureMatchKey('Mystic Arcanum'), api.featureMatchKey('Mystic Arcanum (level 6 spell)'));
+  eq('the arcanum tiers stay apart', api.featureMatchKey('Mystic Arcanum (7th level)') === api.featureMatchKey('Mystic Arcanum (level 8 spell)'), false);
+
   const progression = [
     { name: 'Rage', className: 'Barbarian', level: 1 },
     { name: 'Reckless Attack', className: 'Barbarian', level: 2 },
@@ -437,6 +444,15 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('catch-up never reaches the new level', api.missingClassFeatures(progression, 'Barbarian', 4, []).length, 2);
   eq('nothing recorded is nothing missing', api.missingClassFeatures(progression, 'Barbarian', 5, ['Rage', 'Reckless Attack', 'Extra Attack']).length, 0);
   eq('an unknown class has no gaps', api.missingClassFeatures(progression, 'Wizard', 20, []).length, 0);
+
+  const renamed = [
+    { name: 'Action Surge (one use)', className: 'Fighter', level: 2 },
+    { name: 'Indomitable (one use)', className: 'Fighter', level: 9 },
+    { name: 'Indomitable (two uses)', className: 'Fighter', level: 13 },
+  ];
+  eq('a pre-rename sheet is not offered Action Surge again', namesOf(api.missingClassFeatures(renamed, 'Fighter', 9, ['Action Surge'])), 'Indomitable (one use)');
+  eq('a pre-rename sheet is not offered Indomitable again', api.missingClassFeatures(renamed, 'Fighter', 9, ['Action Surge', 'Indomitable']).length, 0);
+  eq('the next Indomitable tier still arrives', namesOf(api.missingClassFeatures(renamed, 'Fighter', 13, ['Action Surge', 'Indomitable'])), 'Indomitable (two uses)');
 
   eq('an option group keys to its base', api.featureGroupKey('Fighting Style: Archery'), 'fighting style');
   eq('a plain feature is its own group', api.featureGroupKey('Action Surge'), 'action surge');

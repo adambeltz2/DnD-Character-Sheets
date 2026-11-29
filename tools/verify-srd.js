@@ -43,52 +43,69 @@ const ASI_LEVELS = {
 // left out on purpose: the point is to catch a whole row going missing, which
 // the app only shows as a gap in the level-up list. Rogue Expertise at level 6
 // disappeared from the 2024 data exactly that way, so both editions assert it.
+// Both editions were audited row by row against their printed class tables
+// (SRD 5.1 and 5.2.1); the scaling rows — Brutal Critical, Destroy Undead,
+// Indomitable, Mystic Arcanum — are listed at every level the table prints them.
 const CLASS_FEATURES = {
   2014: {
     Barbarian: {
       Rage: [1], 'Unarmored Defense': [1], 'Danger Sense': [2], 'Reckless Attack': [2], 'Primal Path': [3],
       'Extra Attack': [5], 'Fast Movement': [5], 'Feral Instinct': [7], 'Brutal Critical (1 die)': [9],
-      'Relentless Rage': [11], 'Persistent Rage': [15], 'Indomitable Might': [18], 'Primal Champion': [20],
+      'Relentless Rage': [11], 'Brutal Critical (2 dice)': [13], 'Persistent Rage': [15],
+      'Brutal Critical (3 dice)': [17], 'Indomitable Might': [18], 'Primal Champion': [20],
     },
     Bard: {
       'Bardic Inspiration (d6)': [1], 'Spellcasting: Bard': [1], 'Jack of All Trades': [2], 'Song of Rest (d6)': [2],
-      'Bard College': [3], Expertise: [3, 10], 'Font of Inspiration': [5], Countercharm: [6],
+      'Bard College': [3], Expertise: [3, 10], 'Font of Inspiration': [5], 'Bardic Inspiration (d8)': [5],
+      'Countercharm': [6], 'Song of Rest (d8)': [9], 'Bardic Inspiration (d10)': [10],
+      'Song of Rest (d10)': [13], 'Bardic Inspiration (d12)': [15], 'Song of Rest (d12)': [17],
       'Magical Secrets': [10, 14, 18], 'Superior Inspiration': [20],
     },
     Cleric: {
       'Divine Domain': [1], 'Spellcasting: Cleric': [1], 'Channel Divinity (1/rest)': [2],
-      'Destroy Undead (CR 1/2 or below)': [5], 'Divine Intervention': [10], 'Supreme Healing': [17],
+      'Destroy Undead (CR 1/2 or below)': [5], 'Channel Divinity (2/rest)': [6],
+      'Destroy Undead (CR 1 or below)': [8], 'Divine Intervention': [10],
+      'Destroy Undead (CR 2 or below)': [11], 'Destroy Undead (CR 3 or below)': [14],
+      'Destroy Undead (CR 4 or below)': [17], 'Supreme Healing': [17],
       'Channel Divinity (3/rest)': [18], 'Divine Intervention Improvement': [20],
     },
     Druid: {
       Druidic: [1], 'Spellcasting: Druid': [1], 'Druid Circle': [2],
-      'Wild Shape (CR 1/4 or below, no flying or swim speed)': [2], "Land's Stride": [6], "Nature's Ward": [10],
+      'Wild Shape (CR 1/4 or below, no flying or swim speed)': [2],
+      'Wild Shape (CR 1/2 or below, no flying speed)': [4], 'Wild Shape (CR 1 or below)': [8],
+      "Land's Stride": [6], "Nature's Ward": [10],
       'Beast Spells': [18], 'Timeless Body': [18], Archdruid: [20],
     },
     Fighter: {
       'Fighting Style': [1], 'Second Wind': [1], 'Action Surge (1 use)': [2], 'Martial Archetype': [3],
-      'Extra Attack': [5], 'Indomitable (1 use)': [9], 'Extra Attack (2)': [11], 'Action Surge (2 uses)': [17],
+      'Extra Attack': [5], 'Indomitable (1 use)': [9], 'Extra Attack (2)': [11],
+      'Indomitable (2 uses)': [13], 'Action Surge (2 uses)': [17], 'Indomitable (3 uses)': [17],
       Survivor: [18], 'Extra Attack (3)': [20],
     },
     Monk: {
       'Martial Arts': [1], 'Unarmored Defense': [1], Ki: [2], 'Unarmored Movement': [2, 9],
-      'Deflect Missiles': [3], 'Extra Attack': [5], 'Stunning Strike': [5], Evasion: [7],
-      'Diamond Soul': [14], 'Empty Body': [18], 'Perfect Self': [20],
+      'Deflect Missiles': [3], 'Slow Fall': [4], 'Extra Attack': [5], 'Stunning Strike': [5],
+      'Ki Empowered Strikes': [6], Evasion: [7], 'Stillness of Mind': [7], 'Purity of Body': [10],
+      'Tongue of the Sun and Moon': [13], 'Diamond Soul': [14], 'Timeless Body': [15],
+      'Empty Body': [18], 'Perfect Self': [20],
     },
     Paladin: {
       'Divine Sense': [1], 'Lay on Hands': [1], 'Divine Smite': [2], 'Spellcasting: Paladin': [2],
-      'Channel Divinity': [3], 'Sacred Oath': [3], 'Extra Attack': [5], 'Aura of Protection': [6],
-      'Aura of Courage': [10], 'Improved Divine Smite': [11], 'Cleansing Touch': [14], 'Holy Nimbus': [20],
+      'Channel Divinity': [3], 'Divine Health': [3], 'Sacred Oath': [3], 'Extra Attack': [5],
+      'Aura of Protection': [6], 'Aura of Courage': [10], 'Improved Divine Smite': [11],
+      'Cleansing Touch': [14], 'Aura improvements': [18], 'Holy Nimbus': [20],
     },
     Ranger: {
       'Favored Enemy (1 type)': [1], 'Natural Explorer (1 terrain type)': [1], 'Spellcasting: Ranger': [2],
-      'Ranger Archetype': [3], 'Extra Attack': [5], "Land's Stride": [8], 'Hide in Plain Sight': [10],
-      Vanish: [14], 'Feral Senses': [18], 'Foe Slayer': [20],
+      'Ranger Archetype': [3], 'Primeval Awareness': [3], 'Extra Attack': [5],
+      'Favored Enemy (2 types)': [6], 'Natural Explorer (2 terrain types)': [6],
+      "Land's Stride": [8], 'Natural Explorer (3 terrain types)': [10], 'Hide in Plain Sight': [10],
+      'Favored Enemy (3 enemies)': [14], Vanish: [14], 'Feral Senses': [18], 'Foe Slayer': [20],
     },
     Rogue: {
       Expertise: [1, 6], 'Sneak Attack': [1], "Thieves' Cant": [1], 'Cunning Action': [2],
       'Roguish Archetype': [3], 'Uncanny Dodge': [5], Evasion: [7], 'Reliable Talent': [11],
-      'Slippery Mind': [15], Elusive: [18], 'Stroke of Luck': [20],
+      Blindsense: [14], 'Slippery Mind': [15], Elusive: [18], 'Stroke of Luck': [20],
     },
     Sorcerer: {
       'Draconic Resilience': [1], 'Sorcerous Origin': [1], 'Spellcasting: Sorcerer': [1], 'Font of Magic': [2],
@@ -97,7 +114,8 @@ const CLASS_FEATURES = {
     },
     Warlock: {
       'Otherworldly Patron': [1], 'Pact Magic': [1], 'Eldritch Invocations': [2], 'Pact Boon': [3],
-      "Dark One's Own Luck": [6], 'Mystic Arcanum (6th level)': [11], 'Mystic Arcanum (9th level)': [17],
+      "Dark One's Own Luck": [6], 'Mystic Arcanum (6th level)': [11], 'Mystic Arcanum (7th level)': [13],
+      'Mystic Arcanum (8th level)': [15], 'Mystic Arcanum (9th level)': [17],
       'Eldritch Master': [20],
     },
     Wizard: {

@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.6';
+const APP_VERSION = '1.9.7';
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -2599,6 +2599,35 @@ function featureNameKey(value) {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+/*
+ * Features the SRD renamed between printings. 5.2.1 spells the scaling rows
+ * out — "Action Surge (one use)", "Indomitable (one use)", "Mystic Arcanum
+ * (level 6 spell)" — where 5.1 leaves the first tier unqualified. A sheet
+ * saved before the rename still records the short name, so both spellings key
+ * to the same feature; each later tier keeps its own key, so a Fighter still
+ * meets Indomitable (two uses) at level 13.
+ */
+const FEATURE_NAME_ALIASES = {
+  'action surge': 'action surge (1 use)',
+  'action surge (one use)': 'action surge (1 use)',
+  'action surge (two uses)': 'action surge (2 uses)',
+  indomitable: 'indomitable (1 use)',
+  'indomitable (one use)': 'indomitable (1 use)',
+  'indomitable (two uses)': 'indomitable (2 uses)',
+  'indomitable (three uses)': 'indomitable (3 uses)',
+  'mystic arcanum': 'mystic arcanum (level 6 spell)',
+  'mystic arcanum (6th level)': 'mystic arcanum (level 6 spell)',
+  'mystic arcanum (7th level)': 'mystic arcanum (level 7 spell)',
+  'mystic arcanum (8th level)': 'mystic arcanum (level 8 spell)',
+  'mystic arcanum (9th level)': 'mystic arcanum (level 9 spell)',
+};
+
+/** Name key for matching a sheet's features against the SRD data. */
+function featureMatchKey(value) {
+  const key = featureNameKey(value);
+  return FEATURE_NAME_ALIASES[key] || key;
+}
+
 /**
  * SRD features at or below a level that the sheet does not record yet.
  * Repeats (Ability Score Improvement, Expertise) are listed once, at the level
@@ -2616,14 +2645,14 @@ function featureGroupKey(name) {
 function missingClassFeatures(features, className, level, known) {
   const seen = new Set();
   (known || []).forEach((name) => {
-    const key = featureNameKey(name);
+    const key = featureMatchKey(name);
     if (key) seen.add(key);
     const group = featureGroupKey(name);
     if (group) seen.add(group);
   });
   const missing = [];
   classFeaturesUpTo(features, className, level).forEach((feature) => {
-    const key = featureNameKey(feature.name);
+    const key = featureMatchKey(feature.name);
     const group = featureGroupKey(feature.name);
     if (!key || seen.has(key) || seen.has(group)) return;
     seen.add(key);
