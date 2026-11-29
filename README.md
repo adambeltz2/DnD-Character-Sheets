@@ -56,7 +56,7 @@ Then open http://localhost:8000.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
 - **Race** is a picker too, from the SRD's own list for the current edition: nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc). **Other…** names a homebrew race, and a value the list doesn't know — an older import, or a race from the other edition — is kept as an option rather than dropped.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.9.8`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.9.9`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items and class features from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -110,7 +110,7 @@ On import the file is checked row by row. Usable rows are added or updated by ty
 
 A homebrew entry with the same name as an SRD one takes its place in the library, carrying the **Homebrew** badge, so an import can also correct an official entry.
 
-Homebrew is stored in this browser, like the sheet, so **Export JSON** is the backup to keep or move elsewhere. **Add all to this sheet** copies the whole library onto the current character as one restore point; single entries have their own **Add** button, and in the SRD library they carry a **Homebrew** badge. Homebrew class features also join the level-up and Build character feature lists, in both editions.
+Homebrew is stored in this browser, like the sheet, so **Export JSON** is the backup to keep or move elsewhere. **Add all to this sheet** copies the library onto the current character as one restore point, skipping entries already recorded (by homebrew tag or name); single entries have their own **Add** button, and in the SRD library they carry a **Homebrew** badge. Homebrew class features also join the level-up and Build character feature lists, in both editions.
 
 ## Building ability scores
 

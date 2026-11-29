@@ -91,15 +91,17 @@ const functions = [
   'homebrewType', 'homebrewBool', 'splitHomebrewList', 'parseCostText',
   'normalizeHomebrewEntry', 'collectHomebrew', 'parseHomebrewJson',
   'homebrewCsvColumns', 'parseHomebrewCsv', 'homebrewCsvRows', 'homebrewSummary',
-  'mergeHomebrewEntries', 'parseCsv', 'csvValue', 'csvCell',
+  'mergeHomebrewEntries', 'sheetHasHomebrew', 'parseCsv', 'csvValue', 'csvCell',
 ];
 
 const api = eval([
   ...constants.map(constDeclaration),
   ...functions.map(functionDeclaration),
+  'let state = { spellcasting: { spells: [] }, attacks: [], inventory: [], features: [] };',
   'const api = {',
   `  ${constants.join(', ')},`,
   `  ${functions.join(', ')},`,
+  '  setState: (next) => { state = next; },',
   '};',
   'api;',
 ].join('\n'));
@@ -313,7 +315,31 @@ const PACK = {
   eq('armor clamp', parsed.entries[2].ac, 30);
 }
 
-/* 10. Re-importing updates by type + name and adds what is new. */
+/* 10. A bulk add skips what the sheet already records. */
+{
+  const spell = api.normalizeHomebrewEntry({ type: 'spell', name: 'Ember Lash' }).entry;
+  const feature = api.normalizeHomebrewEntry({ type: 'feature', name: 'Steady Stance', level: 3 }).entry;
+  const empty = () => ({ spellcasting: { spells: [] }, attacks: [], inventory: [], features: [] });
+
+  api.setState(empty());
+  eq('nothing on an empty sheet', api.sheetHasHomebrew(spell), false);
+
+  api.setState({ ...empty(), spellcasting: { spells: [{ name: 'Ember Lash', srd: 'Ember Lash' }] } });
+  eq('tagged copy found', api.sheetHasHomebrew(spell), true);
+
+  api.setState({ ...empty(), spellcasting: { spells: [{ name: 'Ember Lash (tweaked)' }] } });
+  eq('renamed without tag is not the same copy', api.sheetHasHomebrew(spell), false);
+
+  api.setState({ ...empty(), spellcasting: { spells: [{ name: 'Ember Lash (tweaked)', srd: 'ember lash' }] } });
+  eq('tag survives a rename', api.sheetHasHomebrew(spell), true);
+
+  api.setState({ ...empty(), features: [{ name: 'Steady Stance' }] });
+  eq('features match in their own list', api.sheetHasHomebrew(feature), true);
+  eq('spell is not found in features', api.sheetHasHomebrew(spell), false);
+  api.setState(empty());
+}
+
+/* 11. Re-importing updates by type + name and adds what is new. */
 {
   const existing = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
   const target = existing.find((entry) => entry.name === 'Ember Lash');
@@ -332,7 +358,7 @@ const PACK = {
   eq('merge leaves others alone', merged.entries.find((entry) => entry.name === 'Cutlass').id, other.id);
 }
 
-/* 11. The cap is reported, not silently applied. */
+/* 12. The cap is reported, not silently applied. */
 {
   const crowd = Array.from({ length: api.HOMEBREW_LIMIT + 1 }, (_, index) => ({
     type: 'item', name: `Item ${index + 1}`,

@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.8';
+const APP_VERSION = '1.9.9';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -724,8 +724,8 @@ function renderSrdList() {
   }
 
   const all = libraryEntries(srdTab);
-  const brewCount = homebrewTabEntries(srdTab).length;
   const matches = all.filter(srdMatches);
+  const brewCount = matches.filter((entry) => entry.homebrew).length;
   srdVisible = matches.slice(0, SRD_LIMIT);
   if (count) {
     count.textContent = matches.length === all.length
@@ -1473,15 +1473,35 @@ function addHomebrewToSheet(entries) {
   commit();
 }
 
+/** Whether the sheet already records a copy of this entry, tagged or renamed. */
+function sheetHasHomebrew(entry) {
+  const meta = HOMEBREW_TYPES[entry.type];
+  if (!meta) return false;
+  const list = meta.copy === 'spell' ? state.spellcasting.spells
+    : meta.copy === 'attack' ? state.attacks
+      : meta.copy === 'feature' ? state.features
+        : state.inventory;
+  const name = String(entry.name || '').trim().toLowerCase();
+  return list.some((row) => String(row.srd || '').trim().toLowerCase() === name
+    || String(row.name || '').trim().toLowerCase() === name);
+}
+
 function addAllHomebrewToSheet() {
   if (!homebrew.entries.length) return;
+  const pending = homebrew.entries.filter((entry) => !sheetHasHomebrew(entry));
+  const skipped = homebrew.entries.length - pending.length;
+  if (!pending.length) {
+    toast('Already on the sheet', 'Every homebrew entry has been copied already.');
+    return;
+  }
   const confirmed = window.confirm(
-    `Add all ${homebrew.entries.length} homebrew entries to ${state.meta.name || 'this sheet'}?\n\n`
+    `Add ${pending.length} homebrew entr${pending.length === 1 ? 'y' : 'ies'} to ${state.meta.name || 'this sheet'}?\n\n`
+    + (skipped ? `${skipped} already on the sheet will be skipped.\n\n` : '')
     + 'They are copies — edit them on the sheet as usual. A restore point is kept under History.',
   );
   if (!confirmed) return;
-  addHomebrewToSheet(homebrew.entries);
-  toast('Homebrew added', `${homebrew.entries.length} entries copied to the sheet.`);
+  addHomebrewToSheet(pending);
+  toast('Homebrew added', `${pending.length} entr${pending.length === 1 ? 'y' : 'ies'} copied to the sheet.${skipped ? ` ${skipped} already there.` : ''}`);
 }
 
 function restoreHomebrewBackup() {
