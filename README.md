@@ -18,6 +18,7 @@ Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** —
 | `tools/verify-srd.js` | Data validator. `node tools/verify-srd.js`. |
 | `tools/test-rules.js` | Rules-maths test. `node tools/test-rules.js`. |
 | `tools/test-csv.js` | CSV round-trip test. `node tools/test-csv.js`. |
+| `tools/test-homebrew.js` | Homebrew pack import test. `node tools/test-homebrew.js`. |
 | `DnD-Character-Sheets.bundle` | Git bundle preserving the original commit `6f024c0` and its history on `main`. |
 
 The two SRD files are loaded lazily by `app.js` — the sheet works without them, and the SRD library buttons appear once the data is available.
@@ -55,8 +56,9 @@ Then open http://localhost:8000.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
 - **Race** is a picker too, from the SRD's own list for the current edition: nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc). **Other…** names a homebrew race, and a value the list doesn't know — an older import, or a race from the other edition — is kept as an option rather than dropped.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.9.7`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
+- The footer shows the app version (`v1.9.8`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
+- **Homebrew** imports spells, weapons, armour, items and class features from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
 ## Building a whole character
 
@@ -75,6 +77,40 @@ What the wizard deliberately leaves out: the bundled data holds no racial traits
 Every attack row has a small `+` box beside its bonus. That is the magic bonus: a +1 longsword is bonus `+4` and magic `1`, the row's roll button reads `d20 +5`, and the damage roll adds the same bonus to its modifier (`1d8+3` becomes `1d8+4`). SRD and imported weapons start at 0. The bonus is clamped to 0–10 on load and import, and travels through CSV as its own `Magic` column.
 
 Anything else homebrew is a normal row: add an attack, item, spell or feature and type over it. Rows copied from the SRD are marked as such and turn into homebrew the moment you edit them, so your changes always win.
+
+## Importing homebrew content
+
+**Homebrew** in the toolbar (or **Homebrew…** in the SRD library) opens the homebrew library: your own spells, weapons, armour, items and class features, kept in this browser and shown in the SRD library of every sheet. Import a whole pack from a plain JSON file or from a spreadsheet's CSV. Re-import the edited file and entries with the same type and name are updated, so nothing is retyped.
+
+**JSON** is an object with an `entries` array. A bare array, or an object shaped like the bundled data (`{"spells": [...]}` and friends), also works:
+
+```json
+{
+  "format": "adventurers-ledger-homebrew",
+  "version": 1,
+  "entries": [
+    { "type": "spell", "name": "Ember Lash", "level": 1, "school": "Evocation",
+      "time": "1 bonus action", "range": "30 feet", "comp": "VS",
+      "duration": "Instantaneous", "concentration": false, "desc": "A whip of embers." },
+    { "type": "weapon", "name": "Cutlass", "category": "Martial Melee",
+      "dmg": "1d8", "dtype": "Slashing", "props": ["Finesse"], "weight": 3, "cost": "25 gp" },
+    { "type": "item", "name": "Potion of Vigor", "category": "Potion",
+      "qty": 2, "weight": 0.5, "cost": "50 gp", "desc": "Tastes of iron and honey." },
+    { "type": "feature", "name": "Steel Resolve", "class": "Fighter", "level": 3,
+      "desc": "You steady yourself as a reaction." }
+  ]
+}
+```
+
+`armor` is the fifth type (`category`, `ac`, `strength`, `stealth`, `weight`, `cost`). `type` and `name` are the only required fields; armour also needs an `ac`, and a weapon's `dmg` must look like `1d8` or `1d8+1`. `desc` is shown in the library.
+
+**CSV** is the spreadsheet route. **Export CSV** writes the header and every entry — with an empty library that is a blank template to fill in Excel, Numbers or Sheets. The columns are `Type, Name, Qty, Level, School, Cast Time, Range, Components, Duration, Concentration, Ritual, Class, Category, AC, Strength, Stealth, Damage, Damage Type, Properties, Weight (lb), Cost, Description`. `Type` accepts Spell, Weapon, Armor (or Armour), Item/Gear and Feature; `Properties` is `;`-separated; Concentration, Ritual and Stealth are `Yes`/`No`; `Cost` is text such as `25 gp`. Column order does not matter and extra columns are ignored.
+
+On import the file is checked row by row. Usable rows are added or updated by type + name; unusable rows are skipped with a reason in the confirmation (`row 7: missing Name`), so one typo does not sink the pack. The library keeps the version from before the change as a restore point — **Restore previous** swaps back — and **Remove** takes a single entry out without touching sheets that already copied it.
+
+A homebrew entry with the same name as an SRD one takes its place in the library, carrying the **Homebrew** badge, so an import can also correct an official entry.
+
+Homebrew is stored in this browser, like the sheet, so **Export JSON** is the backup to keep or move elsewhere. **Add all to this sheet** copies the whole library onto the current character as one restore point; single entries have their own **Add** button, and in the SRD library they carry a **Homebrew** badge. Homebrew class features also join the level-up and Build character feature lists, in both editions.
 
 ## Building ability scores
 
@@ -179,6 +215,14 @@ node tools/test-rules.js
 ```
 
 Checks every skill against every level, ability score and proficiency rank (32,400 combinations) against an independent oracle written from the rules, then adds the skill→ability mapping, the proficiency-bonus bands, passive Perception, and the `normalize()` clamps. The functions are read out of `app.js` at run time, so the test cannot drift from the shipped code; if a function it needs is renamed or restructured the test fails loudly instead of passing empty. Exits non-zero, needs Node but no packages.
+
+### Verifying the homebrew importer
+
+```
+node tools/test-homebrew.js
+```
+
+Round-trips a pack of all five types through JSON and CSV, checks header aliasing and column-order independence, the per-row validation reasons, the type + name merge, and the level and AC clamps. Exits non-zero, needs Node but no packages.
 
 ## Licensing
 

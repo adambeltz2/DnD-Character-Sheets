@@ -11,7 +11,10 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.7';
+const APP_VERSION = '1.9.8';
+const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
+const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
+const HOMEBREW_LIMIT = 500;
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -609,7 +612,11 @@ function renderSrdPanel() {
           <h2 id="srd-title">SRD library</h2>
           <p class="hint">Add a standard entry, then edit it on the sheet to make it homebrew.</p>
         </div>
-        <button type="button" class="icon-btn" data-srd-action="close" aria-label="Close SRD library">×</button>
+        <div class="srd-head-actions">
+          <button type="button" class="btn small" data-srd-action="homebrew"
+            title="Import homebrew spells, weapons, armour, items and features">Homebrew…</button>
+          <button type="button" class="icon-btn" data-srd-action="close" aria-label="Close SRD library">×</button>
+        </div>
       </div>
       <div class="srd-controls">
         <input type="search" id="srd-search" value="${esc(srdQuery)}" placeholder="Search ${esc(srdTabLabel())}…"
@@ -649,6 +656,7 @@ function srdMatches(item) {
 function srdRow(item, index) {
   const addButton = (mode, label, className = 'btn small') =>
     `<button type="button" class="${className}" data-srd-add="${mode}" data-index="${index}">${label}</button>`;
+  const badge = item.homebrew ? ' <span class="srd-badge">Homebrew</span>' : '';
   let meta = '';
   let extra = '';
   let description = item.desc || '';
@@ -691,7 +699,7 @@ function srdRow(item, index) {
   return `
     <li class="srd-item">
       <div class="srd-item-body">
-        <h3>${esc(item.name)}</h3>
+        <h3>${esc(item.name)}${badge}</h3>
         <span class="srd-item-meta">${esc(meta)}</span>
         ${extra ? `<span class="srd-item-extra">${esc(extra)}</span>` : ''}
         ${description ? `<p class="srd-item-desc">${esc(description)}</p>` : ''}
@@ -715,7 +723,8 @@ function renderSrdList() {
     return;
   }
 
-  const all = data[srdTab] || [];
+  const all = libraryEntries(srdTab);
+  const brewCount = homebrewTabEntries(srdTab).length;
   const matches = all.filter(srdMatches);
   srdVisible = matches.slice(0, SRD_LIMIT);
   if (count) {
@@ -723,6 +732,7 @@ function renderSrdList() {
       ? `${all.length} ${srdTabLabel()}`
       : `${matches.length} match${matches.length === 1 ? '' : 'es'}`;
     if (matches.length > SRD_LIMIT) count.textContent += ` · first ${SRD_LIMIT}`;
+    if (brewCount) count.textContent += ` · ${brewCount} homebrew`;
   }
   list.innerHTML = srdVisible.length
     ? srdVisible.map(srdRow).join('')
@@ -765,26 +775,38 @@ function openSrd(tab) {
 function closeSrd() {
   if (srdOverlay.hidden) return;
   srdOverlay.hidden = true;
-  document.body.style.overflow = '';
+  document.body.style.overflow = homebrewOverlay.hidden ? '' : 'hidden';
   const trigger = document.querySelector(`[data-action="open-srd"][data-tab="${srdTriggerTab}"]`);
   if (trigger) trigger.focus();
 }
 
+/** The sheet row a library entry is copied to; the copy remembers its source name. */
+function srdCopyRow(mode, item) {
+  if (mode === 'spell') {
+    return { id: uid(), name: item.name, level: num(item.level), prepared: true, srd: item.name };
+  }
+  if (mode === 'attack') {
+    const bonus = weaponMod(item) + profBonus(state.meta.level);
+    return { id: uid(), name: item.name, bonus: fmt(bonus), magic: 0, damage: weaponDamageText(item), srd: item.name };
+  }
+  if (mode === 'pack') {
+    return { id: uid(), name: item.name, qty: num(item.qty, 1) || 1, weight: num(item.weight), srd: item.name };
+  }
+  if (mode === 'feature') {
+    const notes = [item.className && `${item.className} ${item.level}`.trim(), item.desc].filter(Boolean).join(' · ');
+    return { id: uid(), name: item.name, notes, srd: item.name };
+  }
+  return null;
+}
+
 function addFromSrd(mode, item) {
   if (!item) return;
-  if (mode === 'spell') {
-    state.spellcasting.spells.push({ id: uid(), name: item.name, level: num(item.level), prepared: true, srd: item.name });
-  } else if (mode === 'attack') {
-    const bonus = weaponMod(item) + profBonus(state.meta.level);
-    state.attacks.push({ id: uid(), name: item.name, bonus: fmt(bonus), magic: 0, damage: weaponDamageText(item), srd: item.name });
-  } else if (mode === 'pack') {
-    state.inventory.push({ id: uid(), name: item.name, qty: num(item.qty, 1) || 1, weight: num(item.weight), srd: item.name });
-  } else if (mode === 'feature') {
-    const notes = [item.className && `${item.className} ${item.level}`.trim(), item.desc].filter(Boolean).join(' · ');
-    state.features.push({ id: uid(), name: item.name, notes, srd: item.name });
-  } else {
-    return;
-  }
+  const row = srdCopyRow(mode, item);
+  if (!row) return;
+  if (mode === 'spell') state.spellcasting.spells.push(row);
+  else if (mode === 'attack') state.attacks.push(row);
+  else if (mode === 'pack') state.inventory.push(row);
+  else if (mode === 'feature') state.features.push(row);
   commit();
   toast(`${item.name} added`, 'It is a copy — edit it on the sheet and your homebrew wins.');
 }
@@ -822,6 +844,10 @@ srdOverlay.addEventListener('click', (event) => {
     }
     return;
   }
+  if (event.target.closest('[data-srd-action="homebrew"]')) {
+    openHomebrew();
+    return;
+  }
   if (event.target.closest('[data-srd-action="close"]')) {
     closeSrd();
     return;
@@ -834,8 +860,692 @@ document.addEventListener('keydown', (event) => {
   if (!builderOverlay.hidden) closeBuilder();
   else if (!buildOverlay.hidden) closeBuild();
   else if (!levelOverlay.hidden) closeLevelUp();
+  else if (!homebrewOverlay.hidden) closeHomebrew();
   else if (!srdOverlay.hidden) closeSrd();
   else if (!historyOverlay.hidden) closeHistory();
+});
+
+/* ------------------------------------------------------------------ */
+/* Homebrew library                                                   */
+/* ------------------------------------------------------------------ */
+
+/*
+ * A homebrew pack is a plain file the table can keep in a spreadsheet: a JSON
+ * object (or a bare array) of typed entries, or the same rows as CSV. Imports
+ * merge by type + name, so re-importing an edited file updates those entries
+ * instead of duplicating them, and nothing else in the library is removed.
+ */
+
+const HOMEBREW_CSV_COLUMNS = [
+  'Type', 'Name', 'Qty', 'Level', 'School', 'Cast Time', 'Range', 'Components', 'Duration',
+  'Concentration', 'Ritual', 'Class', 'Category', 'AC', 'Strength', 'Stealth',
+  'Damage', 'Damage Type', 'Properties', 'Weight (lb)', 'Cost', 'Description',
+];
+
+/** Canonical types, the SRD tab each lands in and how a copy reaches the sheet. */
+const HOMEBREW_TYPES = {
+  spell: { tab: 'spells', label: 'Spell', plural: 'spells', copy: 'spell' },
+  weapon: { tab: 'weapons', label: 'Weapon', plural: 'weapons', copy: 'attack' },
+  armor: { tab: 'armor', label: 'Armor', plural: 'armor', copy: 'pack' },
+  gear: { tab: 'gear', label: 'Item', plural: 'items', copy: 'pack' },
+  feature: { tab: 'features', label: 'Feature', plural: 'features', copy: 'feature' },
+};
+
+const HOMEBREW_TYPE_ALIASES = {
+  spell: 'spell', spells: 'spell',
+  weapon: 'weapon', weapons: 'weapon',
+  armor: 'armor', armour: 'armor', armors: 'armor', armours: 'armor',
+  gear: 'gear', item: 'gear', items: 'gear', equipment: 'gear',
+  feature: 'feature', features: 'feature',
+};
+
+/** The spreadsheet's header names, mapped to the keys a pack entry uses. */
+const HOMEBREW_CSV_KEYS = {
+  type: 'type',
+  name: 'name',
+  qty: 'qty',
+  quantity: 'qty',
+  level: 'level',
+  school: 'school',
+  'cast time': 'time',
+  time: 'time',
+  range: 'range',
+  components: 'comp',
+  comp: 'comp',
+  duration: 'duration',
+  concentration: 'concentration',
+  ritual: 'ritual',
+  class: 'className',
+  category: 'category',
+  ac: 'ac',
+  strength: 'strMin',
+  'str required': 'strMin',
+  stealth: 'stealth',
+  damage: 'dmg',
+  'damage type': 'dtype',
+  properties: 'props',
+  'weight (lb)': 'weight',
+  weight: 'weight',
+  cost: 'cost',
+  description: 'desc',
+  desc: 'desc',
+};
+
+function homebrewType(value) {
+  return HOMEBREW_TYPE_ALIASES[String(value || '').trim().toLowerCase()] || '';
+}
+
+function homebrewBool(value) {
+  if (typeof value === 'boolean') return value;
+  return /^(yes|true|1|y|x)$/i.test(String(value === undefined || value === null ? '' : value).trim());
+}
+
+/** A Properties cell or JSON array, as a clean list. */
+function splitHomebrewList(value) {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+  return String(value === undefined || value === null ? '' : value)
+    .split(/[;,]/).map((item) => item.trim()).filter(Boolean);
+}
+
+/** "15 gp" (or a {quantity, unit} object) as the cost shape the sheet uses. */
+function parseCostText(value) {
+  if (isObject(value)) {
+    const quantity = Math.max(0, num(value.quantity));
+    const unit = COINS.includes(String(value.unit)) ? String(value.unit) : 'gp';
+    return quantity ? { quantity, unit } : null;
+  }
+  const match = String(value === undefined || value === null ? '' : value).trim()
+    .match(/^(\d+(?:\.\d+)?)\s*([a-z]{2})?$/i);
+  if (!match) return null;
+  const quantity = Number(match[1]);
+  const unit = match[2] ? match[2].toLowerCase() : 'gp';
+  if (!quantity || !COINS.includes(unit)) return null;
+  return { quantity, unit };
+}
+
+/**
+ * One imported record, in the shape the SRD library renders. Accepts the keys
+ * a JSON pack uses and the canonical keys the CSV reader produces. Returns
+ * `{ entry }` or `{ problem }` with a reason fit for the import summary.
+ */
+function normalizeHomebrewEntry(raw) {
+  if (!isObject(raw)) return { problem: 'not an object' };
+  const type = homebrewType(raw.type);
+  if (!type) return { problem: `unknown type "${String(raw.type || '').trim()}"` };
+  const name = String(raw.name || '').trim().slice(0, 120);
+  if (!name) return { problem: 'missing Name' };
+
+  const text = (value) => String(value === undefined || value === null ? '' : value).trim();
+  const numberProblem = (value, label) => (value !== '' && value !== undefined && value !== null
+    && !Number.isFinite(Number(value)) ? `${label} must be a number` : '');
+
+  const weightRaw = raw.weight;
+  const weightProblem = numberProblem(weightRaw, 'Weight');
+  if (weightProblem) return { problem: weightProblem };
+  const cost = parseCostText(raw.cost);
+  const desc = text(raw.desc ?? raw.description ?? raw.notes);
+
+  if (type === 'spell') {
+    const levelProblem = numberProblem(raw.level, 'Level');
+    if (levelProblem) return { problem: levelProblem };
+    return {
+      entry: {
+        type,
+        name,
+        level: clamp(Math.round(num(raw.level, 0)), 0, 9),
+        school: text(raw.school),
+        time: text(raw.time),
+        range: text(raw.range),
+        comp: text(raw.comp),
+        duration: text(raw.duration),
+        concentration: homebrewBool(raw.concentration),
+        ritual: homebrewBool(raw.ritual),
+        desc,
+      },
+    };
+  }
+
+  if (type === 'weapon') {
+    const dmg = text(raw.dmg ?? raw.damage);
+    if (dmg && !/^\d+d\d+(?:\s*[+-]\s*\d+)?$/i.test(dmg)) return { problem: 'Damage must look like 1d8' };
+    const category = text(raw.category);
+    const ranged = /ranged/i.test(text(raw.range)) || /ranged/i.test(category);
+    return {
+      entry: {
+        type,
+        name,
+        category,
+        range: ranged ? 'Ranged' : 'Melee',
+        dmg: dmg.toLowerCase(),
+        dtype: text(raw.dtype ?? raw.damageType),
+        props: splitHomebrewList(raw.props ?? raw.properties),
+        weight: Math.max(0, num(weightRaw)),
+        cost: cost || undefined,
+        versatile: text(raw.versatile) || undefined,
+        mastery: text(raw.mastery) || undefined,
+      },
+    };
+  }
+
+  if (type === 'armor') {
+    if (raw.ac === '' || raw.ac === undefined || raw.ac === null) return { problem: 'missing AC' };
+    const acProblem = numberProblem(raw.ac, 'AC');
+    if (acProblem) return { problem: acProblem };
+    const strengthProblem = numberProblem(raw.strMin, 'Strength');
+    if (strengthProblem) return { problem: strengthProblem };
+    return {
+      entry: {
+        type,
+        name,
+        category: text(raw.category) || 'Light',
+        ac: clamp(Math.round(num(raw.ac, 10)), 0, 30),
+        strMin: clamp(Math.round(num(raw.strMin)), 0, 30) || undefined,
+        stealth: homebrewBool(raw.stealth),
+        weight: Math.max(0, num(weightRaw)),
+        cost: cost || undefined,
+      },
+    };
+  }
+
+  if (type === 'gear') {
+    return {
+      entry: {
+        type,
+        name,
+        category: text(raw.category),
+        qty: Math.max(1, Math.round(num(raw.qty, 1))),
+        weight: Math.max(0, num(weightRaw)),
+        cost: cost || undefined,
+        contents: text(raw.contents) || undefined,
+        desc,
+      },
+    };
+  }
+
+  const levelProblem = numberProblem(raw.level, 'Level');
+  if (levelProblem) return { problem: levelProblem };
+  return {
+    entry: {
+      type,
+      name,
+      className: text(raw.className ?? raw.class),
+      level: clamp(Math.round(num(raw.level, 1)), 1, 20),
+      desc,
+    },
+  };
+}
+
+/** Validates a batch, keeping the usable entries and a reason for each skip. */
+function collectHomebrew(list, label = 'entry', startAt = 1) {
+  const entries = [];
+  const problems = [];
+  if (list.length > HOMEBREW_LIMIT) problems.push(`only the first ${HOMEBREW_LIMIT} entries were read`);
+  list.slice(0, HOMEBREW_LIMIT).forEach((raw, index) => {
+    const result = normalizeHomebrewEntry(raw);
+    if (result.problem) problems.push(`${label} ${index + startAt}: ${result.problem}`);
+    else entries.push({ id: uid(), ...result.entry });
+  });
+  return { entries, problems };
+}
+
+function parseHomebrewJson(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+  } catch (error) {
+    return { entries: [], problems: ['That file is not valid JSON.'] };
+  }
+  if (Array.isArray(parsed)) return collectHomebrew(parsed, 'entry', 1);
+  if (isObject(parsed) && Array.isArray(parsed.entries)) return collectHomebrew(parsed.entries, 'entry', 1);
+  if (isObject(parsed) && ['spells', 'weapons', 'armor', 'gear', 'items', 'features'].some((key) => Array.isArray(parsed[key]))) {
+    const list = [];
+    ['spells', 'weapons', 'armor', 'gear', 'items', 'features'].forEach((key) => {
+      (parsed[key] || []).forEach((item) => {
+        if (isObject(item)) list.push({ ...item, type: homebrewType(key) });
+      });
+    });
+    return collectHomebrew(list, 'entry', 1);
+  }
+  return { entries: [], problems: ['No entries found — expected {"entries": [...]}, a bare array, or {"spells": [...]} etc.'] };
+}
+
+function homebrewCsvColumns(header) {
+  const columns = {};
+  (header || []).forEach((cell, index) => {
+    const key = String(cell || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const field = HOMEBREW_CSV_KEYS[key];
+    if (field && columns[field] === undefined) columns[field] = index;
+  });
+  return columns;
+}
+
+function parseHomebrewCsv(text) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) return { entries: [], problems: ['That CSV has no data rows.'] };
+  const columns = homebrewCsvColumns(rows[0]);
+  if (columns.type === undefined || columns.name === undefined) {
+    return { entries: [], problems: ['The CSV needs Type and Name columns.'] };
+  }
+  const list = rows.slice(1).map((row) => {
+    const entry = {};
+    Object.keys(columns).forEach((field) => {
+      entry[field] = csvValue(row[columns[field]]);
+    });
+    return entry;
+  });
+  return collectHomebrew(list, 'row', 2);
+}
+
+function homebrewCsvRows(entries) {
+  const rows = [HOMEBREW_CSV_COLUMNS];
+  (entries || []).forEach((entry) => {
+    const type = homebrewType(entry.type);
+    const cost = entry.cost && entry.cost.quantity ? `${entry.cost.quantity} ${entry.cost.unit}` : '';
+    const spell = type === 'spell';
+    const weapon = type === 'weapon';
+    const armor = type === 'armor';
+    const gear = type === 'gear';
+    const row = {
+      Type: HOMEBREW_TYPES[type] ? HOMEBREW_TYPES[type].label : '',
+      Name: entry.name,
+      Qty: gear ? num(entry.qty, 1) : '',
+      Level: spell || type === 'feature' ? num(entry.level) : '',
+      School: spell ? entry.school || '' : '',
+      'Cast Time': spell ? entry.time || '' : '',
+      Range: spell ? entry.range || '' : weapon ? entry.range || '' : '',
+      Components: spell ? entry.comp || '' : '',
+      Duration: spell ? entry.duration || '' : '',
+      Concentration: spell && entry.concentration ? 'Yes' : '',
+      Ritual: spell && entry.ritual ? 'Yes' : '',
+      Class: type === 'feature' ? entry.className || '' : '',
+      Category: weapon || armor || gear ? entry.category || '' : '',
+      AC: armor ? num(entry.ac) : '',
+      Strength: armor && entry.strMin ? num(entry.strMin) : '',
+      Stealth: armor && entry.stealth ? 'Yes' : '',
+      Damage: weapon ? entry.dmg || '' : '',
+      'Damage Type': weapon ? entry.dtype || '' : '',
+      Properties: weapon ? (entry.props || []).join('; ') : '',
+      'Weight (lb)': spell || type === 'feature' ? '' : num(entry.weight) || '',
+      Cost: weapon || armor || gear ? cost : '',
+      Description: entry.desc || '',
+    };
+    rows.push(HOMEBREW_CSV_COLUMNS.map((name) => row[name] ?? ''));
+  });
+  return rows;
+}
+
+function homebrewSummary(entries) {
+  const parts = Object.keys(HOMEBREW_TYPES)
+    .map((type) => {
+      const count = (entries || []).filter((entry) => entry.type === type).length;
+      if (!count) return '';
+      return `${count} ${count === 1 ? HOMEBREW_TYPES[type].label.toLowerCase() : HOMEBREW_TYPES[type].plural}`;
+    })
+    .filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'No homebrew entries';
+}
+
+/** Adds or replaces by type + name; reports what changed. */
+function mergeHomebrewEntries(existing, incoming) {
+  const next = (existing || []).slice();
+  let added = 0;
+  let updated = 0;
+  (incoming || []).forEach((entry) => {
+    const key = `${entry.type}:${String(entry.name).trim().toLowerCase()}`;
+    const at = next.findIndex((item) => `${item.type}:${String(item.name).trim().toLowerCase()}` === key);
+    if (at === -1) {
+      next.push({ ...entry, id: entry.id || uid() });
+      added += 1;
+    } else {
+      next[at] = { ...entry, id: next[at].id || entry.id || uid() };
+      updated += 1;
+    }
+  });
+  return { entries: next, added, updated };
+}
+
+/* ---------------------------- storage ---------------------------- */
+
+const homebrewOverlay = document.createElement('div');
+homebrewOverlay.className = 'srd-overlay homebrew-overlay';
+homebrewOverlay.hidden = true;
+document.body.append(homebrewOverlay);
+
+let homebrew = loadHomebrew();
+let homebrewMessage = '';
+
+function loadHomebrew() {
+  try {
+    const raw = localStorage.getItem(HOMEBREW_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    const entries = [];
+    if (isObject(parsed) && Array.isArray(parsed.entries)) {
+      parsed.entries.forEach((stored) => {
+        const result = normalizeHomebrewEntry(stored);
+        if (result.entry) entries.push({ ...result.entry, id: String(stored.id || uid()) });
+      });
+    }
+    return { name: isObject(parsed) && typeof parsed.name === 'string' ? parsed.name : 'Homebrew', entries };
+  } catch (error) {
+    console.warn('Could not read the homebrew library:', error);
+    return { name: 'Homebrew', entries: [] };
+  }
+}
+
+function writeHomebrewStore(value) {
+  try {
+    localStorage.setItem(HOMEBREW_KEY, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    console.warn('Could not save the homebrew library:', error);
+    return false;
+  }
+}
+
+/** Replaces the pack, optionally keeping the old one as a one-step restore point. */
+function setHomebrewPack(next, { backup = false } = {}) {
+  if (backup && homebrew.entries.length) {
+    try {
+      localStorage.setItem(HOMEBREW_BACKUP_KEY, JSON.stringify(homebrew));
+    } catch (error) {
+      console.warn('Could not back up the homebrew library:', error);
+    }
+  }
+  homebrew = next;
+  if (!writeHomebrewStore(next)) {
+    toast('Homebrew not saved', 'Browser storage is full. Export the library to keep a copy.');
+  }
+  renderSrdList();
+}
+
+function readHomebrewBackup() {
+  try {
+    const raw = localStorage.getItem(HOMEBREW_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!isObject(parsed) || !Array.isArray(parsed.entries)) return null;
+    const entries = [];
+    parsed.entries.forEach((stored) => {
+      const result = normalizeHomebrewEntry(stored);
+      if (result.entry) entries.push({ ...result.entry, id: String(stored.id || uid()) });
+    });
+    return { name: String(parsed.name || 'Homebrew'), entries };
+  } catch (error) {
+    return null;
+  }
+}
+
+/** The edition's entries for one tab, homebrew first and shadowing the SRD by name. */
+function homebrewTabEntries(tab) {
+  return homebrew.entries
+    .filter((entry) => HOMEBREW_TYPES[entry.type] && HOMEBREW_TYPES[entry.type].tab === tab)
+    .map((entry) => ({ ...entry, homebrew: true }));
+}
+
+function libraryEntries(tab) {
+  const srd = (srdData() && srdData()[tab]) || [];
+  const brew = homebrewTabEntries(tab);
+  if (!brew.length) return srd;
+  const names = new Set(brew.map((entry) => String(entry.name || '').trim().toLowerCase()));
+  return [...brew, ...srd.filter((entry) => !names.has(String(entry.name || '').trim().toLowerCase()))]
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+/** Homebrew class features join the SRD's, so level-up can offer them. */
+function featureLibrary(srdFeatures) {
+  return [...(srdFeatures || []), ...homebrew.entries.filter((entry) => entry.type === 'feature')];
+}
+
+/* ------------------------------ UI ------------------------------ */
+
+function homebrewEntryDetail(entry) {
+  if (entry.type === 'spell') {
+    return [entry.level === 0 ? 'Cantrip' : `Level ${num(entry.level)}`, entry.school, entry.time, entry.range]
+      .filter(Boolean).join(' · ');
+  }
+  if (entry.type === 'weapon') {
+    return [entry.category, `${entry.dmg || ''} ${String(entry.dtype || '').toLowerCase()}`.trim(),
+      entry.weight ? `${num(entry.weight)} lb` : ''].filter(Boolean).join(' · ');
+  }
+  if (entry.type === 'armor') {
+    return [entry.category, `AC ${num(entry.ac)}`, entry.weight ? `${num(entry.weight)} lb` : '']
+      .filter(Boolean).join(' · ');
+  }
+  if (entry.type === 'gear') {
+    return [entry.category, num(entry.qty, 1) > 1 ? `× ${num(entry.qty)}` : '',
+      entry.weight ? `${num(entry.weight)} lb` : ''].filter(Boolean).join(' · ');
+  }
+  return [entry.className, entry.level ? `Level ${num(entry.level)}` : ''].filter(Boolean).join(' · ');
+}
+
+function homebrewRow(entry) {
+  const meta = HOMEBREW_TYPES[entry.type] ? HOMEBREW_TYPES[entry.type].label : 'Homebrew';
+  const detail = homebrewEntryDetail(entry);
+  return `
+    <li class="srd-item homebrew-item">
+      <div class="srd-item-body">
+        <h3>${esc(entry.name)} <span class="srd-badge">${esc(meta)}</span></h3>
+        ${detail ? `<span class="srd-item-meta">${esc(detail)}</span>` : ''}
+        ${entry.desc ? `<p class="srd-item-desc">${esc(entry.desc)}</p>` : ''}
+      </div>
+      <div class="srd-item-actions">
+        <button type="button" class="mini-btn" data-brew-add="${esc(entry.id)}">Add to sheet</button>
+        <button type="button" class="mini-btn" data-brew-remove="${esc(entry.id)}"
+          aria-label="Remove ${esc(entry.name)}">Remove</button>
+      </div>
+    </li>`;
+}
+
+function renderHomebrewPanel() {
+  const backup = readHomebrewBackup();
+  homebrewOverlay.innerHTML = `
+    <div class="srd-panel homebrew-panel" role="dialog" aria-modal="true" aria-labelledby="homebrew-title">
+      <div class="srd-head">
+        <div>
+          <h2 id="homebrew-title">Homebrew library</h2>
+          <p class="hint">Spells, weapons, armour, items and class features of your own. They appear in the SRD library on every sheet, and homebrew features are offered by level-up.</p>
+        </div>
+        <button type="button" class="icon-btn" data-brew-action="close" aria-label="Close homebrew library">×</button>
+      </div>
+      <div class="homebrew-controls">
+        <div class="homebrew-actions">
+          <button type="button" class="btn primary small" data-brew-action="import">Import file…</button>
+          <button type="button" class="btn small" data-brew-action="export-json">Export JSON</button>
+          <button type="button" class="btn small" data-brew-action="export-csv"
+            title="Export every entry as a spreadsheet; an empty library exports just the header, ready to fill in">Export CSV</button>
+          <button type="button" class="btn small" data-brew-action="restore" ${backup ? '' : 'disabled'}>Restore previous</button>
+        </div>
+        <input type="file" id="homebrew-file" accept="application/json,.json,text/csv,.csv" hidden>
+        <p class="hint homebrew-count">${esc(homebrewSummary(homebrew.entries))}</p>
+        ${homebrewMessage ? `<p class="hint homebrew-message">${esc(homebrewMessage)}</p>` : ''}
+      </div>
+      <ul class="srd-list">
+        ${homebrew.entries.length
+    ? homebrew.entries.map(homebrewRow).join('')
+    : '<li class="srd-empty">No homebrew yet. Import a JSON pack or a CSV — the format is in the README.</li>'}
+      </ul>
+      <div class="srd-foot homebrew-foot">
+        <span>Homebrew lives in this browser, like the sheet. Export it to keep a copy or move it to another browser.</span>
+        ${homebrew.entries.length
+    ? '<button type="button" class="mini-btn" data-brew-action="add-all">Add all to this sheet</button>'
+    : ''}
+      </div>
+    </div>`;
+}
+
+function openHomebrew() {
+  homebrewMessage = '';
+  renderHomebrewPanel();
+  homebrewOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const importButton = homebrewOverlay.querySelector('[data-brew-action="import"]');
+  if (importButton) importButton.focus();
+}
+
+function closeHomebrew() {
+  if (homebrewOverlay.hidden) return;
+  homebrewOverlay.hidden = true;
+  document.body.style.overflow = srdOverlay.hidden ? '' : 'hidden';
+  const trigger = document.querySelector('[data-action="homebrew"]');
+  if (trigger) trigger.focus();
+}
+
+function homebrewExportName() {
+  return `homebrew-library-${dateStamp()}`;
+}
+
+function exportHomebrewJson() {
+  const pack = {
+    format: 'adventurers-ledger-homebrew',
+    version: 1,
+    name: homebrew.name,
+    entries: homebrew.entries.map(({ id, ...entry }) => entry),
+  };
+  const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+  const filename = downloadBlob(`${homebrewExportName()}.json`, blob);
+  toast(homebrew.entries.length ? 'Homebrew exported' : 'Empty pack exported', filename);
+}
+
+function exportHomebrewCsv() {
+  const rows = homebrewCsvRows(homebrew.entries);
+  const body = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+  const blob = new Blob(['\uFEFF', body, '\r\n'], { type: 'text/csv;charset=utf-8' });
+  const filename = downloadBlob(`${homebrewExportName()}.csv`, blob);
+  toast(homebrew.entries.length ? 'Homebrew CSV exported' : 'CSV template exported',
+    `${rows.length - 1} row${rows.length === 1 ? '' : 's'} · ${filename}`);
+}
+
+function importHomebrewFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const text = String(reader.result || '');
+    const looksCsv = /\.csv$/i.test(file.name) || !/^\s*[{[]/.test(text.replace(/^\uFEFF/, ''));
+    applyHomebrewImport(looksCsv ? parseHomebrewCsv(text) : parseHomebrewJson(text), file.name);
+  };
+  reader.onerror = () => toast('Import failed', 'The file could not be read.');
+  reader.readAsText(file);
+}
+
+function applyHomebrewImport(result, filename) {
+  const entries = (result && result.entries) || [];
+  const problems = (result && result.problems) || [];
+  if (!entries.length) {
+    homebrewMessage = problems[0] || 'No usable entries in that file.';
+    renderHomebrewPanel();
+    toast('Nothing imported', homebrewMessage);
+    return;
+  }
+
+  const lines = [
+    `Import ${entries.length} homebrew entr${entries.length === 1 ? 'y' : 'ies'} from ${filename}?`,
+    '',
+    homebrewSummary(entries),
+  ];
+  if (problems.length) {
+    lines.push(`${problems.length} row${problems.length === 1 ? '' : 's'} skipped:`);
+    problems.slice(0, 5).forEach((problem) => lines.push(`· ${problem}`));
+    if (problems.length > 5) lines.push(`· and ${problems.length - 5} more`);
+  }
+  lines.push('', 'Entries with the same type and name are updated. Nothing is removed.');
+  if (!window.confirm(lines.join('\n'))) return;
+
+  const merged = mergeHomebrewEntries(homebrew.entries, entries);
+  setHomebrewPack({ ...homebrew, entries: merged.entries }, { backup: true });
+  homebrewMessage = '';
+  renderHomebrewPanel();
+  toast('Homebrew imported', `${merged.added} added · ${merged.updated} updated${problems.length ? ` · ${problems.length} skipped` : ''}`);
+}
+
+function addHomebrewToSheet(entries) {
+  if (!entries.length) return;
+  // One restore point for the whole batch, so Undo walks a bulk add back in one step.
+  pushRestorePoint('Before homebrew import', state);
+  lastEditAt = Date.now();
+  entries.forEach((entry) => {
+    const meta = HOMEBREW_TYPES[entry.type];
+    const row = meta ? srdCopyRow(meta.copy, entry) : null;
+    if (!row) return;
+    if (meta.copy === 'spell') state.spellcasting.spells.push(row);
+    else if (meta.copy === 'attack') state.attacks.push(row);
+    else if (meta.copy === 'feature') state.features.push(row);
+    else state.inventory.push(row);
+  });
+  commit();
+}
+
+function addAllHomebrewToSheet() {
+  if (!homebrew.entries.length) return;
+  const confirmed = window.confirm(
+    `Add all ${homebrew.entries.length} homebrew entries to ${state.meta.name || 'this sheet'}?\n\n`
+    + 'They are copies — edit them on the sheet as usual. A restore point is kept under History.',
+  );
+  if (!confirmed) return;
+  addHomebrewToSheet(homebrew.entries);
+  toast('Homebrew added', `${homebrew.entries.length} entries copied to the sheet.`);
+}
+
+function restoreHomebrewBackup() {
+  const backup = readHomebrewBackup();
+  if (!backup) {
+    toast('No restore point', 'One is kept each time the library is imported, restored or trimmed.');
+    return;
+  }
+  const confirmed = window.confirm(
+    `Restore ${backup.entries.length} homebrew entries from before the last change?\n\n`
+    + 'The current library becomes the restore point, so you can swap back.',
+  );
+  if (!confirmed) return;
+  homebrewMessage = '';
+  setHomebrewPack(backup, { backup: true });
+  renderHomebrewPanel();
+  toast('Homebrew restored', homebrewSummary(homebrew.entries));
+}
+
+homebrewOverlay.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-brew-action]');
+  if (action) {
+    switch (action.dataset.brewAction) {
+      case 'close': closeHomebrew(); break;
+      case 'import': {
+        const input = document.getElementById('homebrew-file');
+        if (input) input.click();
+        break;
+      }
+      case 'export-json': exportHomebrewJson(); break;
+      case 'export-csv': exportHomebrewCsv(); break;
+      case 'restore': restoreHomebrewBackup(); break;
+      case 'add-all': addAllHomebrewToSheet(); break;
+      default: break;
+    }
+    return;
+  }
+  const add = event.target.closest('[data-brew-add]');
+  if (add) {
+    const entry = homebrew.entries.find((item) => item.id === add.dataset.brewAdd);
+    const meta = entry && HOMEBREW_TYPES[entry.type];
+    if (entry && meta) addFromSrd(meta.copy, entry);
+    return;
+  }
+  const remove = event.target.closest('[data-brew-remove]');
+  if (remove) {
+    const entry = homebrew.entries.find((item) => item.id === remove.dataset.brewRemove);
+    if (!entry) return;
+    if (!window.confirm(`Remove "${entry.name}" from the homebrew library? Entries already on a sheet are kept.`)) return;
+    homebrewMessage = '';
+    setHomebrewPack({ ...homebrew, entries: homebrew.entries.filter((item) => item.id !== entry.id) }, { backup: true });
+    renderHomebrewPanel();
+    toast('Homebrew entry removed', entry.name);
+    return;
+  }
+  if (event.target === homebrewOverlay) closeHomebrew();
+});
+
+document.addEventListener('change', (event) => {
+  const target = event.target;
+  if (!target || target.id !== 'homebrew-file') return;
+  const file = target.files && target.files[0];
+  target.value = '';
+  if (file) importHomebrewFile(file);
 });
 
 /* ------------------------------------------------------------------ */
@@ -2147,7 +2857,7 @@ function builderKitStep(draft) {
   if (draft.featureKey !== key) {
     draft.featureKey = key;
     draft.features = data
-      ? classFeaturesUpTo(data.features, draft.className, draft.level).map((feature) => ({ feature, on: true }))
+      ? classFeaturesUpTo(featureLibrary(data.features), draft.className, draft.level).map((feature) => ({ feature, on: true }))
       : [];
   }
   const info = classBuild(draft.className);
@@ -2765,7 +3475,8 @@ function openLevelUp() {
   loadSrdData().then(() => {
     const data = srdData();
     if (!levelDraft) return;
-    levelDraft.features = data ? classFeaturesAt(data.features, state.meta.className, levelDraft.to) : [];
+    const libraryFeatures = featureLibrary(data ? data.features : []);
+    levelDraft.features = classFeaturesAt(libraryFeatures, state.meta.className, levelDraft.to);
     // Anything the sheet already records — by SRD tag or typed name — is not a gap.
     // Features arriving at the new level count as known so they are never listed twice.
     const known = [];
@@ -2774,9 +3485,7 @@ function openLevelUp() {
       if (feature.name) known.push(feature.name);
     });
     levelDraft.features.forEach((feature) => known.push(feature.name));
-    levelDraft.missing = data
-      ? missingClassFeatures(data.features, state.meta.className, levelDraft.from, known)
-      : [];
+    levelDraft.missing = missingClassFeatures(libraryFeatures, state.meta.className, levelDraft.from, known);
     levelDraft.loading = false;
     if (!levelOverlay.hidden) renderLevelUp();
   }).catch(() => {
@@ -3458,6 +4167,8 @@ function view() {
         <button type="button" class="btn small" data-action="export" title="Download the whole sheet as a JSON backup">Export JSON</button>
         <button type="button" class="btn small" data-action="export-csv"
           title="Download inventory, attacks and spells as a spreadsheet you can edit and import back">Export CSV</button>
+        <button type="button" class="btn small" data-action="homebrew"
+          title="Import or export homebrew spells, weapons, armour, items and class features">Homebrew</button>
         <button type="button" class="btn small" data-action="import"
           title="Import a JSON backup, or a CSV of inventory, attacks and spells">Import</button>
         <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
@@ -3685,6 +4396,9 @@ app.addEventListener('click', (event) => {
       if (fileInput) fileInput.click();
       break;
     }
+    case 'homebrew':
+      openHomebrew();
+      break;
     case 'new-sheet':
       newSheet();
       break;

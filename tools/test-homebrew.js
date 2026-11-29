@@ -1,0 +1,352 @@
+#!/usr/bin/env node
+/**
+ * Round-trip and validation checks for the homebrew content importer.
+ *
+ *   node tools/test-homebrew.js
+ *
+ * The functions under test are read straight out of app.js, so this cannot
+ * drift from the shipped code: it fails loudly if a function it needs has been
+ * renamed or restructured, rather than silently testing nothing.
+ *
+ * Exits non-zero on any failure.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+
+function endOfStatement(start) {
+  let depth = 0;
+  let quote = null;
+  for (let i = start; i < source.length; i += 1) {
+    const char = source[i];
+    if (quote) {
+      if (char === '\\') i += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === '`') quote = char;
+    else if (char === '{' || char === '[' || char === '(') depth += 1;
+    else if (char === '}' || char === ']' || char === ')') depth -= 1;
+    else if (char === ';' && depth === 0) return i + 1;
+  }
+  throw new Error('unterminated declaration');
+}
+
+function constDeclaration(name) {
+  const marker = `const ${name} =`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`could not find "${marker}" in app.js`);
+  return source.slice(start, endOfStatement(start));
+}
+
+function functionDeclaration(name) {
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`could not find "${marker}" in app.js`);
+  let depth = 0;
+  let quote = null;
+  for (let i = source.indexOf('{', start); i < source.length; i += 1) {
+    const char = source[i];
+    if (quote) {
+      if (char === '\\') i += 1;
+      else if (char === quote) quote = null;
+      continue;
+    }
+    // Comments and regex literals can hold quotes or braces; skip both.
+    if (char === '/' && source[i + 1] === '/') {
+      i = source.indexOf('\n', i);
+      if (i === -1) break;
+      continue;
+    }
+    if (char === '/' && source[i + 1] === '*') {
+      i = source.indexOf('*/', i) + 1;
+      continue;
+    }
+    if (char === '/') {
+      let j = i + 1;
+      let closed = false;
+      for (; j < source.length && source[j] !== '\n'; j += 1) {
+        if (source[j] === '\\') j += 1;
+        else if (source[j] === '/') { closed = true; break; }
+      }
+      if (closed) { i = j; continue; }
+    }
+    if (char === '"' || char === "'" || char === '`') quote = char;
+    else if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error(`unterminated "${marker}" in app.js`);
+}
+
+const constants = [
+  'num', 'clamp', 'uid', 'isObject', 'COINS', 'HOMEBREW_LIMIT', 'HOMEBREW_CSV_COLUMNS',
+  'HOMEBREW_TYPES', 'HOMEBREW_TYPE_ALIASES', 'HOMEBREW_CSV_KEYS',
+];
+const functions = [
+  'homebrewType', 'homebrewBool', 'splitHomebrewList', 'parseCostText',
+  'normalizeHomebrewEntry', 'collectHomebrew', 'parseHomebrewJson',
+  'homebrewCsvColumns', 'parseHomebrewCsv', 'homebrewCsvRows', 'homebrewSummary',
+  'mergeHomebrewEntries', 'parseCsv', 'csvValue', 'csvCell',
+];
+
+const api = eval([
+  ...constants.map(constDeclaration),
+  ...functions.map(functionDeclaration),
+  'const api = {',
+  `  ${constants.join(', ')},`,
+  `  ${functions.join(', ')},`,
+  '};',
+  'api;',
+].join('\n'));
+
+for (const name of [...constants, ...functions]) {
+  if (typeof api[name] === 'undefined') throw new Error(`extraction returned no value for ${name}`);
+}
+if (!/splitHomebrewList/.test(api.normalizeHomebrewEntry.toString())) {
+  throw new Error('normalizeHomebrewEntry came out without its property reader');
+}
+
+/* ---------------------------------------------------------------- */
+
+let checks = 0;
+const failures = [];
+
+function eq(label, actual, expected) {
+  checks += 1;
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}\n    got      ${a}\n    expected ${b}`);
+}
+
+function ok(label, condition, detail = '') {
+  checks += 1;
+  if (!condition) failures.push(`${label}${detail ? `\n    ${detail}` : ''}`);
+}
+
+/** Key order must not decide whether two entries are equal. */
+function canon(value) {
+  if (Array.isArray(value)) return value.map(canon);
+  if (value && typeof value === 'object') {
+    return Object.keys(value).sort().reduce((acc, key) => {
+      acc[key] = canon(value[key]);
+      return acc;
+    }, {});
+  }
+  return value;
+}
+
+const strip = (entries) => entries.map(({ id, ...entry }) => canon(entry));
+
+const PACK = {
+  format: 'adventurers-ledger-homebrew',
+  version: 1,
+  name: 'Test pack',
+  entries: [
+    {
+      type: 'spell',
+      name: 'Ember Lash',
+      level: 1,
+      school: 'Evocation',
+      time: '1 bonus action',
+      range: '30 feet',
+      comp: 'VS',
+      duration: 'Instantaneous',
+      concentration: true,
+      ritual: false,
+      desc: 'A whip of embers lashes out.',
+    },
+    {
+      type: 'weapon',
+      name: 'Cutlass',
+      category: 'Martial Melee',
+      range: 'Melee',
+      dmg: '1d8',
+      dtype: 'Slashing',
+      props: ['Finesse', 'Light'],
+      weight: 3,
+      cost: '25 gp',
+    },
+    {
+      type: 'armor',
+      name: 'Dented Plate',
+      category: 'Heavy',
+      ac: 18,
+      strMin: 15,
+      stealth: true,
+      weight: 65,
+      cost: '1500 gp',
+    },
+    {
+      type: 'item',
+      name: 'Potion of Vigor',
+      category: 'Potion',
+      qty: 2,
+      weight: 0.5,
+      cost: '50 gp',
+      desc: 'Tastes of iron and honey.',
+    },
+    {
+      type: 'feature',
+      name: 'Steel Resolve',
+      class: 'Fighter',
+      level: 3,
+      desc: 'You steady yourself as a reaction.',
+    },
+  ],
+};
+
+/* 1. A JSON pack becomes typed entries. */
+{
+  const parsed = api.parseHomebrewJson(JSON.stringify(PACK));
+  eq('pack entry count', parsed.entries.length, 5);
+  eq('pack problems', parsed.problems, []);
+  eq('pack types', parsed.entries.map((entry) => entry.type), ['spell', 'weapon', 'armor', 'gear', 'feature']);
+  eq('feature class alias', parsed.entries[4].className, 'Fighter');
+  eq('gear qty', parsed.entries[3].qty, 2);
+  eq('cost text', parsed.entries[1].cost, { quantity: 25, unit: 'gp' });
+  eq('summary', api.homebrewSummary(parsed.entries), '1 spell · 1 weapon · 1 armor · 1 item · 1 feature');
+}
+
+/* 2. A bare array and the SRD's own shape are accepted too. */
+{
+  eq('bare array', api.parseHomebrewJson(JSON.stringify(PACK.entries)).entries.length, 5);
+  const shaped = api.parseHomebrewJson(JSON.stringify({
+    spells: [PACK.entries[0]],
+    items: [PACK.entries[3]],
+    features: [PACK.entries[4]],
+  }));
+  eq('SRD-shaped pack count', shaped.entries.length, 3);
+  eq('SRD-shaped types', shaped.entries.map((entry) => entry.type).sort(), ['feature', 'gear', 'spell']);
+}
+
+/* 3. Each unusable row is skipped with a reason, and the good row survives. */
+{
+  const result = api.parseHomebrewJson(JSON.stringify([
+    { type: 'spell', name: '', level: 1 },
+    { type: 'ritual', name: 'Mystery' },
+    { type: 'weapon', name: 'Fine Blade', dmg: '1d8+1' },
+    { type: 'weapon', name: 'Bad Blade', dmg: 'big' },
+    { type: 'armor', name: 'Buckler', ac: '' },
+    { type: 'spell', name: 'Odd', level: 'lots' },
+  ]));
+  eq('good row kept', result.entries.map((entry) => entry.name), ['Fine Blade']);
+  eq('skip count', result.problems.length, 5);
+  ok('missing name reported', result.problems[0] === 'entry 1: missing Name', result.problems[0]);
+  ok('unknown type reported', /entry 2: unknown type/.test(result.problems[1]), result.problems[1]);
+  ok('damage reported', result.problems[2] === 'entry 4: Damage must look like 1d8', result.problems[2]);
+  ok('AC reported', result.problems[3] === 'entry 5: missing AC', result.problems[3]);
+  ok('level reported', result.problems[4] === 'entry 6: Level must be a number', result.problems[4]);
+  ok('bonus damage is legal', result.entries[0].dmg === '1d8+1');
+}
+
+/* 4. JSON that is not a pack is refused with a readable reason. */
+{
+  ok('invalid JSON', api.parseHomebrewJson('{').problems[0] === 'That file is not valid JSON.');
+  ok('no entry list', /No entries found/.test(api.parseHomebrewJson('{"name":"x"}').problems[0]));
+}
+
+/* 5. Every field survives an export to CSV and back. */
+{
+  const normalized = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
+  const rows = api.homebrewCsvRows(normalized);
+  eq('header row', rows[0], api.HOMEBREW_CSV_COLUMNS);
+  const text = rows.map((row) => row.map(api.csvCell).join(',')).join('\r\n');
+  const back = api.parseHomebrewCsv(text);
+  eq('CSV problems', back.problems, []);
+  eq('CSV round trip', strip(back.entries), strip(normalized));
+}
+
+/* 6. Column order and header aliases do not matter. */
+{
+  const text = [
+    'Description,Type,Level,Damage,AC,Category,Weight (lb),Cost,Class,Name',
+    'A folding blade.,Weapon,,1d6,,Martial Melee,2,10 gp,,Foldblade',
+    'A steady stance.,Feature,4,,,,,,,Steady Stance',
+  ].join('\r\n');
+  const parsed = api.parseHomebrewCsv(text);
+  eq('reordered CSV problems', parsed.problems, []);
+  eq('reordered CSV names', parsed.entries.map((entry) => entry.name), ['Foldblade', 'Steady Stance']);
+  eq('reordered damage', parsed.entries[0].dmg, '1d6');
+  eq('reordered feature level', parsed.entries[1].level, 4);
+}
+
+/* 7. A CSV without the two essential columns is refused. */
+{
+  const parsed = api.parseHomebrewCsv('Type,Level\r\nSpell,1');
+  eq('missing header entries', parsed.entries, []);
+  ok('missing header reason', /Type and Name/.test(parsed.problems[0]), parsed.problems[0]);
+  eq('no data rows', api.parseHomebrewCsv('Type,Name').problems[0], 'That CSV has no data rows.');
+}
+
+/* 8. Type aliases, booleans, lists and costs. */
+{
+  eq('spells alias', api.homebrewType('Spells'), 'spell');
+  eq('armour alias', api.homebrewType('Armour'), 'armor');
+  eq('item alias', api.homebrewType('items'), 'gear');
+  eq('unknown alias', api.homebrewType('monster'), '');
+  eq('boolean yes', api.homebrewBool('Yes'), true);
+  eq('boolean no', api.homebrewBool('No'), false);
+  eq('boolean blank', api.homebrewBool(''), false);
+  eq('list from cell', api.splitHomebrewList('Finesse; Light'), ['Finesse', 'Light']);
+  eq('list from array', api.splitHomebrewList(['Two-handed']), ['Two-handed']);
+  eq('cost with unit', api.parseCostText('25 gp'), { quantity: 25, unit: 'gp' });
+  eq('cost bare number', api.parseCostText('15'), { quantity: 15, unit: 'gp' });
+  eq('cost object', api.parseCostText({ quantity: 3, unit: 'pp' }), { quantity: 3, unit: 'pp' });
+  eq('cost junk', api.parseCostText('varies'), null);
+  eq('cost zero', api.parseCostText('0 gp'), null);
+}
+
+/* 9. Level and AC are clamped into legal ranges. */
+{
+  const parsed = api.parseHomebrewJson(JSON.stringify([
+    { type: 'spell', name: 'Overreach', level: 12 },
+    { type: 'feature', name: 'Early', level: 0 },
+    { type: 'armor', name: 'Tower', ac: 40 },
+  ]));
+  eq('spell clamp', parsed.entries[0].level, 9);
+  eq('feature clamp', parsed.entries[1].level, 1);
+  eq('armor clamp', parsed.entries[2].ac, 30);
+}
+
+/* 10. Re-importing updates by type + name and adds what is new. */
+{
+  const existing = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
+  const target = existing.find((entry) => entry.name === 'Ember Lash');
+  const other = existing.find((entry) => entry.name === 'Cutlass');
+  const incoming = api.parseHomebrewJson(JSON.stringify({
+    entries: [
+      { type: 'spell', name: 'ember lash', level: 2, school: 'Evocation' },
+      { type: 'feature', name: 'New Trick', class: 'Rogue', level: 5 },
+    ],
+  })).entries;
+  const merged = api.mergeHomebrewEntries(existing, incoming);
+  eq('merge counts', [merged.added, merged.updated], [1, 1]);
+  eq('merge size', merged.entries.length, 6);
+  eq('merge updated level', merged.entries.find((entry) => entry.name === 'ember lash').level, 2);
+  eq('merge keeps id', merged.entries.find((entry) => entry.name === 'ember lash').id, target.id);
+  eq('merge leaves others alone', merged.entries.find((entry) => entry.name === 'Cutlass').id, other.id);
+}
+
+/* 11. The cap is reported, not silently applied. */
+{
+  const crowd = Array.from({ length: api.HOMEBREW_LIMIT + 1 }, (_, index) => ({
+    type: 'item', name: `Item ${index + 1}`,
+  }));
+  const parsed = api.parseHomebrewJson(JSON.stringify(crowd));
+  eq('cap keeps the limit', parsed.entries.length, api.HOMEBREW_LIMIT);
+  ok('cap is reported', /only the first 500 entries/.test(parsed.problems[0]), parsed.problems[0]);
+}
+
+/* ---------------------------------------------------------------- */
+
+if (failures.length) {
+  console.error(`\n${failures.length} of ${checks} homebrew checks failed:\n`);
+  failures.forEach((failure) => console.error(` ✗ ${failure}\n`));
+  process.exit(1);
+}
+console.log(`Homebrew checks passed — ${checks} assertions.`);
