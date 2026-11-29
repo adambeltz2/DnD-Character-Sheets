@@ -84,14 +84,16 @@ function functionDeclaration(name) {
 }
 
 const constants = [
-  'num', 'clamp', 'uid', 'isObject', 'COINS', 'HOMEBREW_LIMIT', 'HOMEBREW_CSV_COLUMNS',
+  'num', 'clamp', 'uid', 'isObject', 'COINS', 'SKILLS', 'HOMEBREW_LIMIT', 'HOMEBREW_CSV_COLUMNS',
   'HOMEBREW_TYPES', 'HOMEBREW_TYPE_ALIASES', 'HOMEBREW_CSV_KEYS',
 ];
 const functions = [
-  'homebrewType', 'homebrewBool', 'splitHomebrewList', 'parseCostText',
+  'homebrewType', 'homebrewBool', 'splitHomebrewList', 'skillKey', 'normalizeSkillList',
+  'entrySkillKeys', 'skillLabel', 'entrySkillLabels', 'parseCostText',
   'normalizeHomebrewEntry', 'collectHomebrew', 'parseHomebrewJson',
   'homebrewCsvColumns', 'parseHomebrewCsv', 'homebrewCsvRows', 'homebrewSummary',
-  'mergeHomebrewEntries', 'sheetHasHomebrew', 'parseCsv', 'csvValue', 'csvCell',
+  'mergeHomebrewEntries', 'sheetHasHomebrew', 'clearSkillGrant', 'applyIdentitySkills',
+  'builderApplyIdentitySkills', 'parseCsv', 'csvValue', 'csvCell',
   'withHomebrewData', 'sheetSourceKeys', 'homebrewUsedBySheet', 'sheetExportPayload',
   'homebrewCarriedBySheet', 'splitSheetPayload',
 ];
@@ -104,6 +106,7 @@ const api = eval([
   `  ${constants.join(', ')},`,
   `  ${functions.join(', ')},`,
   '  setState: (next) => { state = next; },',
+  '  getState: () => state,',
   '};',
   'api;',
 ].join('\n'));
@@ -208,12 +211,14 @@ const PACK = {
       type: 'species',
       name: 'Saltborn',
       traits: 'You can breathe salt water and hold your breath for an hour.',
+      skills: ['Perception', 'survival'],
     },
     {
       type: 'subclass',
       name: 'Harbour Warden',
       class: 'Fighter',
       level: 3,
+      skills: ['Insight'],
       desc: 'You guard the docks, and the tide answers when you call.',
     },
   ],
@@ -232,7 +237,9 @@ const PACK = {
   eq('cost text', parsed.entries[1].cost, { quantity: 25, unit: 'gp' });
   eq('species traits become the description', parsed.entries[5].desc,
     'You can breathe salt water and hold your breath for an hour.');
+  eq('species skills are canonical', parsed.entries[5].skills, ['perception', 'survival']);
   eq('subclass class', parsed.entries[6].className, 'Fighter');
+  eq('subclass skills are canonical', parsed.entries[6].skills, ['insight']);
   eq('summary', api.homebrewSummary(parsed.entries),
     '1 spell · 1 weapon · 1 armor · 1 item · 1 feature · 1 species · 1 subclass');
 }
@@ -279,6 +286,7 @@ const PACK = {
     { type: 'race', name: 'Reefkin', traits: 'You can see in dim light.' },
     { type: 'species', name: 'Tidekin', traits: ['Darkvision', 'Swim speed'] },
     { type: 'archetype', name: 'Tidecaller', class: 'Druid', level: 'soon' },
+    { type: 'species', name: 'Typos', skills: 'Perception; Bogus Skill' },
   ]));
   eq('subclass without a class is refused', parsed.entries.map((entry) => entry.name), ['Reefkin', 'Tidekin']);
   eq('race alias lands as a species', parsed.entries[0].type, 'species');
@@ -286,6 +294,7 @@ const PACK = {
   eq('species trait lists join up', parsed.entries[1].desc, 'Darkvision · Swim speed');
   ok('missing class reported', parsed.problems[0] === 'entry 1: missing Class', parsed.problems[0]);
   ok('subclass level reported', parsed.problems[1] === 'entry 4: Level must be a number', parsed.problems[1]);
+  ok('unknown skill reported', parsed.problems[2] === 'entry 5: unknown skill "Bogus Skill"', parsed.problems[2]);
 }
 
 /* 4. JSON that is not a pack is refused with a readable reason. */
@@ -336,6 +345,10 @@ const PACK = {
   eq('ancestry alias', api.homebrewType('ancestry'), 'species');
   eq('archetype alias', api.homebrewType('Archetype'), 'subclass');
   eq('unknown alias', api.homebrewType('monster'), '');
+  eq('skill from a label', api.skillKey('Sleight of Hand'), 'sleight-of-hand');
+  eq('skill from a key', api.skillKey('sleight-of-hand'), 'sleight-of-hand');
+  eq('skill from loose text', api.skillKey('ANIMAL  handling'), 'animal-handling');
+  eq('unknown skill', api.skillKey('Bogus'), '');
   eq('boolean yes', api.homebrewBool('Yes'), true);
   eq('boolean no', api.homebrewBool('No'), false);
   eq('boolean blank', api.homebrewBool(''), false);
@@ -492,6 +505,87 @@ const PACK = {
     fromJson.entries.every((entry) => entry.desc && entry.desc.length > 20));
   ok('sample spell names its classes',
     fromJson.entries.find((entry) => entry.type === 'spell').classes.includes('Wizard'));
+  eq('sample species grants skills', fromJson.entries.find((entry) => entry.type === 'species').skills,
+    ['perception', 'survival']);
+  eq('sample subclass grants a skill', fromJson.entries.find((entry) => entry.type === 'subclass').skills,
+    ['insight']);
+}
+
+/* 16. Species and subclass skills reach the sheet, without stealing manual picks. */
+{
+  const speciesA = api.normalizeHomebrewEntry({
+    type: 'species', name: 'Reefkin', skills: ['Perception', 'Survival'],
+  }).entry;
+  const speciesB = api.normalizeHomebrewEntry({
+    type: 'species', name: 'Tidekin', skills: ['Survival', 'Stealth'],
+  }).entry;
+  const subclass = api.normalizeHomebrewEntry({
+    type: 'subclass', name: 'Harbour Warden', class: 'Fighter', skills: ['Survival'],
+  }).entry;
+  const blank = () => {
+    const profs = {};
+    api.SKILLS.forEach((skill) => { profs[skill.key] = 0; });
+    return { meta: { skillGrants: { species: [], subclass: [] } }, skillProfs: profs };
+  };
+
+  api.setState(blank());
+  const first = api.applyIdentitySkills('species', speciesA);
+  eq('species skills become proficient', [api.getState().skillProfs.perception, api.getState().skillProfs.survival], [1, 1]);
+  eq('species records what it granted', api.getState().meta.skillGrants.species, ['perception', 'survival']);
+  eq('first grant reports additions', first.added, ['perception', 'survival']);
+  eq('first grant reports no removals', first.removed, []);
+
+  const second = api.applyIdentitySkills('species', speciesB);
+  eq('old species skill is removed', api.getState().skillProfs.perception, 0);
+  eq('shared and new skills stay', [api.getState().skillProfs.survival, api.getState().skillProfs.stealth], [1, 1]);
+  eq('only the new species skills are recorded', api.getState().meta.skillGrants.species, ['survival', 'stealth']);
+  eq('change reports the drop', second.removed, ['perception']);
+
+  // A proficiency the player already had is not claimed by the species.
+  api.setState(blank());
+  api.getState().skillProfs.perception = 1;
+  api.applyIdentitySkills('species', speciesA);
+  eq('preexisting proficiency is left alone', api.getState().skillProfs.perception, 1);
+  eq('preexisting proficiency is not claimed', api.getState().meta.skillGrants.species, ['survival']);
+  api.applyIdentitySkills('species', null);
+  eq('leaving keeps the manual proficiency', api.getState().skillProfs.perception, 1);
+  eq('leaving removes only the granted skill', api.getState().skillProfs.survival, 0);
+
+  // Expertise is never downgraded.
+  api.setState(blank());
+  api.getState().skillProfs.survival = 2;
+  api.applyIdentitySkills('species', speciesA);
+  api.applyIdentitySkills('species', null);
+  eq('expertise survives leaving a species', api.getState().skillProfs.survival, 2);
+
+  // Species and subclass can overlap without one removing the other's skill.
+  api.setState(blank());
+  api.applyIdentitySkills('species', speciesA);
+  api.applyIdentitySkills('subclass', subclass);
+  eq('overlapping grant stays proficient', api.getState().skillProfs.survival, 1);
+  eq('subclass grant recorded', api.getState().meta.skillGrants.subclass, ['survival']);
+  api.applyIdentitySkills('species', null);
+  eq('removing one source keeps the other', api.getState().skillProfs.survival, 1);
+  api.applyIdentitySkills('subclass', null);
+  eq('removing both clears the skill', api.getState().skillProfs.survival, 0);
+
+  // A manual change releases the identity's ownership of that skill.
+  api.setState(blank());
+  api.applyIdentitySkills('species', speciesA);
+  api.clearSkillGrant('survival');
+  eq('manual change clears the grant marker', api.getState().meta.skillGrants.species, ['perception']);
+
+  // Builder drafts apply the same rules.
+  const draft = {
+    skills: { perception: 0, survival: 0, stealth: 0 },
+    skillGrants: { species: [], subclass: [] },
+  };
+  api.builderApplyIdentitySkills(draft, 'species', speciesA);
+  eq('builder marks species skills', [draft.skills.perception, draft.skills.survival], [1, 1]);
+  eq('builder records the grant', draft.skillGrants.species, ['perception', 'survival']);
+  api.builderApplyIdentitySkills(draft, 'species', speciesB);
+  eq('builder swaps the species skills', [draft.skills.perception, draft.skills.survival, draft.skills.stealth], [0, 1, 1]);
+  eq('builder keeps only the new grant', draft.skillGrants.species, ['survival', 'stealth']);
 }
 
 /* ---------------------------------------------------------------- */

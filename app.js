@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.9.12';
+const APP_VERSION = '1.10.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -123,6 +123,7 @@ function defaultState() {
       level: 1,
       race: 'Human',
       subclass: '',
+      skillGrants: { species: [], subclass: [] },
       background: 'Soldier',
       alignment: 'Neutral Good',
       xp: 0,
@@ -222,6 +223,14 @@ function normalize(sheet) {
   // is then legal no matter where the sheet came from.
   sheet.meta.level = clamp(Math.round(num(sheet.meta.level, 1)), 1, 20);
   sheet.meta.subclass = String(sheet.meta.subclass || '');
+  // Only known skills are kept, so a hand-edited save cannot point a grant at
+  // a key that would never render.
+  const grants = isObject(sheet.meta.skillGrants) ? sheet.meta.skillGrants : {};
+  const grantList = (value) => (Array.isArray(value) ? value : [])
+    .map((key) => String(key || '').trim())
+    .filter((key) => SKILLS.some((skill) => skill.key === key))
+    .filter((key, index, all) => all.indexOf(key) === index);
+  sheet.meta.skillGrants = { species: grantList(grants.species), subclass: grantList(grants.subclass) };
   ABILITIES.forEach((ability) => {
     sheet.abilities[ability.key] = clamp(Math.round(num(sheet.abilities[ability.key], 10)), 1, 30);
   });
@@ -696,10 +705,14 @@ function srdRow(item, index) {
     actions = addButton('pack', 'Add to pack');
   } else if (srdTab === 'species') {
     meta = 'Species';
+    const skills = entrySkillLabels(item);
+    extra = skills.length ? `Skills: ${skills.join(', ')}` : '';
     actions = addButton('species', 'Use species');
   } else if (srdTab === 'subclasses') {
     meta = [item.className && `${item.className} subclass`, item.level ? `Level ${num(item.level)}` : '']
       .filter(Boolean).join(' · ') || 'Subclass';
+    const skills = entrySkillLabels(item);
+    extra = skills.length ? `Skills: ${skills.join(', ')}` : '';
     actions = addButton('subclass', 'Use subclass');
   } else {
     meta = [item.className && `${item.className}${item.level ? ` ${item.level}` : ''}`, 'Class feature']
@@ -822,19 +835,23 @@ function addFromSrd(mode, item) {
   // Species and subclasses are identity choices rather than sheet rows, so they
   // set the picker instead of being copied into a list.
   if (mode === 'species') {
-    state.meta.race = item.name;
+    const entry = chooseIdentity('species', item.name, item);
+    const skills = entrySkillLabels(entry);
     commit();
-    toast(`${item.name} chosen`, 'Species is set on the identity card.');
+    toast(`${item.name} chosen`, ['Species is set on the identity card.',
+      skills.length ? `${skills.join(', ')} marked proficient.` : ''].filter(Boolean).join(' '));
     return;
   }
   if (mode === 'subclass') {
-    state.meta.subclass = item.name;
+    const entry = chooseIdentity('subclass', item.name, item);
+    const skills = entrySkillLabels(entry);
     const mismatch = item.className
       && String(item.className).toLowerCase() !== String(state.meta.className || '').toLowerCase();
     commit();
-    toast(`${item.name} chosen`, mismatch
+    toast(`${item.name} chosen`, [mismatch
       ? `It is a ${item.className} subclass — set Class to ${item.className} to match.`
-      : 'Subclass is set on the identity card.');
+      : 'Subclass is set on the identity card.',
+    skills.length ? `${skills.join(', ')} marked proficient.` : ''].filter(Boolean).join(' '));
     return;
   }
   const row = srdCopyRow(mode, item);
@@ -914,7 +931,7 @@ document.addEventListener('keydown', (event) => {
 
 const HOMEBREW_CSV_COLUMNS = [
   'Type', 'Name', 'Qty', 'Level', 'School', 'Cast Time', 'Range', 'Components', 'Duration',
-  'Concentration', 'Ritual', 'Class', 'Category', 'AC', 'Strength', 'Stealth',
+  'Concentration', 'Ritual', 'Class', 'Skills', 'Category', 'AC', 'Strength', 'Stealth',
   'Damage', 'Damage Type', 'Properties', 'Weight (lb)', 'Cost', 'Description',
 ];
 
@@ -956,6 +973,9 @@ const HOMEBREW_CSV_KEYS = {
   concentration: 'concentration',
   ritual: 'ritual',
   class: 'className',
+  skills: 'skills',
+  proficiencies: 'skills',
+  'skill proficiencies': 'skills',
   category: 'category',
   ac: 'ac',
   strength: 'strMin',
@@ -985,6 +1005,46 @@ function splitHomebrewList(value) {
   if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
   return String(value === undefined || value === null ? '' : value)
     .split(/[;,]/).map((item) => item.trim()).filter(Boolean);
+}
+
+/** A canonical sheet skill key from a label, a key, or loose spreadsheet text. */
+function skillKey(value) {
+  const wanted = String(value === undefined || value === null ? '' : value)
+    .trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!wanted) return '';
+  const skill = SKILLS.find((entry) => entry.key.replace(/-/g, '') === wanted
+    || entry.label.toLowerCase().replace(/[^a-z0-9]/g, '') === wanted);
+  return skill ? skill.key : '';
+}
+
+/** Known skill keys plus any names a pack got wrong, for the import summary. */
+function normalizeSkillList(value) {
+  const keys = [];
+  const unknown = [];
+  splitHomebrewList(value).forEach((name) => {
+    const key = skillKey(name);
+    if (!key) {
+      unknown.push(name);
+      return;
+    }
+    if (!keys.includes(key)) keys.push(key);
+  });
+  return { keys, unknown };
+}
+
+/** The canonical skills an entry grants, ready for skillProfs. */
+function entrySkillKeys(entry) {
+  const list = entry && Array.isArray(entry.skills) ? entry.skills : [];
+  return list.map((value) => skillKey(value)).filter((key, index, all) => key && all.indexOf(key) === index);
+}
+
+function skillLabel(key) {
+  const skill = SKILLS.find((entry) => entry.key === key);
+  return skill ? skill.label : String(key || '');
+}
+
+function entrySkillLabels(entry) {
+  return entrySkillKeys(entry).map(skillLabel);
 }
 
 /** "15 gp" (or a {quantity, unit} object) as the cost shape the sheet uses. */
@@ -1106,19 +1166,26 @@ function normalizeHomebrewEntry(raw) {
     };
   }
 
-  if (type === 'species') return { entry: { type, name, desc } };
+  if (type === 'species') {
+    const skills = normalizeSkillList(raw.skills ?? raw.proficiencies ?? raw.skillProficiencies);
+    if (skills.unknown.length) return { problem: `unknown skill "${skills.unknown[0]}"` };
+    return { entry: { type, name, skills: skills.keys, desc } };
+  }
 
   if (type === 'subclass') {
     const className = text(raw.className ?? raw.class);
     if (!className) return { problem: 'missing Class' };
     const levelProblem = numberProblem(raw.level, 'Level');
     if (levelProblem) return { problem: levelProblem };
+    const skills = normalizeSkillList(raw.skills ?? raw.proficiencies ?? raw.skillProficiencies);
+    if (skills.unknown.length) return { problem: `unknown skill "${skills.unknown[0]}"` };
     return {
       entry: {
         type,
         name,
         className,
         level: clamp(Math.round(num(raw.level, 3)), 1, 20),
+        skills: skills.keys,
         desc,
       },
     };
@@ -1222,6 +1289,7 @@ function homebrewCsvRows(entries) {
       Concentration: spell && entry.concentration ? 'Yes' : '',
       Ritual: spell && entry.ritual ? 'Yes' : '',
       Class: spell ? (entry.classes || []).join('; ') : type === 'feature' || subclass ? entry.className || '' : '',
+      Skills: type === 'species' || subclass ? entrySkillLabels(entry).join('; ') : '',
       Category: weapon || armor || gear ? entry.category || '' : '',
       AC: armor ? num(entry.ac) : '',
       Strength: armor && entry.strMin ? num(entry.strMin) : '',
@@ -1371,9 +1439,14 @@ function homebrewEntryDetail(entry) {
     return [entry.category, `${entry.dmg || ''} ${String(entry.dtype || '').toLowerCase()}`.trim(),
       entry.weight ? `${num(entry.weight)} lb` : ''].filter(Boolean).join(' · ');
   }
-  if (entry.type === 'species') return '';
+  if (entry.type === 'species') {
+    const skills = entrySkillLabels(entry);
+    return skills.length ? `Skills: ${skills.join(', ')}` : '';
+  }
   if (entry.type === 'subclass') {
-    return [entry.className && `${entry.className} subclass`, entry.level ? `Level ${num(entry.level)}` : '']
+    const skills = entrySkillLabels(entry);
+    return [entry.className && `${entry.className} subclass`, entry.level ? `Level ${num(entry.level)}` : '',
+      skills.length ? `Skills: ${skills.join(', ')}` : '']
       .filter(Boolean).join(' · ');
   }
   if (entry.type === 'armor') {
@@ -1560,8 +1633,10 @@ function addHomebrewToSheet(entries) {
   entries.forEach((entry) => {
     const meta = HOMEBREW_TYPES[entry.type];
     if (!meta) return;
-    if (meta.copy === 'species') { state.meta.race = entry.name; return; }
-    if (meta.copy === 'subclass') { state.meta.subclass = entry.name; return; }
+    if (meta.copy === 'species' || meta.copy === 'subclass') {
+      chooseIdentity(meta.copy, entry.name, entry);
+      return;
+    }
     const row = srdCopyRow(meta.copy, entry);
     if (!row) return;
     if (meta.copy === 'spell') state.spellcasting.spells.push(row);
@@ -1585,6 +1660,70 @@ function sheetHasHomebrew(entry) {
         : state.inventory;
   return list.some((row) => String(row.srd || '').trim().toLowerCase() === name
     || String(row.name || '').trim().toLowerCase() === name);
+}
+
+/** The homebrew species or subclass of this name, if the library has one. */
+function homebrewIdentityEntry(type, name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return null;
+  return homebrew.entries.find((entry) => entry.type === type
+    && String(entry.name || '').trim().toLowerCase() === key) || null;
+}
+
+/** A skill the player changed by hand is no longer owned by a species or subclass. */
+function clearSkillGrant(key) {
+  if (!isObject(state.meta.skillGrants)) return;
+  ['species', 'subclass'].forEach((source) => {
+    const list = Array.isArray(state.meta.skillGrants[source]) ? state.meta.skillGrants[source] : [];
+    state.meta.skillGrants[source] = list.filter((item) => item !== key);
+  });
+}
+
+/** Which identity currently owns a granted proficiency, for its tooltip. */
+function skillGrantSource(key) {
+  if (!isObject(state.meta.skillGrants)) return '';
+  const grants = state.meta.skillGrants;
+  if ((grants.species || []).includes(key)) return state.meta.race ? `${state.meta.race} species` : 'species';
+  if ((grants.subclass || []).includes(key)) return state.meta.subclass ? `${state.meta.subclass} subclass` : 'subclass';
+  return '';
+}
+
+/**
+ * Applies a species or subclass's skills. Only the ranks the entry itself added
+ * are recorded, so leaving that species later cannot remove a proficiency the
+ * player picked by hand; a rank already at expertise is never lowered.
+ */
+function applyIdentitySkills(source, entry) {
+  if (!isObject(state.meta.skillGrants)) state.meta.skillGrants = { species: [], subclass: [] };
+  const previous = Array.isArray(state.meta.skillGrants[source]) ? state.meta.skillGrants[source] : [];
+  const otherSource = source === 'species' ? 'subclass' : 'species';
+  const other = Array.isArray(state.meta.skillGrants[otherSource]) ? state.meta.skillGrants[otherSource] : [];
+  const next = entrySkillKeys(entry);
+
+  previous.forEach((key) => {
+    if (next.includes(key) || other.includes(key)) return;
+    if (num(state.skillProfs[key]) === 1) state.skillProfs[key] = 0;
+  });
+
+  const kept = [];
+  next.forEach((key) => {
+    const wasOff = num(state.skillProfs[key]) === 0;
+    if (wasOff) state.skillProfs[key] = 1;
+    // A skill another identity also grants stays co-owned, so removing one
+    // source cannot clear a proficiency the other still provides.
+    if (wasOff || previous.includes(key) || other.includes(key)) kept.push(key);
+  });
+  state.meta.skillGrants[source] = kept;
+  return { added: next.filter((key) => !previous.includes(key)), removed: previous.filter((key) => !next.includes(key)) };
+}
+
+/** Sets the species or subclass and applies the skills its library entry grants. */
+function chooseIdentity(source, name, entry = homebrewIdentityEntry(source, name)) {
+  const value = String(name || '').trim();
+  if (source === 'species') state.meta.race = value;
+  else state.meta.subclass = value;
+  applyIdentitySkills(source, entry);
+  return entry;
 }
 
 function addAllHomebrewToSheet() {
@@ -2009,6 +2148,8 @@ function removeRow(list, id) {
 }
 
 function cycleSkill(key) {
+  // A manual change takes the skill back from whichever identity granted it.
+  clearSkillGrant(key);
   state.skillProfs[key] = (num(state.skillProfs[key]) + 1) % 3;
   commit();
 }
@@ -2825,6 +2966,7 @@ function builderDraftSheet() {
     level: 1,
     race: '',
     subclass: '',
+    skillGrants: { species: [], subclass: [] },
     alignment: '',
     ruleset: rulesetKey(),
     abilities: { method: 'pointbuy', scores: { ...BUILDER_SCORES } },
@@ -2920,7 +3062,7 @@ function builderCharacterStep(draft) {
         <div class="builder-summary-row"><span>Proficiency bonus</span><strong>${fmt(profBonus(draft.level))}</strong></div>
         <div class="builder-summary-row"><span>Hit dice</span><strong>${clamp(num(draft.level, 1), 1, 20)}${esc(info.die)}</strong></div>
       </div>
-      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. The bundled data carries no racial traits, so keep those in the homebrew description. Subclass options are the homebrew subclasses for the chosen class; backgrounds are free text.</p>
+      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. Their skill proficiencies are applied automatically; other traits live in the homebrew description. Subclass options are the homebrew subclasses for the chosen class and work the same way; backgrounds are free text.</p>
     </section>`;
 }
 
@@ -2944,14 +3086,17 @@ function builderSkillsStep(draft) {
   const row = (skill) => {
     const on = Boolean(draft.skills[skill.key]);
     const ability = ABILITIES.find((entry) => entry.key === skill.ability);
+    const grantedBy = builderSkillSource(draft, skill.key);
+    const detail = [ability ? ability.short : '',
+      grantedBy === 'species' ? 'Species' : grantedBy === 'subclass' ? 'Subclass' : ''].filter(Boolean).join(' · ');
     const bonus = abilityMod(draft.abilities.scores[skill.ability]) + (on ? profBonus(draft.level) : 0);
     return `<button type="button" class="builder-skill ${on ? 'on' : ''}" data-builder-skill="${skill.key}" aria-pressed="${on}">
-      <span>${esc(skill.label)}<small>${ability ? ability.short : ''}</small></span>
+      <span>${esc(skill.label)}<small>${esc(detail)}</small></span>
       <strong>${on ? '●' : '○'} ${fmt(bonus)}</strong>
     </button>`;
   };
   return `
-    <p class="hint">${esc(draft.className)} chooses ${info.choose} skills. Pick ${info.choose}; extra picks are allowed for a background or homebrew and are counted separately.</p>
+    <p class="hint">${esc(draft.className)} chooses ${info.choose} skills. Pick ${info.choose}; extra picks from a background, species or subclass are allowed and are counted separately.</p>
     <div class="builder-skills">${classSkills.map(row).join('')}</div>
     <p class="hint">${chosen} of ${info.choose} class skills chosen${chosen > info.choose ? ` · ${chosen - info.choose} extra` : ''}</p>
     <details class="builder-other">
@@ -3219,8 +3364,50 @@ function builderSetClass(name) {
   builderDraft.spells = [];
   // A subclass belongs to its class, so changing class starts that choice again.
   builderDraft.subclass = '';
+  builderDraft.skillGrants = { species: [], subclass: [] };
+  // Class skills reset, but a species belongs to the character, not the class.
+  builderApplyIdentitySkills(builderDraft, 'species', homebrewIdentityEntry('species', builderDraft.race));
   builderFocus = `[data-builder-class="${name}"]`;
   renderBuilder();
+}
+
+/** The species or subclass whose granted skill is currently marked, for the skills list. */
+function builderSkillSource(draft, key) {
+  if (!draft || !isObject(draft.skillGrants)) return '';
+  if ((draft.skillGrants.species || []).includes(key)) return 'species';
+  if ((draft.skillGrants.subclass || []).includes(key)) return 'subclass';
+  return '';
+}
+
+/** Mirrors applyIdentitySkills against a builder draft instead of the saved sheet. */
+function builderApplyIdentitySkills(draft, source, entry) {
+  if (!draft) return;
+  if (!isObject(draft.skillGrants)) draft.skillGrants = { species: [], subclass: [] };
+  const previous = Array.isArray(draft.skillGrants[source]) ? draft.skillGrants[source] : [];
+  const otherSource = source === 'species' ? 'subclass' : 'species';
+  const other = Array.isArray(draft.skillGrants[otherSource]) ? draft.skillGrants[otherSource] : [];
+  const next = entrySkillKeys(entry);
+
+  previous.forEach((key) => {
+    if (next.includes(key) || other.includes(key)) return;
+    if (draft.skills[key]) draft.skills[key] = 0;
+  });
+
+  const kept = [];
+  next.forEach((key) => {
+    const wasOff = !draft.skills[key];
+    if (wasOff) draft.skills[key] = 1;
+    if (wasOff || previous.includes(key) || other.includes(key)) kept.push(key);
+  });
+  draft.skillGrants[source] = kept;
+}
+
+function clearBuilderSkillGrant(draft, key) {
+  if (!draft || !isObject(draft.skillGrants)) return;
+  ['species', 'subclass'].forEach((source) => {
+    const list = Array.isArray(draft.skillGrants[source]) ? draft.skillGrants[source] : [];
+    draft.skillGrants[source] = list.filter((item) => item !== key);
+  });
 }
 
 function builderSwitchMethod(method) {
@@ -3234,6 +3421,8 @@ function builderSwitchMethod(method) {
 
 function builderToggleSkill(key) {
   if (!builderDraft || !SKILLS.some((skill) => skill.key === key)) return;
+  // A manual change takes the skill back from whichever identity granted it.
+  clearBuilderSkillGrant(builderDraft, key);
   builderDraft.skills[key] = builderDraft.skills[key] ? 0 : 1;
   builderFocus = `[data-builder-skill="${key}"]`;
   renderBuilder();
@@ -3350,6 +3539,10 @@ function applyBuilder() {
   SKILLS.forEach((skill) => {
     sheet.skillProfs[skill.key] = draft.skills[skill.key] ? 1 : 0;
   });
+  sheet.meta.skillGrants = {
+    species: (draft.skillGrants.species || []).filter((key) => sheet.skillProfs[key]),
+    subclass: (draft.skillGrants.subclass || []).filter((key) => sheet.skillProfs[key]),
+  };
   sheet.combat.hitDie = info.die;
   sheet.combat.hitDiceTotal = clamp(num(draft.level, 1), 1, 20);
   sheet.combat.maxHp = hp;
@@ -3422,11 +3615,13 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'race') {
       if (field.value !== '__other') {
         draft.race = field.value;
+        builderApplyIdentitySkills(draft, 'species', homebrewIdentityEntry('species', draft.race));
         return;
       }
-      const entered = window.prompt('Race or species', draft.race || '');
+      const entered = window.prompt('Species', draft.race || '');
       const name = String(entered || '').trim();
       if (name) draft.race = name;
+      builderApplyIdentitySkills(draft, 'species', homebrewIdentityEntry('species', draft.race));
       // Re-render so the select shows the typed name instead of "Other…".
       builderFocus = '[data-builder-field="race"]';
       renderBuilder();
@@ -3448,11 +3643,13 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'subclass') {
       if (field.value !== '__other') {
         draft.subclass = field.value;
+        builderApplyIdentitySkills(draft, 'subclass', homebrewIdentityEntry('subclass', draft.subclass));
         return;
       }
       const entered = window.prompt('Subclass', draft.subclass || '');
       const name = String(entered || '').trim();
       if (name) draft.subclass = name;
+      builderApplyIdentitySkills(draft, 'subclass', homebrewIdentityEntry('subclass', draft.subclass));
       // Re-render so the select shows the typed subclass instead of "Other…".
       builderFocus = '[data-builder-field="subclass"]';
       renderBuilder();
@@ -4005,11 +4202,11 @@ function pickSubclass(value) {
       render();
       return;
     }
-    state.meta.subclass = name;
+    chooseIdentity('subclass', name);
     commit();
     return;
   }
-  state.meta.subclass = value || '';
+  chooseIdentity('subclass', value || '');
   commit();
 }
 
@@ -4021,10 +4218,16 @@ function identityHomebrewNote() {
       if (!key) return '';
       const entry = homebrew.entries.find((item) => item.type === type
         && String(item.name || '').trim().toLowerCase() === key);
-      if (!entry || !entry.desc) return '';
-      const desc = String(entry.desc);
+      if (!entry) return '';
+      const desc = String(entry.desc || '');
       const short = desc.length > 180 ? `${desc.slice(0, 180)}…` : desc;
-      return `<span><strong>${esc(entry.name)}</strong> — ${esc(short)}</span>`;
+      // Only list the skills currently marked proficient, so unticking one by
+      // hand does not leave a stale claim on the identity block.
+      const skills = entrySkillKeys(entry)
+        .filter((granted) => num(state.skillProfs[granted]) >= 1)
+        .map(skillLabel);
+      const note = [short, skills.length ? `Proficient: ${skills.join(', ')}` : ''].filter(Boolean).join(' · ');
+      return note ? `<span><strong>${esc(entry.name)}</strong> — ${esc(note)}</span>` : '';
     })
     .filter(Boolean);
   return picks.length ? `<p class="ruleset-note identity-brew">${picks.join('<br>')}</p>` : '';
@@ -4040,12 +4243,12 @@ function pickRace(value) {
       render();
       return;
     }
-    state.meta.race = name;
+    chooseIdentity('species', name);
     commit();
     return;
   }
   if (!value) return;
-  state.meta.race = value;
+  chooseIdentity('species', value);
   commit();
 }
 
@@ -4149,7 +4352,8 @@ function renderSkills() {
           const rank = num(state.skillProfs[skill.key]);
           const mark = rank === 2 ? '★' : rank === 1 ? '●' : '○';
           const bonus = skillBonus(skill);
-          const rankLabel = rank === 2 ? 'expertise' : rank === 1 ? 'proficient' : 'none';
+          const source = rank > 0 ? skillGrantSource(skill.key) : '';
+          const rankLabel = `${rank === 2 ? 'expertise' : rank === 1 ? 'proficient' : 'none'}${source ? ` from ${source}` : ''}`;
           return `
             <div class="skill-line prof-${rank}">
               <button type="button" class="skill-prof" data-action="cycle-skill" data-skill="${skill.key}"

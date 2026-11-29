@@ -324,6 +324,13 @@ eq('rank "1" parses', normalized((s) => { s.skillProfs.stealth = '1'; }).skillPr
 eq('rank "" becomes 0', normalized((s) => { s.skillProfs.stealth = ''; }).skillProfs.stealth, 0);
 eq('rank null becomes 0', normalized((s) => { s.skillProfs.stealth = null; }).skillProfs.stealth, 0);
 eq('every skill gets a rank', api.SKILLS.every((skill) => typeof normalized(() => {}).skillProfs[skill.key] === 'number'), true);
+eq('skill grants default empty', JSON.stringify(normalized(() => {}).meta.skillGrants), '{"species":[],"subclass":[]}');
+eq('grants keep known keys once', normalized((s) => {
+  s.meta.skillGrants = { species: ['perception', 'perception', 'bogus', 'Perception'], subclass: 'nope' };
+}).meta.skillGrants.species.join(), 'perception');
+eq('a non-list grant becomes empty', normalized((s) => {
+  s.meta.skillGrants = { species: [], subclass: 'nope' };
+}).meta.skillGrants.subclass.join(), '');
 
 // The end-to-end case that motivated this: a triple-proficiency import.
 {
