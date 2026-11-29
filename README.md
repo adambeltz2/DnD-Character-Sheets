@@ -147,7 +147,7 @@ CSV carries the three tables only. Abilities, skills, saves, hit points, feature
 | Weapons | 37 | 38 |
 | Armor and shields | 13 | 13 |
 | Gear | 187 | 131 |
-| Class features | 370 | 272 |
+| Class features | 370 | 281 |
 
 Both files come from the open [5e-database](https://github.com/5e-bits/5e-database) dataset and are reshaped into one flat record per entry. The 2024 file is then diffed against the SRD 5.2.1 text. Corrections include:
 
@@ -157,7 +157,7 @@ Both files come from the open [5e-database](https://github.com/5e-bits/5e-databa
 - Nine spells (Guidance, Resistance, Sorcerous Burst, Divine Smite, Searing Smite, Find Steed, Contagion, Power Word Heal, Power Word Kill) whose components had been parsed into the range field.
 - Line-break artefacts from the PDF: `10foot` → `10-foot`, `lev- els` → `levels`, and similar splits.
 - Missing Ability Score Improvement features at the levels each class gains them (Barbarian/Bard/Cleric/Druid/Monk/Paladin/Ranger/Sorcerer/Warlock/Wizard 4/8/12/16, Fighter 4/6/8/12/14/16, Rogue 4/8/10/12/16).
-- Missing class features the SRD prints at a fixed level, such as Rogue Expertise at level 6 in the 2024 file. `tools/verify-srd.js` now asserts a manifest of signature features per class per edition, so a dropped row fails the build instead of quietly shortening the level-up list.
+- Missing class features the SRD prints at a fixed level. Every 2024 class was re-checked against the class tables in SRD 5.2.1, which added Rogue Expertise at level 6, Bard Expertise at level 9, Fighter Action Surge at level 17 and Indomitable at levels 13 and 17 (named for the number of uses the SRD gives), Sorcerer Metamagic at levels 10 and 17, and the level 7/8/9 Mystic Arcanum rows a Warlock gains at levels 13/15/17. `tools/verify-srd.js` asserts a manifest of signature features per class per edition, so a dropped row fails the build instead of quietly shortening the level-up list.
 
 Two known limits of the source data, kept as-is:
 

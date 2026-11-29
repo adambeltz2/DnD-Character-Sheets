@@ -112,7 +112,7 @@ const CLASS_FEATURES = {
       'Relentless Rage': [11], 'Persistent Rage': [15], 'Primal Champion': [20],
     },
     Bard: {
-      'Bardic Inspiration': [1], Spellcasting: [1], Expertise: [2], 'Jack of All Trades': [2],
+      'Bardic Inspiration': [1], Spellcasting: [1], Expertise: [2, 9], 'Jack of All Trades': [2],
       'Bard Subclass': [3], 'Font of Inspiration': [5], 'Magical Discoveries': [6], Countercharm: [7],
       'Magical Secrets': [10], 'Peerless Skill': [14], 'Superior Inspiration': [18], 'Words of Creation': [20],
     },
@@ -127,10 +127,11 @@ const CLASS_FEATURES = {
       "Nature's Sanctuary": [14], 'Improved Elemental Fury': [15], 'Beast Spells': [18], Archdruid: [20],
     },
     Fighter: {
-      'Fighting Style': [1], 'Second Wind': [1], 'Weapon Mastery': [1], 'Action Surge': [2], 'Tactical Mind': [2],
-      'Fighter Subclass': [3], 'Extra Attack': [5], 'Tactical Shift': [5], 'Additional Fighting Style': [7],
-      Indomitable: [9], 'Tactical Master': [9], 'Two Extra Attacks': [11], 'Studied Attacks': [13],
-      'Superior Critical': [15], Survivor: [18], 'Three Extra Attacks': [20],
+      'Fighting Style': [1], 'Second Wind': [1], 'Weapon Mastery': [1], 'Action Surge (one use)': [2],
+      'Tactical Mind': [2], 'Fighter Subclass': [3], 'Extra Attack': [5], 'Tactical Shift': [5],
+      'Additional Fighting Style': [7], 'Indomitable (one use)': [9], 'Tactical Master': [9], 'Two Extra Attacks': [11],
+      'Indomitable (two uses)': [13], 'Studied Attacks': [13], 'Superior Critical': [15], Survivor: [18],
+      'Action Surge (two uses)': [17], 'Indomitable (three uses)': [17], 'Three Extra Attacks': [20],
     },
     Monk: {
       'Martial Arts': [1], 'Unarmored Defense': [1], "Monk's Focus": [2], 'Unarmored Movement': [2],
@@ -157,7 +158,7 @@ const CLASS_FEATURES = {
       'Devious Strikes': [14], 'Slippery Mind': [15], Elusive: [18], 'Stroke of Luck': [20],
     },
     Sorcerer: {
-      'Innate Sorcery': [1], Spellcasting: [1], 'Font of Magic': [2], Metamagic: [2],
+      'Innate Sorcery': [1], Spellcasting: [1], 'Font of Magic': [2], Metamagic: [2, 10, 17],
       'Draconic Resilience': [3], 'Sorcerer Subclass': [3], 'Sorcerous Restoration': [5],
       'Elemental Affinity': [6], 'Sorcery Incarnate': [7], 'Dragon Wings': [14],
       'Dragon Companion': [18], 'Arcane Apotheosis': [20],
@@ -165,7 +166,9 @@ const CLASS_FEATURES = {
     Warlock: {
       'Eldritch Invocations': [1], 'Pact Magic': [1], 'Magical Cunning': [2], "Dark One's Blessing": [3],
       'Warlock Subclass': [3], "Dark One's Own Luck": [6], 'Contact Patron': [9], 'Fiendish Resilience': [10],
-      'Mystic Arcanum': [11], 'Hurl Through Hell': [14], 'Eldritch Master': [20],
+      'Mystic Arcanum (level 6 spell)': [11], 'Mystic Arcanum (level 7 spell)': [13],
+      'Mystic Arcanum (level 8 spell)': [15], 'Mystic Arcanum (level 9 spell)': [17],
+      'Hurl Through Hell': [14], 'Eldritch Master': [20],
     },
     Wizard: {
       'Arcane Recovery': [1], 'Ritual Adept': [1], Spellcasting: [1], Scholar: [2],
