@@ -76,14 +76,15 @@ function functionDeclaration(name) {
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
-  'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER'];
+  'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'featureUsesShort', 'shortRest',
-  'casterTable', 'slotProposal', 'slotSummary', 'applySlotProposal',
+  'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
+  'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
@@ -98,13 +99,14 @@ const code = [
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
   '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
-  '  SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER,',
+  '  SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  featureUsesShort, shortRest,',
-  '  casterTable, slotProposal, slotSummary, applySlotProposal,',
+  '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
+  '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
@@ -555,9 +557,18 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   const edited = {
     spellcasting: { slots: slotsOf([4, 3, 9, 0, 0, 0, 0, 0, 0]), pact: { total: 0, used: 0 }, proposed: proposed('Wizard', 5, '2014') },
   };
-  const editResult = api.applySlotProposal(edited, api.slotProposal('Wizard', 6, '2014'));
+  eq('the preview keeps an edited total',
+    api.slotSummary(api.slotPlan(edited, api.slotProposal('Wizard', 6, '2014')).slots), '4 / 3 / 9');
+  api.applySlotProposal(edited, api.slotProposal('Wizard', 6, '2014'));
   eq('an edited slot total is kept', api.slotSummary(edited.spellcasting.slots), '4 / 3 / 9');
-  eq('the kept level is reported', editResult.kept.join(','), '3');
+
+  const untouchedPreview = { spellcasting: { slots: slotsOf(zeros), pact: { total: 0, used: 0 } } };
+  const planPreview = api.slotPlan(untouchedPreview, api.slotProposal('Wizard', 5, '2014'));
+  eq('a preview does not write the sheet', api.slotSummary(untouchedPreview.spellcasting.slots), '');
+  eq('a preview shows what apply will write', api.slotSummary(planPreview.slots), '4 / 3 / 2');
+  api.applySlotProposal(untouchedPreview, api.slotProposal('Wizard', 5, '2014'));
+  eq('apply writes what the preview showed',
+    api.slotSummary(untouchedPreview.spellcasting.slots), api.slotSummary(planPreview.slots));
 
   const manual = { spellcasting: { slots: slotsOf([2, 0, 0, 0, 0, 0, 0, 0, 0]), pact: { total: 0, used: 0 } } };
   api.applySlotProposal(manual, api.slotProposal('Wizard', 5, '2014'));
@@ -582,6 +593,13 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   };
   api.applySlotProposal(pactEdit, api.slotProposal('Warlock', 17, '2014'));
   eq('an edited Pact total is kept', pactEdit.spellcasting.pact.total, 5);
+
+  const pactPreview = {
+    spellcasting: { slots: slotsOf(zeros), pact: { total: 5, used: 2 }, proposed: proposed('Warlock', 9, '2014') },
+  };
+  const pactPlan = api.slotPlan(pactPreview, api.slotProposal('Warlock', 17, '2014'));
+  eq('the preview keeps an edited Pact total', pactPlan.pact.total, 5);
+  eq('the preview keeps spent Pact slots', pactPlan.pact.used, 2);
 
   eq('name keys ignore case', api.featureNameKey('Action Surge'), api.featureNameKey('action surge'));
   eq('name keys ignore extra spaces', api.featureNameKey('Action  Surge '), 'action surge');
@@ -805,6 +823,63 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     api.SRD_ALIGNMENTS[9], 'Unaligned');
   eq('every axis appears in the list',
     ['Lawful', 'Neutral', 'Chaotic', 'Good', 'Evil'].every((word) => api.SRD_ALIGNMENTS.join(' ').includes(word)), true);
+}
+
+/* ---------------------------------------------------------------- */
+/* 10. Death saves and the 0 HP state                                */
+/* ---------------------------------------------------------------- */
+
+{
+  const dying = (extra = {}) => ({ combat: { curHp: 0, ...extra } });
+
+  eq('above 0 HP the character is steady',
+    api.lifeState({ curHp: 3, deathSaves: { successes: 2, failures: 2 } }), 'steady');
+  eq('0 HP with no pips is dying', api.lifeState(dying().combat), 'dying');
+  eq('three successes make the character stable',
+    api.lifeState({ curHp: 0, deathSaves: { successes: 3, failures: 1 } }), 'stable');
+  eq('three failures kill',
+    api.lifeState({ curHp: 0, deathSaves: { successes: 3, failures: 3 } }), 'dead');
+  eq('a missing combat block is not a crash', api.lifeState(null), 'dying');
+
+  const sheet = dying();
+  eq('a 10 succeeds', api.recordDeathSave(sheet, 10, 10).outcome, 'success');
+  eq('the success is written', sheet.combat.deathSaves.successes, 1);
+  eq('a 9 fails', api.recordDeathSave(sheet, 9, 9).outcome, 'failure');
+  eq('the failure is written', sheet.combat.deathSaves.failures, 1);
+  eq('a natural 1 costs two failures',
+    [api.recordDeathSave(sheet, 1, 1).outcome, sheet.combat.deathSaves.failures].join(','), 'failure,3');
+  eq('the third failure is death', api.lifeState(sheet.combat), 'dead');
+  api.recordDeathSave(sheet, 5, 5);
+  eq('failures stay capped at three', sheet.combat.deathSaves.failures, 3);
+
+  const saved = dying({ deathSaves: { successes: 2, failures: 1 } });
+  const revived = api.recordDeathSave(saved, 20, 20);
+  eq('a natural 20 revives', revived.outcome, 'revived');
+  eq('the revived character has 1 HP', saved.combat.curHp, 1);
+  eq('reviving clears both counts',
+    `${saved.combat.deathSaves.successes}:${saved.combat.deathSaves.failures}`, '0:0');
+  eq('the state after a natural 20 is steady', revived.state, 'steady');
+
+  const exhausted = dying();
+  eq('2024 exhaustion can turn a 10 into a failure',
+    [api.recordDeathSave(exhausted, 10, 8).outcome, exhausted.combat.deathSaves.failures].join(','), 'failure,1');
+
+  const stableSheet = dying({ deathSaves: { successes: 1, failures: 2 } });
+  eq('stabilising works', api.stabilizeCharacter(stableSheet), true);
+  eq('stabilising sets three successes', api.lifeState(stableSheet.combat), 'stable');
+  api.clearDeathSaves(stableSheet);
+  eq('clearing the pips leaves the character dying', api.lifeState(stableSheet.combat), 'dying');
+
+  const deadSheet = dying({ deathSaves: { successes: 0, failures: 3 } });
+  eq('the dead cannot be stabilised', api.stabilizeCharacter(deadSheet), false);
+  eq('stabilising a dead character changes nothing', api.lifeState(deadSheet.combat), 'dead');
+
+  eq('normalize caps the pips at three',
+    JSON.stringify(api.normalize({ meta: {}, combat: { deathSaves: { successes: 9, failures: -2 } } }).combat.deathSaves),
+    JSON.stringify({ successes: 3, failures: 0 }));
+  eq('a sheet with no death saves gets zeros',
+    JSON.stringify(api.normalize({ meta: {}, combat: {} }).combat.deathSaves),
+    JSON.stringify({ successes: 0, failures: 0 }));
 }
 
 /* ---------------------------------------------------------------- */

@@ -659,6 +659,34 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   font-variant-numeric: tabular-nums;
 }
 
+.death-saves {
+  margin-top: 14px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.035);
+}
+.death-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.death-head .label { margin: 0; }
+.death-state { font-family: var(--font-display); font-size: 15px; color: var(--gold-soft); }
+.death-saves.dead .death-state { color: #000000; }
+.death-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.death-title { min-width: 74px; font-size: 12px; color: var(--muted); }
+.death-pips { display: flex; gap: 6px; }
+.death-pip {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #000000;
+  border-radius: 50%;
+  background: #ffffff;
+  cursor: pointer;
+}
+.death-pip.on { background: #1a1a1a; }
+.death-pip:focus-visible { outline: 2px solid var(--gold-soft); outline-offset: 2px; }
+.death-saves .hint { margin: 10px 0 0; }
+.death-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+
 .combat-rest { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 
 .short-rest {

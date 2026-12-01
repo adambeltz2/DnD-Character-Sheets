@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -164,6 +164,8 @@ function defaultState() {
       hitDiceUsed: 0,
       conditions: '',
       exhaustion: 0,
+      // Only meaningful while the character is at 0 HP.
+      deathSaves: { successes: 0, failures: 0 },
     },
     attacks: [
       { id: uid(), name: 'Longsword', bonus: '+4', damage: '1d8+2 slashing' },
@@ -242,6 +244,12 @@ function normalize(sheet) {
     sheet.skillProfs[skill.key] = clamp(Math.trunc(num(sheet.skillProfs[skill.key])), 0, 2);
   });
   sheet.combat.exhaustion = clamp(num(sheet.combat.exhaustion), 0, 6);
+  // Three of each is the most a death-save count can hold.
+  const deathSaves = isObject(sheet.combat.deathSaves) ? sheet.combat.deathSaves : {};
+  sheet.combat.deathSaves = {
+    successes: clamp(Math.round(num(deathSaves.successes)), 0, 3),
+    failures: clamp(Math.round(num(deathSaves.failures)), 0, 3),
+  };
   if (!Array.isArray(sheet.attacks)) sheet.attacks = [];
   // Magic bonuses are a homebrew hook: a +1 sword is magic 1 on the attack row.
   sheet.attacks.forEach((attack) => {
@@ -1912,8 +1920,11 @@ function handleField(target) {
   // decimal point in "0.", which the browser reports as unchanged.
   if (current === value) return;
 
-  if (path) setPath(state, path, value);
-  else {
+  if (path) {
+    setPath(state, path, value);
+    // The pips only mean anything at 0 HP, so coming back up clears them.
+    if (path === 'combat.curHp' && num(value) > 0) clearDeathSaves(state);
+  } else {
     // Row fields take dotted paths too, so a counter can edit uses.max.
     setPath(item, field, value);
     // Any edit turns an SRD copy into homebrew, so the accent is dropped —
@@ -2261,6 +2272,61 @@ function featureUsesShort(feature) {
     && feature.uses.recharge === 'short';
 }
 
+/* ------------------------------------------------------------------ */
+/* Death saves and 0 HP                                               */
+/* ------------------------------------------------------------------ */
+
+/* A death save succeeds on 10 or better; three of either result ends the count. */
+const DEATH_SAVE_TARGET = 10;
+
+/** `steady` above 0 HP, otherwise `dying`, `stable` or `dead` from the pips. */
+function lifeState(combat) {
+  const hp = isObject(combat) ? num(combat.curHp) : 0;
+  if (hp > 0) return 'steady';
+  const saves = isObject(combat) && isObject(combat.deathSaves) ? combat.deathSaves : {};
+  if (num(saves.failures) >= 3) return 'dead';
+  if (num(saves.successes) >= 3) return 'stable';
+  return 'dying';
+}
+
+/** Drop the pips: they only mean anything while the character is at 0 HP. */
+function clearDeathSaves(sheet) {
+  if (!isObject(sheet) || !isObject(sheet.combat)) return;
+  sheet.combat.deathSaves = { successes: 0, failures: 0 };
+}
+
+/**
+ * Apply one death save. The die is unmodified by ability scores, and `total`
+ * already carries any exhaustion penalty. A natural 20 puts the character back
+ * on 1 HP; a natural 1 costs two failures.
+ */
+function recordDeathSave(sheet, die, total) {
+  const combat = sheet.combat;
+  const saves = isObject(combat.deathSaves) ? combat.deathSaves : { successes: 0, failures: 0 };
+  combat.deathSaves = saves;
+  const rolled = clamp(Math.round(num(die, 1)), 1, 20);
+  const result = Math.round(num(total, rolled));
+  if (rolled === 20) {
+    combat.curHp = Math.max(1, num(combat.curHp));
+    saves.successes = 0;
+    saves.failures = 0;
+    return { outcome: 'revived', state: 'steady' };
+  }
+  if (result >= DEATH_SAVE_TARGET) {
+    saves.successes = clamp(num(saves.successes) + 1, 0, 3);
+    return { outcome: 'success', state: lifeState(combat) };
+  }
+  saves.failures = clamp(num(saves.failures) + (rolled === 1 ? 2 : 1), 0, 3);
+  return { outcome: 'failure', state: lifeState(combat) };
+}
+
+/** A healer's kit or a successful Medicine check: stable at 0 HP, unless dead. */
+function stabilizeCharacter(sheet) {
+  if (lifeState(sheet.combat) === 'dead') return false;
+  sheet.combat.deathSaves = { successes: 3, failures: 0 };
+  return true;
+}
+
 /**
  * Spend Hit Dice and recharge what a short rest gives back: features that come
  * back on a short rest, and Pact Magic slots. It mutates the sheet it is handed
@@ -2285,6 +2351,7 @@ function shortRest(sheet, diceCount, rollDie = (faces) => 1 + Math.floor(Math.ra
   const before = num(combat.curHp);
   combat.hitDiceUsed = num(combat.hitDiceUsed) + spent;
   combat.curHp = clamp(before + gained, 0, num(combat.maxHp));
+  if (num(combat.curHp) > 0) clearDeathSaves(sheet);
   const recharged = [];
   (sheet.features || []).forEach((feature) => {
     if (!featureUsesShort(feature)) return;
@@ -2333,6 +2400,7 @@ function longRest() {
   const restoredDice = ruleset === '2024' ? totalDice : Math.max(1, Math.ceil(totalDice / 2));
   combat.curHp = maxHp;
   combat.tempHp = 0;
+  if (maxHp > 0) clearDeathSaves(state);
   combat.hitDiceUsed = Math.max(0, num(combat.hitDiceUsed) - restoredDice);
   const exhaustion = clamp(num(combat.exhaustion), 0, 6);
   if (exhaustion > 0) combat.exhaustion = exhaustion - 1;
@@ -3058,42 +3126,46 @@ function slotSummary(slots) {
 }
 
 /**
- * Write a class's slot proposal without overwriting a total the reader changed.
+ * What a slot proposal would leave on the sheet, without writing anything.
  * `spellcasting.proposed` records what the app last wrote, so "edited" means "no
  * longer matches what we put there", not "differs from the class table". A hand
  * set total on an older sheet therefore survives, and clearing one to 0 lets the
- * table fill it again.
+ * table fill it again. The level-up dialog shows this plan, so its preview and
+ * the write can never disagree about a total the reader edited.
  */
-function applySlotProposal(sheet, proposal) {
-  const casting = sheet.spellcasting;
+function slotPlan(sheet, proposal) {
+  const casting = isObject(sheet && sheet.spellcasting) ? sheet.spellcasting : {};
   const last = isObject(casting.proposed) ? casting.proposed : null;
   const lastSlots = Array.isArray(last && last.slots) ? last.slots : [];
-  const kept = [];
+  const current = Array.isArray(casting.slots) ? casting.slots : [];
 
-  casting.slots = Array.from({ length: 9 }, (_, index) => {
-    const slot = isObject(casting.slots[index]) ? casting.slots[index] : { total: 0, used: 0 };
+  const slots = Array.from({ length: 9 }, (_, index) => {
+    const slot = isObject(current[index]) ? current[index] : { total: 0, used: 0 };
     const total = Math.max(0, num(slot.total));
     const untouched = total === 0 || total === num(lastSlots[index]);
-    const next = untouched ? proposal.slots[index] : total;
-    if (!untouched && next !== proposal.slots[index]) kept.push(index + 1);
+    const next = untouched ? Math.max(0, num(proposal.slots[index])) : total;
     return { total: next, used: clamp(num(slot.used), 0, next) };
   });
 
   const pact = isObject(casting.pact) ? casting.pact : { total: 0, used: 0 };
   const pactTotal = Math.max(0, num(pact.total));
   const pactUntouched = pactTotal === 0 || pactTotal === num(last && last.pact);
-  const nextPact = pactUntouched ? proposal.pact : pactTotal;
-  casting.pact = { total: nextPact, used: clamp(num(pact.used), 0, nextPact) };
+  const nextPact = pactUntouched ? Math.max(0, num(proposal.pact)) : pactTotal;
+  return { slots, pact: { total: nextPact, used: clamp(num(pact.used), 0, nextPact) } };
+}
 
-  casting.proposed = {
+/** Write a class's slot proposal, keeping any total the reader edited. */
+function applySlotProposal(sheet, proposal) {
+  const plan = slotPlan(sheet, proposal);
+  sheet.spellcasting.slots = plan.slots;
+  sheet.spellcasting.pact = plan.pact;
+  sheet.spellcasting.proposed = {
     className: proposal.className,
     level: proposal.level,
     ruleset: proposal.ruleset,
     slots: proposal.slots.slice(),
     pact: proposal.pact,
   };
-
-  return { kept, pactKept: !pactUntouched && nextPact !== proposal.pact };
 }
 
 const CLASS_BUILD = {
@@ -4143,8 +4215,13 @@ function renderLevelUp() {
   const diceNext = hitDiceForLevel(to);
   const slotsNow = slotSummary(state.spellcasting.slots);
   const proposal = slotProposal(state.meta.className, to, rulesetKey());
-  const slotsNext = slotSummary(proposal.slots);
+  // Preview what Apply will write rather than the raw table: an edited total is
+  // kept, so it must not be shown as changing.
+  const plan = slotPlan(state, proposal);
+  const slotsNext = slotSummary(plan.slots);
   const pactNow = num((state.spellcasting.pact || {}).total);
+  const pactNext = num(plan.pact.total);
+  const changeLine = (now, next) => (now === next ? esc(next) : `${esc(now || '—')} → ${esc(next)}`);
 
   levelOverlay.innerHTML = `
     <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
@@ -4159,8 +4236,8 @@ function renderLevelUp() {
         <ul class="levelup-changes">
           ${before !== after ? `<li><span>Proficiency bonus</span><strong>${fmt(before)} → ${fmt(after)}</strong></li>` : ''}
           <li><span>Hit dice</span><strong>${diceNow} → ${diceNext}</strong></li>
-          ${slotsNext ? `<li><span>Spell slots</span><strong>${esc(slotsNow || '—')} → ${esc(slotsNext)}</strong></li>` : ''}
-          ${proposal.pact ? `<li><span>Pact Magic</span><strong>${pactNow || '—'} → ${num(proposal.pact)}</strong></li>` : ''}
+          ${slotsNext ? `<li><span>Spell slots</span><strong>${changeLine(slotsNow, slotsNext)}</strong></li>` : ''}
+          ${pactNext ? `<li><span>Pact Magic</span><strong>${changeLine(pactNow, pactNext)}</strong></li>` : ''}
         </ul>
         ${diceNow === from ? '' : `<p class="hint levelup-fix">This sheet had ${diceNow} Hit ${diceNow === 1 ? 'Die' : 'Dice'} at level ${from}; levelling sets the total to your level, ${diceNext}.</p>`}
         <label class="levelup-hp">
@@ -4267,6 +4344,7 @@ function applyLevelUp() {
   state.meta.level = to;
   state.combat.maxHp = Math.max(0, num(state.combat.maxHp) + hp);
   state.combat.curHp = Math.max(0, num(state.combat.curHp) + hp);
+  if (num(state.combat.curHp) > 0) clearDeathSaves(state);
   // Hit Dice track character level, so a sheet that drifted is repaired here.
   state.combat.hitDiceTotal = hitDiceForLevel(to);
   state.combat.hitDiceUsed = clamp(num(state.combat.hitDiceUsed), 0, state.combat.hitDiceTotal);
@@ -4747,6 +4825,82 @@ function renderShortRestPrompt() {
       </div>`;
 }
 
+/** The 0 HP block: what the state means, the save pips, and the two ways out. */
+function renderDeathSaves() {
+  const combat = state.combat;
+  const saves = isObject(combat.deathSaves) ? combat.deathSaves : { successes: 0, failures: 0 };
+  const successes = clamp(num(saves.successes), 0, 3);
+  const failures = clamp(num(saves.failures), 0, 3);
+  const now = lifeState(combat);
+  const label = now === 'dead' ? 'Dead' : now === 'stable' ? 'Stable at 0 HP' : 'Unconscious · dying';
+  const note = now === 'dead'
+    ? 'Three failed saves. Only magic such as Revivify brings the character back.'
+    : now === 'stable'
+      ? 'Stable at 0 HP. Any healing brings the character back; until then they stay unconscious.'
+      : '10 or higher succeeds. Three successes stabilise, three failures kill. A natural 1 counts twice, a natural 20 returns 1 HP.';
+  const pipRow = (kind, title, count) => `
+        <div class="death-row">
+          <span class="death-title">${title}</span>
+          <div class="death-pips">
+            ${[0, 1, 2].map((index) => `<button type="button" class="death-pip${index < count ? ' on' : ''}"
+              data-action="death-pip" data-kind="${kind}" data-index="${index}"
+              aria-pressed="${index < count}" aria-label="${title} ${index + 1} of 3"></button>`).join('')}
+          </div>
+        </div>`;
+
+  return `
+      <div class="death-saves ${now}" role="group" aria-label="Death saving throws">
+        <div class="death-head">
+          <span class="label">Death saves</span>
+          <strong class="death-state">${esc(label)}</strong>
+        </div>
+        ${pipRow('successes', 'Successes', successes)}
+        ${pipRow('failures', 'Failures', failures)}
+        <p class="hint">${esc(note)}</p>
+        <div class="death-actions">
+          <button type="button" class="btn primary" data-action="roll-death-save"${now === 'dying' ? '' : ' disabled'}>Roll death save</button>
+          <button type="button" class="btn" data-action="stabilize"${now === 'dead' ? ' disabled' : ''}>Stabilize</button>
+        </div>
+      </div>`;
+}
+
+/** Roll the save through the normal d20 path, then write what it did. */
+function rollDeathSave() {
+  const now = lifeState(state.combat);
+  if (now !== 'dying') {
+    toast(
+      now === 'dead' ? 'No saves left' : 'Not dying',
+      now === 'dead'
+        ? 'Three failed saves. Restore the sheet to undo it.'
+        : 'Death saves only happen at 0 HP and still dying.',
+    );
+    return;
+  }
+  rollCheck('Death save', 0, null, { kind: 'save' });
+  if (!lastRoll) return;
+  const die = lastRoll.dice[lastRoll.kept];
+  const result = recordDeathSave(state, die, lastRoll.total);
+  commit();
+  const saves = state.combat.deathSaves;
+  const detail = result.outcome === 'revived'
+    ? 'Back on your feet with 1 HP.'
+    : result.outcome === 'success'
+      ? `Success ${saves.successes} of 3${saves.successes >= 3 ? ' — stable at 0 HP.' : '.'}`
+      : `Failure ${saves.failures} of 3${result.state === 'dead' ? ' — the character is dead.' : '.'}`;
+  toast(result.outcome === 'revived' ? 'Natural 20' : `Death save: ${lastRoll.total}`, detail);
+}
+
+/** Tick a pip by hand when the save was rolled at the table. */
+function toggleDeathPip(kind, index) {
+  if (!['successes', 'failures'].includes(kind)) return;
+  const combat = state.combat;
+  const saves = isObject(combat.deathSaves) ? combat.deathSaves : { successes: 0, failures: 0 };
+  combat.deathSaves = saves;
+  const count = clamp(num(index) + 1, 1, 3);
+  saves[kind] = count === clamp(num(saves[kind]), 0, 3) ? count - 1 : count;
+  commit();
+}
+
 function renderCombat(pb) {
   const combat = state.combat;
   const cur = num(combat.curHp);
@@ -4799,6 +4953,7 @@ function renderCombat(pb) {
         <div class="hp-fill ${hpClass}" style="width:${pct}%"></div>
         <span class="hp-text">${cur} / ${max}${temp ? ` (+${temp} temp)` : ''}</span>
       </div>
+      ${cur > 0 ? '' : renderDeathSaves()}
 
       <div class="combat-grid" style="margin-top:14px;margin-bottom:0">
         <label class="field"><span class="label">Hit Dice Total</span>
@@ -5257,6 +5412,18 @@ app.addEventListener('click', (event) => {
       break;
     case 'slot-pip':
       clickSlotPip(num(level), num(index));
+      break;
+    case 'roll-death-save':
+      rollDeathSave();
+      break;
+    case 'stabilize':
+      if (stabilizeCharacter(state)) {
+        commit();
+        toast('Stable', '0 HP, but no longer dying. Any healing brings the character back.');
+      }
+      break;
+    case 'death-pip':
+      toggleDeathPip(String(trigger.dataset.kind || ''), num(trigger.dataset.index));
       break;
     case 'long-rest':
       longRest();
