@@ -75,13 +75,15 @@ function functionDeclaration(name) {
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
-  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES'];
+  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
+  'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'featureUsesShort', 'shortRest',
+  'casterTable', 'slotProposal', 'slotSummary', 'applySlotProposal',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
@@ -96,11 +98,13 @@ const code = [
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
   '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
+  '  SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  featureUsesShort, shortRest,',
+  '  casterTable, slotProposal, slotSummary, applySlotProposal,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
@@ -491,6 +495,93 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a missing Pact block becomes empty', JSON.stringify(normalized((s) => {
     delete s.spellcasting.pact;
   }).spellcasting.pact), JSON.stringify({ total: 0, used: 0 }));
+
+  // The new fields have to survive a JSON round trip, or a backup loses them.
+  const carried = normalized((s) => {
+    s.features.push({ name: 'Second Wind', uses: { max: 2, used: 1, recharge: 'short' } });
+    s.spellcasting.pact = { total: 2, used: 1 };
+  });
+  const roundTrip = JSON.parse(JSON.stringify(carried));
+  eq('feature uses survive JSON', JSON.stringify(roundTrip.features[0].uses),
+    JSON.stringify({ max: 2, used: 1, recharge: 'short' }));
+  eq('Pact slots survive JSON', JSON.stringify(roundTrip.spellcasting.pact),
+    JSON.stringify({ total: 2, used: 1 }));
+
+  /* ---------------------------------------------------------------- */
+  /* 7. Spell slot progression, both editions                           */
+  /* ---------------------------------------------------------------- */
+
+  eq('a level 1 wizard has two first-level slots', api.slotSummary(api.slotProposal('Wizard', 1, '2014').slots), '2');
+  eq('a level 5 wizard has 4 / 3 / 2', api.slotSummary(api.slotProposal('Wizard', 5, '2024').slots), '4 / 3 / 2');
+  eq('a level 20 wizard has the whole table',
+    api.slotSummary(api.slotProposal('Wizard', 20, '2014').slots), '4 / 3 / 3 / 3 / 3 / 2 / 2 / 1 / 1');
+  eq('a level 3 cleric has 4 / 2', api.slotSummary(api.slotProposal('Cleric', 3, '2024').slots), '4 / 2');
+  eq('a 2014 paladin has no slots at level 1', api.slotSummary(api.slotProposal('Paladin', 1, '2014').slots), '');
+  eq('a 2014 paladin has two at level 2', api.slotSummary(api.slotProposal('Paladin', 2, '2014').slots), '2');
+  eq('a 2024 paladin casts from level 1', api.slotSummary(api.slotProposal('Paladin', 1, '2024').slots), '2');
+  eq('a 2024 ranger casts from level 1', api.slotSummary(api.slotProposal('Ranger', 1, '2024').slots), '2');
+  eq('a 2014 ranger does not', api.slotSummary(api.slotProposal('Ranger', 1, '2014').slots), '');
+  eq('a level 9 warlock has two Pact slots', api.slotProposal('Warlock', 9, '2014').pact, 2);
+  eq('a level 11 warlock has three', api.slotProposal('Warlock', 11, '2024').pact, 3);
+  eq('a level 17 warlock has four', api.slotProposal('Warlock', 17, '2014').pact, 4);
+  eq('a warlock has no ordinary slots', api.slotSummary(api.slotProposal('Warlock', 20, '2024').slots), '');
+  eq('a fighter gets neither', `${api.slotSummary(api.slotProposal('Fighter', 10, '2024').slots)}:${api.slotProposal('Fighter', 10, '2024').pact}`, ':0');
+  eq('a homebrew class gets nothing', api.slotSummary(api.slotProposal('Dread Knight', 5, '2014').slots), '');
+  eq('a class name matches regardless of case', api.slotSummary(api.slotProposal('wizard', 3, '2014').slots), '4 / 2');
+  eq('an unknown edition falls back to 2014', api.slotSummary(api.slotProposal('Paladin', 1, 'nope').slots), '');
+
+  /* ---------------------------------------------------------------- */
+  /* 8. A proposal fills empty slots but never overwrites an edit       */
+  /* ---------------------------------------------------------------- */
+
+  const slotsOf = (totals) => totals.map((total) => ({ total, used: 0 }));
+  const zeros = Array.from({ length: 9 }, () => 0);
+  const proposed = (className, level, ruleset) => {
+    const proposal = api.slotProposal(className, level, ruleset);
+    return { className, level, ruleset, slots: proposal.slots, pact: proposal.pact };
+  };
+
+  const fresh = { spellcasting: { slots: slotsOf(zeros), pact: { total: 0, used: 0 } } };
+  api.applySlotProposal(fresh, api.slotProposal('Wizard', 5, '2014'));
+  eq('a new sheet takes the class table', api.slotSummary(fresh.spellcasting.slots), '4 / 3 / 2');
+  eq('the proposal is recorded', JSON.stringify(fresh.spellcasting.proposed.slots), JSON.stringify([4, 3, 2, 0, 0, 0, 0, 0, 0]));
+
+  const leveling = {
+    spellcasting: { slots: slotsOf([4, 3, 2, 0, 0, 0, 0, 0, 0]), pact: { total: 0, used: 0 }, proposed: proposed('Wizard', 5, '2014') },
+  };
+  api.applySlotProposal(leveling, api.slotProposal('Wizard', 6, '2014'));
+  eq('an untouched slot follows the table', api.slotSummary(leveling.spellcasting.slots), '4 / 3 / 3');
+
+  const edited = {
+    spellcasting: { slots: slotsOf([4, 3, 9, 0, 0, 0, 0, 0, 0]), pact: { total: 0, used: 0 }, proposed: proposed('Wizard', 5, '2014') },
+  };
+  const editResult = api.applySlotProposal(edited, api.slotProposal('Wizard', 6, '2014'));
+  eq('an edited slot total is kept', api.slotSummary(edited.spellcasting.slots), '4 / 3 / 9');
+  eq('the kept level is reported', editResult.kept.join(','), '3');
+
+  const manual = { spellcasting: { slots: slotsOf([2, 0, 0, 0, 0, 0, 0, 0, 0]), pact: { total: 0, used: 0 } } };
+  api.applySlotProposal(manual, api.slotProposal('Wizard', 5, '2014'));
+  eq('a hand-set total on an older sheet is kept', api.slotSummary(manual.spellcasting.slots), '2 / 3 / 2');
+
+  const shrunk = {
+    spellcasting: { slots: [{ total: 4, used: 4 }, { total: 3, used: 3 }], pact: { total: 0, used: 0 }, proposed: proposed('Wizard', 5, '2014') },
+  };
+  api.applySlotProposal(shrunk, api.slotProposal('Wizard', 1, '2014'));
+  eq('spent slots clamp to the new total',
+    [shrunk.spellcasting.slots[0].used, shrunk.spellcasting.slots[1].used].join(','), '2,0');
+
+  const pactLevel = {
+    spellcasting: { slots: slotsOf(zeros), pact: { total: 2, used: 1 }, proposed: proposed('Warlock', 9, '2014') },
+  };
+  api.applySlotProposal(pactLevel, api.slotProposal('Warlock', 11, '2014'));
+  eq('an untouched Pact total follows the table', pactLevel.spellcasting.pact.total, 3);
+  eq('spent Pact slots survive the change', pactLevel.spellcasting.pact.used, 1);
+
+  const pactEdit = {
+    spellcasting: { slots: slotsOf(zeros), pact: { total: 5, used: 0 }, proposed: proposed('Warlock', 9, '2014') },
+  };
+  api.applySlotProposal(pactEdit, api.slotProposal('Warlock', 17, '2014'));
+  eq('an edited Pact total is kept', pactEdit.spellcasting.pact.total, 5);
 
   eq('name keys ignore case', api.featureNameKey('Action Surge'), api.featureNameKey('action surge'));
   eq('name keys ignore extra spaces', api.featureNameKey('Action  Surge '), 'action surge');

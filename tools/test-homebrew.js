@@ -462,10 +462,10 @@ const PACK = {
   const entries = api.parseHomebrewJson(JSON.stringify(PACK)).entries;
   const sheet = {
     meta: { name: 'Salt', race: 'Saltborn', subclass: 'Harbour Warden' },
-    spellcasting: { spells: [{ name: 'Ember Lash', srd: 'Ember Lash' }] },
+    spellcasting: { spells: [{ name: 'Ember Lash', srd: 'Ember Lash' }], pact: { total: 2, used: 1 } },
     attacks: [{ name: 'Cutlass +1', srd: 'Cutlass' }, { name: 'Longsword' }],
     inventory: [{ name: 'Dented Plate', srd: 'dented plate' }, { name: 'Rope' }],
-    features: [{ name: 'Steel Resolve', srd: 'Steel Resolve' }],
+    features: [{ name: 'Steel Resolve', srd: 'Steel Resolve', uses: { max: 1, used: 1, recharge: 'short' } }],
   };
   const payload = api.sheetExportPayload(sheet, entries);
   eq('carried entries', payload.homebrew.map((entry) => entry.name).sort(),
@@ -478,6 +478,10 @@ const PACK = {
   const split = api.splitSheetPayload(JSON.parse(JSON.stringify(payload)));
   eq('split removes the carried block', Object.prototype.hasOwnProperty.call(split.sheet, 'homebrew'), false);
   eq('the version stamp stays out of the sheet', Object.prototype.hasOwnProperty.call(split.sheet, 'appVersion'), false);
+  eq('the export keeps feature uses', JSON.stringify(split.sheet.features[0].uses),
+    JSON.stringify({ max: 1, used: 1, recharge: 'short' }));
+  eq('the export keeps Pact slots', JSON.stringify(split.sheet.spellcasting.pact),
+    JSON.stringify({ total: 2, used: 1 }));
   eq('split validates the block', split.carried.entries.length, 6);
   eq('split problems', split.carried.problems, []);
   eq('carried text arrives intact', split.carried.entries.find((entry) => entry.name === 'Cutlass').desc,

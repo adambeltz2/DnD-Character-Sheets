@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -279,6 +279,21 @@ function normalize(sheet) {
     total: pactTotal,
     used: clamp(Math.round(num(pact.used)), 0, pactTotal),
   };
+  // What the class table last wrote, kept so a level-up can tell an untouched
+  // total from one the reader has edited.
+  const proposed = isObject(sheet.spellcasting.proposed) ? sheet.spellcasting.proposed : null;
+  if (proposed) {
+    const rows = Array.isArray(proposed.slots) ? proposed.slots : [];
+    sheet.spellcasting.proposed = {
+      className: String(proposed.className || ''),
+      level: clamp(Math.round(num(proposed.level, 1)), 1, 20),
+      ruleset: String(proposed.ruleset || ''),
+      slots: Array.from({ length: 9 }, (_, index) => Math.max(0, num(rows[index]))),
+      pact: Math.max(0, num(proposed.pact)),
+    };
+  } else {
+    delete sheet.spellcasting.proposed;
+  }
   sheet.spellcasting.spells = sheet.spellcasting.spells.map((spell) => ({
     ...spell,
     level: clamp(num(spell.level), 0, 9),
@@ -2969,6 +2984,118 @@ buildOverlay.addEventListener('input', (event) => {
  * hit die, saving-throw proficiencies and the class skill list. All of it is
  * SRD rules data, and it is identical in the 2014 and 2024 editions.
  */
+/* ------------------------------------------------------------------ */
+/* Spell slot progression                                             */
+/* ------------------------------------------------------------------ */
+
+/* One row per character level, listing slots for spell levels 1–9 and stopping
+   early where the rest are zero. Full casters share one table in both editions;
+   half casters open at level 2 in 2014 and level 1 in 2024, so their tables are
+   the same progression one level apart. */
+const SLOT_TABLES = {
+  full: [
+    [2], [3], [4, 2], [4, 3], [4, 3, 2], [4, 3, 3], [4, 3, 3, 1], [4, 3, 3, 2], [4, 3, 3, 3, 1],
+    [4, 3, 3, 3, 2], [4, 3, 3, 3, 2, 1], [4, 3, 3, 3, 2, 1], [4, 3, 3, 3, 2, 1, 1], [4, 3, 3, 3, 2, 1, 1],
+    [4, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 2, 1, 1, 1, 1], [4, 3, 3, 3, 3, 1, 1, 1, 1],
+    [4, 3, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 3, 2, 2, 1, 1],
+  ],
+  half: [
+    [], [2], [3], [3], [4, 2], [4, 2], [4, 3], [4, 3], [4, 3, 2],
+    [4, 3, 2], [4, 3, 3], [4, 3, 3], [4, 3, 3, 1], [4, 3, 3, 1], [4, 3, 3, 2],
+    [4, 3, 3, 2], [4, 3, 3, 3, 1], [4, 3, 3, 3, 1], [4, 3, 3, 3, 2], [4, 3, 3, 3, 2],
+  ],
+  half2024: [
+    [2], [2], [3], [3], [4, 2], [4, 2], [4, 3], [4, 3], [4, 3, 2],
+    [4, 3, 2], [4, 3, 3], [4, 3, 3], [4, 3, 3, 1], [4, 3, 3, 1], [4, 3, 3, 2],
+    [4, 3, 3, 2], [4, 3, 3, 3, 1], [4, 3, 3, 3, 1], [4, 3, 3, 3, 2], [4, 3, 3, 3, 2],
+  ],
+};
+
+/* Warlock Pact Magic: few slots, all of one level, back on a short rest. */
+const PACT_SLOT_COUNTS = [1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4];
+
+const CLASS_CASTER = {
+  Bard: 'full', Cleric: 'full', Druid: 'full', Sorcerer: 'full', Wizard: 'full',
+  Paladin: 'half', Ranger: 'half', Warlock: 'pact',
+};
+
+function casterTable(className) {
+  const wanted = String(className || '').trim().toLowerCase();
+  if (!wanted) return null;
+  const found = Object.keys(CLASS_CASTER).find((name) => name.toLowerCase() === wanted);
+  return found ? CLASS_CASTER[found] : null;
+}
+
+/** The slot totals and Pact count a class and level call for in an edition. */
+function slotProposal(className, level, ruleset) {
+  const levelIndex = clamp(Math.round(num(level, 1)), 1, 20) - 1;
+  const edition = String(ruleset) === '2024' ? '2024' : '2014';
+  const table = casterTable(className);
+  const proposal = {
+    className: String(className || ''),
+    level: levelIndex + 1,
+    ruleset: edition,
+    slots: Array.from({ length: 9 }, () => 0),
+    pact: 0,
+  };
+  if (table === 'pact') {
+    proposal.pact = PACT_SLOT_COUNTS[levelIndex];
+    return proposal;
+  }
+  if (!table) return proposal;
+  const rows = table === 'half' && edition === '2024' ? SLOT_TABLES.half2024 : SLOT_TABLES[table];
+  (rows[levelIndex] || []).forEach((count, index) => {
+    proposal.slots[index] = count;
+  });
+  return proposal;
+}
+
+/** "4 / 3 / 2" for either the sheet's slot objects or a proposal's numbers. */
+function slotSummary(slots) {
+  const totals = (slots || []).map((slot) => Math.max(0, num(isObject(slot) ? slot.total : slot)));
+  while (totals.length && !totals[totals.length - 1]) totals.pop();
+  return totals.join(' / ');
+}
+
+/**
+ * Write a class's slot proposal without overwriting a total the reader changed.
+ * `spellcasting.proposed` records what the app last wrote, so "edited" means "no
+ * longer matches what we put there", not "differs from the class table". A hand
+ * set total on an older sheet therefore survives, and clearing one to 0 lets the
+ * table fill it again.
+ */
+function applySlotProposal(sheet, proposal) {
+  const casting = sheet.spellcasting;
+  const last = isObject(casting.proposed) ? casting.proposed : null;
+  const lastSlots = Array.isArray(last && last.slots) ? last.slots : [];
+  const kept = [];
+
+  casting.slots = Array.from({ length: 9 }, (_, index) => {
+    const slot = isObject(casting.slots[index]) ? casting.slots[index] : { total: 0, used: 0 };
+    const total = Math.max(0, num(slot.total));
+    const untouched = total === 0 || total === num(lastSlots[index]);
+    const next = untouched ? proposal.slots[index] : total;
+    if (!untouched && next !== proposal.slots[index]) kept.push(index + 1);
+    return { total: next, used: clamp(num(slot.used), 0, next) };
+  });
+
+  const pact = isObject(casting.pact) ? casting.pact : { total: 0, used: 0 };
+  const pactTotal = Math.max(0, num(pact.total));
+  const pactUntouched = pactTotal === 0 || pactTotal === num(last && last.pact);
+  const nextPact = pactUntouched ? proposal.pact : pactTotal;
+  casting.pact = { total: nextPact, used: clamp(num(pact.used), 0, nextPact) };
+
+  casting.proposed = {
+    className: proposal.className,
+    level: proposal.level,
+    ruleset: proposal.ruleset,
+    slots: proposal.slots.slice(),
+    pact: proposal.pact,
+  };
+
+  return { kept, pactKept: !pactUntouched && nextPact !== proposal.pact };
+}
+
 const CLASS_BUILD = {
   Barbarian: { die: 'd12', saves: ['str', 'con'], choose: 2, skills: ['animal-handling', 'athletics', 'intimidation', 'nature', 'perception', 'survival'] },
   Bard: { die: 'd8', saves: ['dex', 'cha'], choose: 3, spellAbility: 'cha', skills: SKILLS.map((skill) => skill.key) },
@@ -3405,6 +3532,7 @@ function builderReviewStep(draft) {
   const scores = draft.abilities.scores;
   const hp = builderMaxHp(info.die, abilityMod(scores.con), draft.level);
   const ac = armorClassFor(draft.armor, abilityMod(scores.dex));
+  const slot = slotProposal(draft.className, draft.level, draft.ruleset);
   const skills = SKILLS.filter((skill) => draft.skills[skill.key]).map((skill) => skill.label);
   const features = draft.features.filter((entry) => entry.on);
   const row = (label, value) => `<div class="builder-summary-row"><span>${label}</span><strong>${value}</strong></div>`;
@@ -3423,8 +3551,10 @@ function builderReviewStep(draft) {
       ${row('Attacks', draft.attacks.length ? esc(draft.attacks.map((attack) => `${attack.name} ${fmt(attackTotal(attack))}`).join(' · ')) : '—')}
       ${row('Features', String(features.length))}
       ${row('Spells', String(draft.spells.length))}
+      ${row('Spell slots', esc(slotSummary(slot.slots) || '—'))}
+      ${row('Pact Magic', esc(slot.pact ? `${slot.pact} slots` : '—'))}
     </div>
-    <p class="hint">Hit points are the full hit die at level 1 and the average after that. Spell slots are not computed — the SRD data has no class progression tables — so set them on the sheet. Creating replaces the current sheet, which is kept under History.</p>`;
+    <p class="hint">Hit points are the full hit die at level 1 and the average after that. Spell slots and Pact Magic are filled from the class table for this class, level and edition. Creating replaces the current sheet, which is kept under History.</p>`;
 }
 
 /* ----------------------------- render ----------------------------- */
@@ -3702,6 +3832,8 @@ function applyBuilder() {
   sheet.attacks = draft.attacks.map((attack) => ({ ...attack }));
   sheet.inventory = draft.inventory.map((item) => ({ ...item }));
   sheet.spellcasting.ability = info.spellAbility || 'int';
+  // A new character has no hand-set slots, so the class table fills them.
+  applySlotProposal(sheet, slotProposal(sheet.meta.className, sheet.meta.level, sheet.meta.ruleset));
   sheet.spellcasting.spells = draft.spells.map((spell) => ({ ...spell }));
   sheet.features = draft.features.filter((entry) => entry.on).map((entry) => ({
     id: uid(),
@@ -4009,6 +4141,10 @@ function renderLevelUp() {
   const hasAsi = features.some((feature) => /ability score improvement/i.test(feature.name));
   const diceNow = num(state.combat.hitDiceTotal);
   const diceNext = hitDiceForLevel(to);
+  const slotsNow = slotSummary(state.spellcasting.slots);
+  const proposal = slotProposal(state.meta.className, to, rulesetKey());
+  const slotsNext = slotSummary(proposal.slots);
+  const pactNow = num((state.spellcasting.pact || {}).total);
 
   levelOverlay.innerHTML = `
     <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
@@ -4023,6 +4159,8 @@ function renderLevelUp() {
         <ul class="levelup-changes">
           ${before !== after ? `<li><span>Proficiency bonus</span><strong>${fmt(before)} → ${fmt(after)}</strong></li>` : ''}
           <li><span>Hit dice</span><strong>${diceNow} → ${diceNext}</strong></li>
+          ${slotsNext ? `<li><span>Spell slots</span><strong>${esc(slotsNow || '—')} → ${esc(slotsNext)}</strong></li>` : ''}
+          ${proposal.pact ? `<li><span>Pact Magic</span><strong>${pactNow || '—'} → ${num(proposal.pact)}</strong></li>` : ''}
         </ul>
         ${diceNow === from ? '' : `<p class="hint levelup-fix">This sheet had ${diceNow} Hit ${diceNow === 1 ? 'Die' : 'Dice'} at level ${from}; levelling sets the total to your level, ${diceNext}.</p>`}
         <label class="levelup-hp">
@@ -4132,6 +4270,8 @@ function applyLevelUp() {
   // Hit Dice track character level, so a sheet that drifted is repaired here.
   state.combat.hitDiceTotal = hitDiceForLevel(to);
   state.combat.hitDiceUsed = clamp(num(state.combat.hitDiceUsed), 0, state.combat.hitDiceTotal);
+  // Slots follow the class table; a total the reader edited is left alone.
+  applySlotProposal(state, slotProposal(state.meta.className, to, rulesetKey()));
   picked.forEach((feature) => {
     state.features.push({
       id: uid(),
@@ -4142,7 +4282,12 @@ function applyLevelUp() {
   });
   commit();
   closeLevelUp();
-  toast(`Level ${to}`, [`+${hp} HP`, picked.length ? `${picked.length} feature${picked.length === 1 ? '' : 's'} added` : ''].filter(Boolean).join(' · '));
+  const slots = slotSummary(state.spellcasting.slots);
+  toast(`Level ${to}`, [
+    `+${hp} HP`,
+    slots ? `slots ${slots}` : '',
+    picked.length ? `${picked.length} feature${picked.length === 1 ? '' : 's'} added` : '',
+  ].filter(Boolean).join(' · '));
 }
 
 levelOverlay.addEventListener('click', (event) => {

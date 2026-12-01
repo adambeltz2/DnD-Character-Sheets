@@ -54,6 +54,7 @@ Then open http://localhost:8000.
 - **Long rest** fills back every feature counter that recharges on a short or long rest, and clears the Pact Magic row alongside the spell slots.
 - **Feature uses** are opt-in. **uses** beside a feature's name adds a `used / max` counter and a menu for when it returns — short rest, long rest or never. **+** marks a use spent, **−** hands one back, and a feature with no counter behaves exactly as it did before.
 - **Pact Magic** has its own row under the spell slots — **+ Pact Magic slots** when there are none — with its own pips, because a Warlock's slots return on a short rest rather than a long one.
+- **Spell slots follow the class table.** Building a character or levelling up proposes the slots and Pact Magic its class, level and edition grant, and the level-up dialog shows the change before you apply it. A total you have edited is never overwritten — the sheet remembers what it last wrote, so anything that differs is treated as yours. Clear a total to 0 to let the table fill it again. Paladins and Rangers cast from level 1 in 2024 and from level 2 in 2014.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
 - **Build character** beside **Level up** is a five-step SRD wizard — class, level, alignment, abilities, skills, kit and review — that writes a playable sheet in one go. See [Building a whole character](#building-a-whole-character).
 - **Magic weapons** are a first-class field: a +1 sword is `magic 1` on its attack row, and its attack and damage rolls include it. See [Homebrew and magic items](#homebrew-and-magic-items).
@@ -63,7 +64,7 @@ Then open http://localhost:8000.
 - **Species** is a picker, from the SRD's own list for the current edition — nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc) — plus the species in your homebrew library. **Other…** names a species, and a value the list doesn't know — an older import, or a species from the other edition — is kept as an option rather than dropped. A homebrew species' listed skills are marked proficient when it is chosen.
 - **Subclass** is a picker of the homebrew subclasses for the class on the sheet (a subclass with no class is offered to every class). **— none —** clears it, **Other…** takes a free-text subclass, and a value the list doesn't know is kept as an option rather than dropped. A homebrew species or subclass shows its description under the identity block once chosen, and a subclass's listed skills join the Skills card too.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.11.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
+- The footer shows the app version (`v1.12.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -77,7 +78,7 @@ Then open http://localhost:8000.
 4. **Kit** — SRD and homebrew weapons (each with a magic-bonus box), armour and shields with a live AC, gear, the class's spells filtered by level, and every class feature at or below your level, ticked by default. Homebrew rows carry a **Homebrew** note so they are easy to tell apart. Weapons you have added are rebuilt from the class, level and scores the draft has when you next see them, so going back to change a level or a score updates their attack bonus and damage instead of leaving the old numbers behind.
 5. **Review** — the whole character at a glance: species, subclass, alignment, scores, HP, AC, saves, skills, attacks with their totals, features and spells. **Create character** confirms first, takes a restore point, and replaces the sheet; the previous one stays under History.
 
-What the wizard deliberately leaves out: the bundled data holds no racial traits, backgrounds or subclass data, so the species name comes from the SRD list and its traits from the homebrew description, subclasses come from your homebrew library, and subclass features appear in the ticked list for you to untick. Spell slots are not computed — the same reason level-up doesn't compute them — and are set on the Spellcasting card.
+What the wizard deliberately leaves out: the bundled data holds no racial traits, backgrounds or subclass data, so the species name comes from the SRD list and its traits from the homebrew description, subclasses come from your homebrew library, and subclass features appear in the ticked list for you to untick. Spell slots and Pact Magic are not left out: they are filled from the class table for the chosen class, level and edition, and **Review** shows the totals before you create the character.
 
 ## Homebrew and magic items
 
@@ -154,7 +155,7 @@ Both editions use the same point-buy table and standard array, so the builder do
 
 At level 20 the button reads **Level 20 · maximum** and does nothing.
 
-What it deliberately doesn't do: **spell slots and spells known aren't computed.** The bundled SRD data has spells and class features, but not the per-class progression tables, and inventing them would be worse than leaving them to you — set slots on the Spellcasting card. Multiclassing is out of scope: one class, one level.
+What it deliberately doesn't do: **spells known and prepared counts aren't computed.** Spell slots and Pact Magic are: both editions' class tables are bundled, so the dialog shows the new totals and applying writes them, leaving any total you have edited alone. Multiclassing is out of scope: one class, one level.
 
 ## CSV export and import
 
