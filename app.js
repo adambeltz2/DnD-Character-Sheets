@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.10.1';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -2010,11 +2010,17 @@ function exhaustionPenalty(level, ruleset) {
   return -2 * levels || 0;
 }
 
-/* 2014: disadvantage on ability checks from level 1, on saves from level 3. */
+/* 2014: disadvantage on ability checks from level 1, on attacks and saves from level 3. */
 function exhaustionDisadvantage(level, ruleset, kind) {
   const levels = clamp(num(level), 0, 6);
   if (ruleset === '2024') return false;
+  if (kind === 'attack') return levels >= 3;
   return kind === 'save' ? levels >= 3 : levels >= 1;
+}
+
+/** A d20 modifier as it would be rolled: 2024 exhaustion is −2 per level on every test. */
+function d20Modifier(base) {
+  return Math.round(num(base)) + exhaustionPenalty(state.combat.exhaustion, rulesetKey());
 }
 
 /* Advantage and disadvantage cancel out; either one alone stands. */
@@ -2035,10 +2041,10 @@ function pickKept(dice, mode) {
 /**
  * Roll one d20 against a modifier and pin the result on screen.
  * The card stays until dismissed, so it can be read out at the table.
- * `kind` is 'check' or 'save', which 2014 exhaustion treats differently.
+ * `kind` is 'check', 'save' or 'attack', which 2014 exhaustion treats differently.
  */
 function rollCheck(label, modifier, focusKey, opts = {}) {
-  const kind = opts.kind === 'save' ? 'save' : 'check';
+  const kind = ['save', 'attack'].includes(opts.kind) ? opts.kind : 'check';
   const ruleset = rulesetKey();
   const level = state.combat.exhaustion;
   const base = Math.round(num(modifier));
@@ -2090,14 +2096,17 @@ function rollSave(key, opts) {
   rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`, { ...opts, kind: 'save' });
 }
 
+/* Initiative is a Dexterity check, so it takes exhaustion like any other. */
 function rollInitiative() {
-  addRoll('Initiative', `1d20${fmt(abilityMod(state.abilities.dex))}`);
+  rollCheck('Initiative', abilityMod(state.abilities.dex), null, { kind: 'check' });
 }
 
+/* Attacks keep their own modifier rather than the Checks toggle, but exhaustion
+   still applies: 2024 takes −2 per level, 2014 adds disadvantage at level 3. */
 function rollAttack(id) {
   const attack = state.attacks.find((item) => item.id === id);
   if (!attack) return;
-  addRoll(`${attack.name || 'Attack'} attack`, `1d20${fmt(attackTotal(attack))}`);
+  rollCheck(`${attack.name || 'Attack'} attack`, attackTotal(attack), null, { kind: 'attack', mode: 'normal' });
 }
 
 function rollDamage(id) {
@@ -4425,7 +4434,7 @@ function renderCombat(pb) {
   const temp = num(combat.tempHp);
   const pct = max > 0 ? clamp((cur / max) * 100, 0, 100) : 0;
   const hpClass = pct <= 25 ? 'critical' : pct <= 50 ? 'low' : '';
-  const initiative = abilityMod(state.abilities.dex);
+  const initiative = d20Modifier(abilityMod(state.abilities.dex));
 
   return `
     <section class="card" aria-label="Combat">
@@ -4529,7 +4538,7 @@ function renderAttacks() {
           <input type="text" class="damage-input" data-list="attacks" data-id="${attack.id}" data-field="damage"
             data-focus-key="attack-${attack.id}-damage" value="${esc(attack.damage)}" placeholder="1d8+2 slashing" aria-label="Damage">
           <div class="row-actions">
-            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack (${fmt(attackTotal(attack))})">d20 ${fmt(attackTotal(attack))}</button>
+            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack (${fmt(d20Modifier(attackTotal(attack)))})">d20 ${fmt(d20Modifier(attackTotal(attack)))}</button>
             <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}" title="Roll damage">dmg</button>
             <button type="button" class="icon-btn" data-action="remove-row" data-list="attacks" data-id="${attack.id}" aria-label="Remove attack">×</button>
           </div>
@@ -4737,7 +4746,7 @@ function view() {
   `;
 }
 
-/** The pinned result of the last skill/save roll. */
+/** The pinned result of the last skill, save, attack or initiative roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
   const { label, dice, kept, base, penalty, total, mode, note } = lastRoll;

@@ -78,7 +78,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES'];
 const functions = [
   'skillBonus', 'normalize',
-  'exhaustionPenalty', 'exhaustionDisadvantage', 'resolveRollMode', 'pickKept',
+  'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
@@ -96,7 +96,7 @@ const code = [
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
   '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
-  '  exhaustionPenalty, exhaustionDisadvantage, resolveRollMode, pickKept,',
+  '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
@@ -245,6 +245,23 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
   eq('2014 level 3 saves have disadvantage', api.exhaustionDisadvantage(3, '2014', 'save'), true);
   eq('2014 level 0 has no disadvantage', api.exhaustionDisadvantage(0, '2014', 'check'), false);
   eq('2024 never uses exhaustion disadvantage', api.exhaustionDisadvantage(4, '2024', 'check'), false);
+
+  // A d20 test is a check, a save or an attack roll. 2014 reaches attacks at level 3.
+  eq('2014 exhaustion 1 leaves attacks alone', api.exhaustionDisadvantage(1, '2014', 'attack'), false);
+  eq('2014 exhaustion 2 leaves attacks alone', api.exhaustionDisadvantage(2, '2014', 'attack'), false);
+  eq('2014 exhaustion 3 gives attacks disadvantage', api.exhaustionDisadvantage(3, '2014', 'attack'), true);
+  eq('2024 never uses attack disadvantage', api.exhaustionDisadvantage(5, '2024', 'attack'), false);
+
+  // Initiative is a Dexterity check, so 2014 exhaustion 1 already costs it.
+  eq('2014 exhaustion 1 gives initiative disadvantage', api.exhaustionDisadvantage(1, '2014', 'check'), true);
+
+  api.setState({ combat: { exhaustion: 3 }, meta: { ruleset: '2024', level: 5 } });
+  eq('2024 exhaustion 3 takes 6 off an attack bonus of +5', api.d20Modifier(5), -1);
+  eq('2024 exhaustion 3 takes 6 off initiative of +2', api.d20Modifier(2), -4);
+  eq('2024 exhaustion does not stack twice on a negative bonus', api.d20Modifier(-1), -7);
+  api.setState({ combat: { exhaustion: 3 }, meta: { ruleset: '2014', level: 5 } });
+  eq('2014 exhaustion leaves the attack bonus alone', api.d20Modifier(5), 5);
+  api.setState({ combat: { exhaustion: 0 }, meta: { level: 1 } });
 
   // Advantage and disadvantage cancel.
   eq('advantage and disadvantage cancel', api.resolveRollMode(true, true), 'normal');
