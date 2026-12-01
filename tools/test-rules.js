@@ -81,6 +81,7 @@ const functions = [
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
+  'featureUsesShort', 'shortRest',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
@@ -99,6 +100,7 @@ const code = [
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
+  '  featureUsesShort, shortRest,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
@@ -428,6 +430,67 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('level 0 cannot go below one hit die', api.hitDiceForLevel(0), 1);
   eq('level 99 is clamped to 20 hit dice', api.hitDiceForLevel(99), 20);
   eq('a missing level still needs one hit die', api.hitDiceForLevel(undefined), 1);
+
+  // A short rest spends Hit Dice, heals, and recharges short-rest features and Pact slots.
+  const restSheet = () => ({
+    abilities: { con: 14 },
+    combat: { maxHp: 30, curHp: 10, hitDie: 'd10', hitDiceTotal: 5, hitDiceUsed: 1 },
+    features: [
+      { name: 'Second Wind', uses: { max: 2, used: 2, recharge: 'short' } },
+      { name: 'Rage', uses: { max: 3, used: 1, recharge: 'long' } },
+      { name: 'Darkvision' },
+    ],
+    spellcasting: { slots: [], pact: { total: 2, used: 2 } },
+  });
+
+  const spentSheet = restSheet();
+  const rested = api.shortRest(spentSheet, 2, (faces) => faces);
+  eq('two dice are spent', rested.spent, 2);
+  eq('each die rolled its maximum', rested.dice.join(','), '10,10');
+  eq('the spend is recorded on the sheet', spentSheet.combat.hitDiceUsed, 3);
+  eq('healing stops at max HP', spentSheet.combat.curHp, 30);
+  eq('the summary reports the hit points actually gained', rested.healed, 20);
+  eq('no Hit Dice, no Hit Dice spend',
+    [api.shortRest(restSheet(), 0).spent, api.shortRest(restSheet(), 0).healed].join(','), '0,0');
+
+  eq('short-rest features recharge', spentSheet.features[0].uses.used, 0);
+  eq('long-rest features wait', spentSheet.features[1].uses.used, 1);
+  eq('recharged features are named', rested.recharged.join(','), 'Second Wind');
+  eq('Pact slots come back on a short rest',
+    [spentSheet.spellcasting.pact.used, rested.pactRestored].join(','), '0,2');
+
+  const capped = restSheet();
+  capped.combat.hitDiceUsed = 4;
+  eq('a rest cannot spend dice it does not have', api.shortRest(capped, 9, () => 1).spent, 1);
+
+  const frail = restSheet();
+  frail.abilities.con = 4; // CON 4 is a −3 modifier.
+  const lowCon = api.shortRest(frail, 1, () => 1);
+  eq('a Hit Die never heals less than 1', [lowCon.healed, frail.combat.curHp].join(','), '1,11');
+
+  eq('a feature with no counter is not a short-rest feature', api.featureUsesShort({ name: 'Darkvision' }), false);
+  eq('a long-rest counter is not one', api.featureUsesShort({ uses: { max: 1, used: 0, recharge: 'long' } }), false);
+  eq('a short-rest counter is', api.featureUsesShort({ uses: { max: 1, used: 0, recharge: 'short' } }), true);
+  eq('an empty counter is not one', api.featureUsesShort({ uses: { max: 0, used: 0, recharge: 'short' } }), false);
+
+  eq('a zero maximum drops the counter', 'uses' in normalized((s) => {
+    s.features.push({ name: 'X', uses: { max: 0, used: 2, recharge: 'short' } });
+  }).features[0], false);
+  eq('uses spent clamp to the maximum', normalized((s) => {
+    s.features.push({ name: 'X', uses: { max: 2, used: 9, recharge: 'short' } });
+  }).features[0].uses.used, 2);
+  eq('an unknown recharge falls back to long rest', normalized((s) => {
+    s.features.push({ name: 'X', uses: { max: 2, used: 0, recharge: 'sometimes' } });
+  }).features[0].uses.recharge, 'long');
+  eq('a feature without uses keeps none', 'uses' in normalized((s) => {
+    s.features.push({ name: 'X' });
+  }).features[0], false);
+  eq('Pact slots clamp to their total', normalized((s) => {
+    s.spellcasting.pact = { total: 2, used: 5 };
+  }).spellcasting.pact.used, 2);
+  eq('a missing Pact block becomes empty', JSON.stringify(normalized((s) => {
+    delete s.spellcasting.pact;
+  }).spellcasting.pact), JSON.stringify({ total: 0, used: 0 }));
 
   eq('name keys ignore case', api.featureNameKey('Action Surge'), api.featureNameKey('action surge'));
   eq('name keys ignore extra spaces', api.featureNameKey('Action  Surge '), 'action surge');

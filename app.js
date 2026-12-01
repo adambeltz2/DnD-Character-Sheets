@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.10.1';
+const APP_VERSION = '1.11.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -171,6 +171,8 @@ function defaultState() {
     spellcasting: {
       ability: 'int',
       slots: emptySlots(),
+      // Pact Magic is its own pool because a short rest refills it.
+      pact: { total: 0, used: 0 },
       spells: [],
     },
     inventory: [
@@ -184,6 +186,7 @@ function defaultState() {
         id: uid(),
         name: 'Second Wind',
         notes: 'Bonus action: regain 1d10 + fighter level hit points. Once per short or long rest.',
+        uses: { max: 1, used: 0, recharge: 'short' },
       },
     ],
     notes: '',
@@ -247,12 +250,35 @@ function normalize(sheet) {
   });
   if (!Array.isArray(sheet.inventory)) sheet.inventory = [];
   if (!Array.isArray(sheet.features)) sheet.features = [];
+  // Uses are opt-in: a feature with no counter stays exactly the row it was.
+  sheet.features.forEach((feature) => {
+    if (!feature || typeof feature !== 'object') return;
+    if (!isObject(feature.uses)) {
+      delete feature.uses;
+      return;
+    }
+    const max = clamp(Math.round(num(feature.uses.max)), 0, 99);
+    if (!max) {
+      delete feature.uses;
+      return;
+    }
+    const recharge = ['short', 'long', 'none'].includes(feature.uses.recharge)
+      ? feature.uses.recharge
+      : 'long';
+    feature.uses = { max, used: clamp(Math.round(num(feature.uses.used)), 0, max), recharge };
+  });
   if (!Array.isArray(sheet.spellcasting.spells)) sheet.spellcasting.spells = [];
   if (!Array.isArray(sheet.spellcasting.slots)) sheet.spellcasting.slots = [];
   sheet.spellcasting.slots = Array.from({ length: 9 }, (_, index) => {
     const slot = sheet.spellcasting.slots[index] || {};
     return { total: Math.max(0, num(slot.total)), used: Math.max(0, num(slot.used)) };
   });
+  const pact = isObject(sheet.spellcasting.pact) ? sheet.spellcasting.pact : {};
+  const pactTotal = clamp(Math.round(num(pact.total)), 0, 12);
+  sheet.spellcasting.pact = {
+    total: pactTotal,
+    used: clamp(Math.round(num(pact.used)), 0, pactTotal),
+  };
   sheet.spellcasting.spells = sheet.spellcasting.spells.map((spell) => ({
     ...spell,
     level: clamp(num(spell.level), 0, 9),
@@ -341,6 +367,9 @@ let rollMode = 'normal';
 let saveTimer = null;
 let toastTimer = null;
 let pendingFocus = null;
+/* The inline short-rest form: whether it is open, and how many dice it will spend. */
+let shortRestOpen = false;
+let shortRestDice = 0;
 
 const toastEl = document.createElement('div');
 toastEl.className = 'toast';
@@ -1863,16 +1892,18 @@ function handleField(target) {
   if (!path && (!item || !field)) return;
 
   const value = readValue(target);
-  const current = path ? getPath(state, path) : item[field];
+  const current = path ? getPath(state, path) : getPath(item, field);
   // Re-rendering the same value would erase in-progress input such as the
   // decimal point in "0.", which the browser reports as unchanged.
   if (current === value) return;
 
   if (path) setPath(state, path, value);
   else {
-    item[field] = value;
-    // Any edit turns an SRD copy into homebrew, so the accent is dropped.
-    if (item.srd && field !== 'prepared') delete item.srd;
+    // Row fields take dotted paths too, so a counter can edit uses.max.
+    setPath(item, field, value);
+    // Any edit turns an SRD copy into homebrew, so the accent is dropped —
+    // except marking a use spent, which does not change the feature itself.
+    if (item.srd && field !== 'prepared' && !field.startsWith('uses.')) delete item.srd;
   }
   commit();
   if (path === 'meta.ruleset') {
@@ -2177,6 +2208,107 @@ function clickSlotPip(level, index) {
   commit();
 }
 
+function clickPactPip(index) {
+  const pact = state.spellcasting.pact;
+  if (!isObject(pact)) return;
+  const used = num(pact.used);
+  pact.used = index < used ? index : index + 1;
+  pact.used = clamp(pact.used, 0, num(pact.total));
+  commit();
+}
+
+function addFeatureUses(id) {
+  const feature = state.features.find((item) => item.id === id);
+  if (!feature) return;
+  feature.uses = { max: 1, used: 0, recharge: 'short' };
+  commit();
+}
+
+function removeFeatureUses(id) {
+  const feature = state.features.find((item) => item.id === id);
+  if (!feature || !isObject(feature.uses)) return;
+  delete feature.uses;
+  commit();
+}
+
+/** The ± beside a counter marks a use spent or handed back. */
+function stepFeatureUse(id, delta) {
+  const feature = state.features.find((item) => item.id === id);
+  if (!feature || !isObject(feature.uses)) return;
+  feature.uses.used = clamp(num(feature.uses.used) + delta, 0, num(feature.uses.max));
+  commit();
+}
+
+/** A feature whose counter a short rest fills back up. */
+function featureUsesShort(feature) {
+  return isObject(feature.uses)
+    && num(feature.uses.max) > 0
+    && feature.uses.recharge === 'short';
+}
+
+/**
+ * Spend Hit Dice and recharge what a short rest gives back: features that come
+ * back on a short rest, and Pact Magic slots. It mutates the sheet it is handed
+ * and returns a summary, so the maths is testable without a browser. `rollDie`
+ * is injected for the same reason.
+ */
+function shortRest(sheet, diceCount, rollDie = (faces) => 1 + Math.floor(Math.random() * faces)) {
+  const combat = sheet.combat;
+  const available = Math.max(0, num(combat.hitDiceTotal) - num(combat.hitDiceUsed));
+  const spent = clamp(Math.round(num(diceCount)), 0, available);
+  const con = abilityMod(sheet.abilities.con);
+  const faces = hitDieFaces(combat.hitDie);
+  const dice = [];
+  let gained = 0;
+  for (let index = 0; index < spent; index += 1) {
+    const roll = clamp(Math.round(num(rollDie(faces), 1)), 1, faces);
+    // Each die heals its roll plus CON, never less than 1.
+    const heal = Math.max(1, roll + con);
+    dice.push(roll);
+    gained += heal;
+  }
+  const before = num(combat.curHp);
+  combat.hitDiceUsed = num(combat.hitDiceUsed) + spent;
+  combat.curHp = clamp(before + gained, 0, num(combat.maxHp));
+  const recharged = [];
+  (sheet.features || []).forEach((feature) => {
+    if (!featureUsesShort(feature)) return;
+    if (num(feature.uses.used) > 0) recharged.push(String(feature.name || 'Feature'));
+    feature.uses.used = 0;
+  });
+  const pact = sheet.spellcasting && sheet.spellcasting.pact;
+  const pactRestored = isObject(pact) ? Math.max(0, num(pact.used)) : 0;
+  if (pactRestored) pact.used = 0;
+  return { spent, dice, healed: combat.curHp - before, recharged, pactRestored };
+}
+
+/** The Short rest form's confirm step: apply its Hit Dice, then report. */
+function takeShortRest() {
+  const con = abilityMod(state.abilities.con);
+  const summary = shortRest(state, shortRestDice);
+  shortRestOpen = false;
+  shortRestDice = 0;
+  if (summary.spent) {
+    // One log line for the dice, so the roll is not only in a toast.
+    rolls.unshift({
+      id: uid(),
+      label: 'Hit Dice',
+      expr: `${summary.spent}${state.combat.hitDie}`,
+      total: summary.healed,
+      detail: summary.dice.map((roll) => `${roll}${fmt(con)}`).join(' · '),
+    });
+    rolls = rolls.slice(0, 8);
+  }
+  commit();
+  toast('Short rest complete', [
+    summary.spent
+      ? `${summary.spent} Hit ${summary.spent === 1 ? 'Die' : 'Dice'} spent, ${summary.healed} HP regained`
+      : 'No Hit Dice spent',
+    summary.recharged.length ? `recharged ${summary.recharged.join(', ')}` : '',
+    summary.pactRestored ? `${summary.pactRestored} Pact ${summary.pactRestored === 1 ? 'slot' : 'slots'} restored` : '',
+  ].filter(Boolean).join(' · '));
+}
+
 function longRest() {
   const combat = state.combat;
   const maxHp = num(combat.maxHp);
@@ -2192,6 +2324,11 @@ function longRest() {
   state.spellcasting.slots.forEach((slot) => {
     slot.used = 0;
   });
+  // A long rest also returns everything a short rest would.
+  state.features.forEach((feature) => {
+    if (isObject(feature.uses) && feature.uses.recharge !== 'none') feature.uses.used = 0;
+  });
+  if (isObject(state.spellcasting.pact)) state.spellcasting.pact.used = 0;
   commit();
   toast(
     'Long rest complete',
@@ -2264,7 +2401,10 @@ function homebrewUsedBySheet(sheet, entries) {
  */
 function sheetExportPayload(sheet, entries) {
   const used = homebrewUsedBySheet(sheet, entries).map(({ id, ...entry }) => entry);
-  return used.length ? { ...sheet, homebrew: used } : { ...sheet };
+  // The stamp is what makes a bug report answerable: which build wrote this file.
+  const payload = { ...sheet, appVersion: APP_VERSION };
+  if (used.length) payload.homebrew = used;
+  return payload;
 }
 
 /** Validates the carried block of an imported sheet; unknown shapes are ignored. */
@@ -2277,6 +2417,8 @@ function homebrewCarriedBySheet(payload) {
 function splitSheetPayload(payload) {
   const sheet = { ...payload };
   delete sheet.homebrew;
+  // The stamp describes the file, not the character; the next export rewrites it.
+  delete sheet.appVersion;
   return { sheet, carried: homebrewCarriedBySheet(payload) };
 }
 
@@ -4427,6 +4569,39 @@ function renderDice() {
     </section>`;
 }
 
+/** The inline short-rest form: how many Hit Dice to spend, and what comes back. */
+function renderShortRestPrompt() {
+  const combat = state.combat;
+  const available = Math.max(0, num(combat.hitDiceTotal) - num(combat.hitDiceUsed));
+  const spend = clamp(shortRestDice, 0, available);
+  const con = abilityMod(state.abilities.con);
+  const recharged = state.features.filter(featureUsesShort).map((feature) => feature.name || 'Feature');
+  const pact = isObject(state.spellcasting.pact) ? state.spellcasting.pact : { total: 0, used: 0 };
+  const pactUsed = clamp(num(pact.used), 0, num(pact.total));
+  const back = [
+    recharged.length ? `recharges ${recharged.join(', ')}` : '',
+    pactUsed ? `${pactUsed} Pact ${pactUsed === 1 ? 'slot' : 'slots'}` : '',
+  ].filter(Boolean);
+
+  return `
+      <div class="short-rest">
+        <div class="short-rest-head">
+          <span class="label">Hit Dice to spend</span>
+          <div class="stepper">
+            <button type="button" class="mini-btn" data-action="short-rest-dice" data-delta="-1" aria-label="One fewer Hit Die">−</button>
+            <span class="short-rest-count">${spend} / ${available}</span>
+            <button type="button" class="mini-btn" data-action="short-rest-dice" data-delta="1" aria-label="One more Hit Die">+</button>
+          </div>
+          <span class="hint">${esc(combat.hitDie)}${fmt(con)} each</span>
+        </div>
+        <p class="hint">${back.length ? `Also ${esc(back.join(' · '))}.` : 'No short-rest features or Pact slots to restore.'}</p>
+        <div class="short-rest-actions">
+          <button type="button" class="btn primary" data-action="short-rest-apply">Take short rest</button>
+          <button type="button" class="btn" data-action="short-rest-cancel">Cancel</button>
+        </div>
+      </div>`;
+}
+
 function renderCombat(pb) {
   const combat = state.combat;
   const cur = num(combat.curHp);
@@ -4507,8 +4682,10 @@ function renderCombat(pb) {
       </label>
 
       <div class="combat-rest">
+        <button type="button" class="btn" data-action="short-rest">Short rest</button>
         <button type="button" class="btn" data-action="long-rest">Long rest</button>
       </div>
+      ${shortRestOpen ? renderShortRestPrompt() : ''}
     </section>`;
 }
 
@@ -4549,6 +4726,9 @@ function renderAttacks() {
 function renderSpells() {
   const spell = spellStats();
   const casting = state.spellcasting;
+  const pactSource = isObject(casting.pact) ? casting.pact : { total: 0, used: 0 };
+  const pactTotal = clamp(Math.round(num(pactSource.total)), 0, 12);
+  const pact = { total: pactTotal, used: clamp(Math.round(num(pactSource.used)), 0, pactTotal) };
 
   return `
     <section class="card" aria-label="Spellcasting">
@@ -4587,6 +4767,21 @@ function renderSpells() {
               <span class="slot-used">${used}/${total}</span>
             </div>`;
         }).join('')}
+        ${pact.total > 0 ? `
+          <div class="slot-row pact-row">
+            <span class="slot-level">Pact</span>
+            <input class="slot-total" type="number" min="0" max="12"
+              data-path="spellcasting.pact.total" data-focus-key="pact.total"
+              value="${esc(pact.total)}" aria-label="Pact Magic slots total">
+            <div class="pips">${Array.from({ length: Math.min(pact.total, 12) }, (_, pipIndex) => `
+              <button type="button" class="pip ${pipIndex < pact.used ? 'filled' : ''}"
+                data-action="pact-pip" data-index="${pipIndex}"
+                aria-label="Pact slot ${pipIndex + 1}${pipIndex < pact.used ? ', spent' : ', available'}"
+                aria-pressed="${pipIndex < pact.used}"></button>`).join('')}</div>
+            <span class="slot-used">${pact.used}/${pact.total}</span>
+          </div>` : `
+          <button type="button" class="link-btn" data-action="pact-add"
+            title="Warlock Pact Magic slots, which return on a short rest">+ Pact Magic slots</button>`}
       </div>
 
       <div class="spell-list">
@@ -4665,16 +4860,39 @@ function renderFeatures() {
         </div>
       </div>
       <div class="feature-list">
-        ${state.features.length ? state.features.map((feature) => `
+        ${state.features.length ? state.features.map((feature) => {
+          // A counter is opt-in, so a feature without one renders as it always did.
+          const uses = isObject(feature.uses) ? feature.uses : null;
+          return `
           <div class="feature-row${feature.srd ? ' is-srd' : ''}">
             <div class="feature-head">
               <input type="text" data-list="features" data-id="${feature.id}" data-field="name"
                 data-focus-key="feature-${feature.id}-name" value="${esc(feature.name)}" placeholder="Feature name" aria-label="Feature name">
+              ${uses ? '' : `<button type="button" class="mini-btn" data-action="feature-uses-add" data-id="${feature.id}" title="Track uses or charges">uses</button>`}
               <button type="button" class="icon-btn" data-action="remove-row" data-list="features" data-id="${feature.id}" aria-label="Remove feature">×</button>
             </div>
+            ${uses ? `
+              <div class="feature-uses">
+                <span class="label">Uses</span>
+                <button type="button" class="mini-btn" data-action="feature-use" data-id="${feature.id}" data-delta="-1" aria-label="Give one use back">−</button>
+                <input type="number" min="0" max="99" data-list="features" data-id="${feature.id}" data-field="uses.used"
+                  data-focus-key="feature-${feature.id}-used" value="${esc(clamp(num(uses.used), 0, num(uses.max)))}" aria-label="Uses spent">
+                <span class="feature-uses-sep">/</span>
+                <input type="number" min="0" max="99" data-list="features" data-id="${feature.id}" data-field="uses.max"
+                  data-focus-key="feature-${feature.id}-max" value="${esc(clamp(num(uses.max), 0, 99))}" aria-label="Uses maximum">
+                <button type="button" class="mini-btn" data-action="feature-use" data-id="${feature.id}" data-delta="1" aria-label="Mark one use spent">+</button>
+                <select data-list="features" data-id="${feature.id}" data-field="uses.recharge"
+                  data-focus-key="feature-${feature.id}-recharge" aria-label="When uses return">
+                  <option value="short" ${uses.recharge === 'short' ? 'selected' : ''}>Short rest</option>
+                  <option value="long" ${uses.recharge === 'long' ? 'selected' : ''}>Long rest</option>
+                  <option value="none" ${uses.recharge === 'none' ? 'selected' : ''}>Never</option>
+                </select>
+                <button type="button" class="icon-btn" data-action="feature-uses-remove" data-id="${feature.id}" aria-label="Stop tracking uses">×</button>
+              </div>` : ''}
             <textarea rows="2" data-list="features" data-id="${feature.id}" data-field="notes"
               data-focus-key="feature-${feature.id}-notes" placeholder="How it works…" aria-label="Feature description">${esc(feature.notes)}</textarea>
-          </div>`).join('') : '<p class="empty">No features recorded.</p>'}
+          </div>`;
+        }).join('') : '<p class="empty">No features recorded.</p>'}
       </div>
     </section>`;
 }
@@ -4897,6 +5115,40 @@ app.addEventListener('click', (event) => {
       break;
     case 'long-rest':
       longRest();
+      break;
+    case 'short-rest':
+      shortRestOpen = !shortRestOpen;
+      shortRestDice = 0;
+      render();
+      break;
+    case 'short-rest-dice':
+      shortRestDice = Math.max(0, shortRestDice + num(trigger.dataset.delta));
+      render();
+      break;
+    case 'short-rest-apply':
+      takeShortRest();
+      break;
+    case 'short-rest-cancel':
+      shortRestOpen = false;
+      shortRestDice = 0;
+      render();
+      break;
+    case 'pact-pip':
+      clickPactPip(num(index));
+      break;
+    case 'pact-add':
+      state.spellcasting.pact.total = Math.max(1, num(state.spellcasting.pact.total));
+      state.spellcasting.pact.used = 0;
+      commit();
+      break;
+    case 'feature-uses-add':
+      addFeatureUses(id);
+      break;
+    case 'feature-uses-remove':
+      removeFeatureUses(id);
+      break;
+    case 'feature-use':
+      stepFeatureUse(id, num(trigger.dataset.delta));
       break;
     case 'clear-rolls':
       rolls = [];

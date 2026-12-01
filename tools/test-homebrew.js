@@ -85,6 +85,7 @@ function functionDeclaration(name) {
 
 const constants = [
   'num', 'clamp', 'uid', 'isObject', 'COINS', 'SKILLS', 'HOMEBREW_LIMIT', 'HOMEBREW_CSV_COLUMNS',
+  'APP_VERSION',
   'HOMEBREW_TYPES', 'HOMEBREW_TYPE_ALIASES', 'HOMEBREW_CSV_KEYS',
 ];
 const functions = [
@@ -471,10 +472,12 @@ const PACK = {
     ['Cutlass', 'Dented Plate', 'Ember Lash', 'Harbour Warden', 'Saltborn', 'Steel Resolve']);
   ok('no library ids travel', payload.homebrew.every((entry) => entry.id === undefined));
   eq('payload keeps the sheet', payload.meta.name, 'Salt');
+  eq('the file is stamped with the build that wrote it', payload.appVersion, api.APP_VERSION);
   eq('unused homebrew stays home', payload.homebrew.some((entry) => entry.name === 'Potion of Vigor'), false);
 
   const split = api.splitSheetPayload(JSON.parse(JSON.stringify(payload)));
   eq('split removes the carried block', Object.prototype.hasOwnProperty.call(split.sheet, 'homebrew'), false);
+  eq('the version stamp stays out of the sheet', Object.prototype.hasOwnProperty.call(split.sheet, 'appVersion'), false);
   eq('split validates the block', split.carried.entries.length, 6);
   eq('split problems', split.carried.problems, []);
   eq('carried text arrives intact', split.carried.entries.find((entry) => entry.name === 'Cutlass').desc,

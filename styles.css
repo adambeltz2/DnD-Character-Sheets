@@ -659,7 +659,20 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   font-variant-numeric: tabular-nums;
 }
 
-.combat-rest { display: flex; justify-content: flex-end; margin-top: 14px; }
+.combat-rest { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+.short-rest {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.035);
+}
+.short-rest-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.short-rest-head .label { margin: 0; }
+.short-rest-count { min-width: 46px; text-align: center; font-size: 13px; font-weight: 600; }
+.short-rest .hint { margin: 8px 0 0; }
+.short-rest-actions { display: flex; gap: 8px; margin-top: 10px; }
 
 .field-block { display: block; margin-top: 14px; }
 
@@ -824,6 +837,20 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .feature-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .feature-head input { font-weight: 600; }
 .feature-row textarea { background: #ffffff; }
+
+.feature-uses {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.feature-uses .label { margin: 0; }
+.feature-uses input[type="number"] { width: 48px; padding: 5px 6px; text-align: center; font-size: 13px; }
+.feature-uses select { padding: 5px 6px; font-size: 12.5px; }
+.feature-uses-sep { color: var(--muted); font-size: 12px; }
+
+.pact-row { margin-top: 2px; }
 
 .notes-area { min-height: 150px; }
 
