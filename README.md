@@ -43,7 +43,7 @@ Then open http://localhost:8000.
 - **Export JSON** / **Import** move the whole sheet between browsers, and are the only thing that survives clearing site data. An export also carries the homebrew entries the sheet's rows point at, so a character moved elsewhere keeps their spell, weapon, armour, item and feature text. Exports are named `<character>-sheet-YYYY-MM-DD.json` so a new backup never overwrites an older one. Import asks before replacing the current sheet, keeps a restore point under **History**, and refuses files that are not a sheet.
 - **History** / **Undo** keeps the last 20 checkpoints; a checkpoint is taken before New sheet or an import, after 20 seconds idle, and every 60 seconds of editing.
 - The identity block carries a **Campaign** field, saved, exported and printed with the rest of the sheet.
-- **Export CSV** writes inventory, attacks and spells as one spreadsheet file; edit it and hand it back with **Import**, which accepts either format. See [CSV export and import](#csv-export-and-import).
+- **Export CSV** writes inventory, attacks, spells, tools and languages as one spreadsheet file; edit it and hand it back with **Import**, which accepts either format. See [CSV export and import](#csv-export-and-import).
 - **Print** renders the sheet for paper: white background, no buttons or dice tray, ruled input lines, two balanced columns, and the SRD credit kept in the footer. It flows onto as many pages as the sheet needs — three for a typical filled character on A4 or Letter. Ctrl/Cmd+P works too. The screen sheet is the same plain black on white as the paper one — no colour anywhere, so what you see is what prints and nothing depends on a colour cue.
 - **5e / 5.5e** switches the ruleset: dataset, weapon mastery, exhaustion (−2 per level in 2024), and long-rest Hit Dice.
 - Sheets are clamped to legal ranges on load and import — level 1–20, ability scores 1–30, skill ranks 0–2 — so a hand-edited or older backup can't produce triple proficiency or a +15 modifier.
@@ -64,10 +64,10 @@ Then open http://localhost:8000.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
 - **Species** is a picker, from the SRD's own list for the current edition — nine races in 5.1, or the nine species 5.2.1 names in their place (Goliath and Orc instead of Half-Elf and Half-Orc) — plus the species in your homebrew library. **Other…** names a species, and a value the list doesn't know — an older import, or a species from the other edition — is kept as an option rather than dropped. A homebrew species' listed skills are marked proficient when it is chosen.
 - **Subclass** is a picker of the homebrew subclasses for the class on the sheet (a subclass with no class is offered to every class). **— none —** clears it, **Other…** takes a free-text subclass, and a value the list doesn't know is kept as an option rather than dropped. A homebrew species or subclass shows its description under the identity block once chosen, and a subclass's listed skills join the Skills card too.
-- **Background** is a picker of the backgrounds the SRD carries for the chosen edition — Acolyte in 5.1; Acolyte, Criminal, Sage and Soldier in 5.2.1 — and keeps any value an older sheet carried as an option rather than renaming it. Choosing one marks its two skills proficient and adds its tool proficiency; the note under the identity block names any language it leaves you to choose. **— none —** clears it, **Other…** takes a free-text background.
+- **Background** is a picker of the backgrounds the SRD carries for the chosen edition — Acolyte in 5.1; Acolyte, Criminal, Sage and Soldier in 5.2.1 — and keeps any value an older sheet carried as an option rather than renaming it. Choosing one marks its two skills proficient and adds its tool proficiency; the note under the identity block names any language it leaves you to choose. **— none —** clears it, **Other…** takes a free-text background. A new sheet starts with **— none —**, so no background is named until you pick one the chosen edition carries.
 - **Tools & Languages** sit under Skills as two editable lists. A background's tool arrives already recorded; type over a name, add another, or remove one. A tool or language the background added is removed when you switch background, but one you added or renamed yourself is never taken away. Languages have no proficiency ranks — knowing one is the whole mark.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.14.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
+- The footer shows the app version (`v1.15.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -164,15 +164,17 @@ What it deliberately doesn't do: **spells known and prepared counts aren't compu
 
 ## CSV export and import
 
-**Export CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the three lists apart. It opens as a single sheet with the same column order every time, and the same file comes back in through **Import**:
+**Export CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the five lists apart. It opens as a single sheet with the same column order every time, and the same file comes back in through **Import**:
 
 ```csv
 Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Magic,Damage
-Inventory,Explorer’s pack,1,59,59,,,,
-Inventory,"Rope, 50 ft",2,10.4,20.8,,,,
-Attack,Eldritch Blast,,,,,,'+7,1d10+4 force
-Spell,Hex,,,,1,Yes,,
-Spell,Eldritch Blast,,,,0,No,,
+Inventory,Explorer’s pack,1,59,59,,,,,
+Inventory,"Rope, 50 ft",2,10.4,20.8,,,,,
+Attack,Eldritch Blast,,,,,,'+7,,1d10+4 force
+Spell,Hex,,,,1,Yes,,,
+Spell,Eldritch Blast,,,,0,No,,,
+Tool,Thieves’ tools,,,,,,,,
+Language,Elvish,,,,,,,,
 ```
 
 - `Total (lb)` is `Qty` × `Weight (lb)`, rounded to two decimals, matching the carried-weight maths on the sheet. `SUM` it for a total load.
@@ -190,12 +192,13 @@ Spell,Eldritch Blast,,,,0,No,,
 - Renaming a row in the spreadsheet adds a new entry instead of renaming; the old one stays, and you can remove it on the sheet.
 - Blank numbers keep the value already on the sheet — type `0` to mean zero. Blank `Attack Bonus` / `Damage` cells clear those fields, since "no bonus" is meaningful; a blank `Magic` cell keeps the existing magic bonus.
 - `Magic` is the weapon's magic bonus (1 for a +1 sword), so a spreadsheet edit does not lose it.
-- `Type` understands `Inventory`, `Attack` and `Spell` in any casing (and `Item` / `Items` / `Attacks` / `Spells`); any other type is skipped and counted in the result.
+- `Type` understands `Inventory`, `Attack`, `Spell`, `Tool` and `Language` in any casing (and `Item` / `Items` / `Attacks` / `Spells` / `Tools` / `Languages`); any other type is skipped and counted in the result.
+- A `Tool` or `Language` row uses `Name` alone — the other columns are ignored — because those two lists hold a name and nothing else. A name already on the sheet is matched ignoring case, so a row can fix its spelling without adding a duplicate; names the file leaves out stay on the sheet.
 - Column order does not matter and extra columns are ignored, so adding your own notes column in the spreadsheet is fine.
 - The `'` formula guard is stripped on the way back in, so `'+7` imports as `+7`.
 - Import asks first with the counts — "4 matching rows updated, 2 added" — and keeps a restore point under **History**.
 
-CSV carries the three tables only. Abilities, skills, saves, hit points, features, currency and notes live in the JSON backup, so use **Export JSON** for a full copy and CSV for bulk editing of gear, attacks and spells.
+CSV carries the five lists only — inventory, attacks, spells, tools and languages. Abilities, skills, saves, hit points, features, currency and notes live in the JSON backup, so use **Export JSON** for a full copy and CSV for bulk editing of gear, attacks, spells and proficiencies.
 
 ## The SRD data
 

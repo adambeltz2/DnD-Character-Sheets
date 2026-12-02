@@ -315,6 +315,36 @@ const roundTrip = (sheet, bom = false) => {
   eq('blank line dropped', rows.length, 3);
 }
 
+/* 13. Tools and languages are name-only rows in the same file. */
+{
+  const sheet = SHEET();
+  sheet.tools = [{ id: 't1', name: "Thieves' tools" }, { id: 't2', name: 'Gaming set' }];
+  sheet.languages = [{ id: 'l1', name: 'Elvish' }];
+  const rows = api.csvRows(sheet);
+
+  eq('tools and languages are exported',
+    rows.slice(9).map((row) => [row[0], row[1]]),
+    [['Tool', "Thieves' tools"], ['Tool', 'Gaming set'], ['Language', 'Elvish']]);
+  ok('a tool row carries only Type and Name', rows[9].slice(2).every((cell) => cell === ''),
+    JSON.stringify(rows[9]));
+
+  const target = EMPTY();
+  target.tools = [{ id: 'x1', name: 'gaming set' }, { id: 'x2', name: 'Disguise kit' }];
+  const counts = api.applyCsv(target, api.parseCsv(serialise(rows)));
+
+  eq('tools import beside the ones already there',
+    target.tools.map((item) => item.name), ['Gaming set', 'Disguise kit', "Thieves' tools"]);
+  eq('languages import into a sheet that had none', target.languages.map((item) => item.name), ['Elvish']);
+  eq('a tool matches on its name, ignoring case', [counts.updated, counts.added, counts.skipped], [1, 10, 0]);
+  ok('an imported tool gets an id', target.tools.every((item) => typeof item.id === 'string' && item.id.length > 0));
+
+  const fresh = EMPTY();
+  api.applyCsv(fresh, api.parseCsv('Type,Name\r\nTool,Lute\r\nLanguage,Dwarvish'));
+  eq('a sheet with no lists gains them',
+    [fresh.tools.map((item) => item.name), fresh.languages.map((item) => item.name)],
+    [['Lute'], ['Dwarvish']]);
+}
+
 /* ---------------------------------------------------------------- */
 
 if (failures.length) {
@@ -324,5 +354,5 @@ if (failures.length) {
 }
 
 console.log(`PASS — ${checks} checks`);
-console.log('  export -> parse -> import round trip for inventory, attacks and spells');
+console.log('  export -> parse -> import round trip for inventory, attacks, spells, tools and languages');
 console.log('  quoting, BOM, CRLF, formula guard, header order, duplicate and unmatched rows');

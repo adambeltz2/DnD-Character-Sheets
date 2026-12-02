@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -126,7 +126,10 @@ function defaultState() {
       skillGrants: { species: [], subclass: [], background: [] },
       toolGrants: { species: [], subclass: [], background: [] },
       languageGrants: { species: [], subclass: [], background: [] },
-      background: 'Soldier',
+      // No background until one is chosen: the SRD's list differs by edition,
+      // so a fresh sheet grants nothing rather than naming a background the
+      // chosen rules do not carry.
+      background: '',
       alignment: 'Neutral Good',
       xp: 0,
       player: '',
@@ -2705,6 +2708,13 @@ function csvRows(sheet) {
       'Spell', spell.name, '', '', '', num(spell.level), spell.prepared ? 'Yes' : 'No', '', '',
     ]);
   });
+  // Tools and languages are name-only lists, so only the Type and Name cells apply.
+  (sheet.tools || []).forEach((tool) => {
+    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '']);
+  });
+  (sheet.languages || []).forEach((language) => {
+    rows.push(['Language', language.name, '', '', '', '', '', '', '', '']);
+  });
   return rows;
 }
 
@@ -2722,6 +2732,8 @@ const CSV_TYPE_ALIASES = {
   inventory: 'inventory', item: 'inventory', items: 'inventory',
   attack: 'attack', attacks: 'attack',
   spell: 'spell', spells: 'spell',
+  tool: 'tool', tools: 'tool',
+  language: 'language', languages: 'language',
 };
 
 /** RFC 4180-ish reader: quoted cells, doubled quotes, CRLF, and a BOM. */
@@ -2814,6 +2826,23 @@ function applyCsv(sheet, rows) {
     };
     if (!type || !name) {
       counts.skipped += 1;
+      return;
+    }
+
+    // A tool or language is a single name, so the row is Type + Name alone:
+    // a matching name refreshes its casing and a new one is added. Existing
+    // entries the file does not name are kept, like every other list.
+    if (type === 'tool' || type === 'language') {
+      const key = type === 'tool' ? 'tools' : 'languages';
+      if (!Array.isArray(sheet[key])) sheet[key] = [];
+      const match = sheet[key].find((entry) => String(entry.name).trim().toLowerCase() === name.toLowerCase());
+      if (match) {
+        match.name = name;
+        counts.updated += 1;
+      } else {
+        sheet[key].push({ id: uid(), name });
+        counts.added += 1;
+      }
       return;
     }
 
@@ -5613,11 +5642,11 @@ function view() {
         <button type="button" class="btn small" data-action="print">Print</button>
         <button type="button" class="btn small" data-action="export" title="Download the whole sheet as a JSON backup">Export JSON</button>
         <button type="button" class="btn small" data-action="export-csv"
-          title="Download inventory, attacks and spells as a spreadsheet you can edit and import back">Export CSV</button>
+          title="Download inventory, attacks, spells, tools and languages as a spreadsheet you can edit and import back">Export CSV</button>
         <button type="button" class="btn small" data-action="homebrew"
           title="Import or export homebrew spells, weapons, armour, items, class features, species and subclasses">Homebrew</button>
         <button type="button" class="btn small" data-action="import"
-          title="Import a JSON backup, or a CSV of inventory, attacks and spells">Import</button>
+          title="Import a JSON backup, or a CSV of inventory, attacks, spells, tools and languages">Import</button>
         <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
       </div>
     </header>
