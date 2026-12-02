@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.17.0';
+const APP_VERSION = '1.18.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -58,15 +58,15 @@ const CONDITIONS = [
   { key: 'blinded', label: 'Blinded', effect: "Can't see: attacks against it have advantage, its own have disadvantage." },
   { key: 'charmed', label: 'Charmed', effect: "Can't attack the charmer, who has advantage on social checks with it." },
   { key: 'deafened', label: 'Deafened', effect: "Can't hear, and fails ability checks that rely on hearing." },
-  { key: 'frightened', label: 'Frightened', effect: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer." },
+  { key: 'frightened', label: 'Frightened', effect: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer.", rolls: { checks: true, attacks: true } },
   { key: 'grappled', label: 'Grappled', effect: 'Speed 0. Ends if the grappler is incapacitated or moves away.' },
   { key: 'incapacitated', label: 'Incapacitated', effect: "Can't take actions or reactions. Concentration ends.", incapacitating: true },
   { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.' },
   { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true },
   { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. Resistant to all damage.', incapacitating: true },
-  { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.' },
-  { key: 'prone', label: 'Prone', effect: 'Can only crawl. Attacks from within 5 ft have advantage, ranged attacks disadvantage.' },
-  { key: 'restrained', label: 'Restrained', effect: 'Speed 0. Attacks against it have advantage; its attacks and DEX saves have disadvantage.' },
+  { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.', rolls: { checks: true, attacks: true } },
+  { key: 'prone', label: 'Prone', effect: 'Can only crawl. Attacks from within 5 ft have advantage, ranged attacks disadvantage.', rolls: { attacks: true } },
+  { key: 'restrained', label: 'Restrained', effect: 'Speed 0. Attacks against it have advantage; its attacks and DEX saves have disadvantage.', rolls: { attacks: true, saves: ['dex'] } },
   { key: 'stunned', label: 'Stunned', effect: "Incapacitated, can't move. STR and DEX saves fail; attacks against it have advantage.", incapacitating: true },
   { key: 'unconscious', label: 'Unconscious', effect: "Incapacitated, prone and unaware. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true },
 ];
@@ -2286,6 +2286,26 @@ function exhaustionDisadvantage(level, ruleset, kind) {
   return kind === 'save' ? levels >= 3 : levels >= 1;
 }
 
+/**
+ * The ticked conditions that put this d20 test at disadvantage, by label.
+ * `kind` is 'check', 'save' or 'attack', and `ability` names a save's ability.
+ * Poisoned and Frightened cost attack rolls and ability checks, Restrained
+ * also costs Dexterity saves, and Prone only attacks. Attacks made against the
+ * character are the DM's roll, so they are not reflected here.
+ */
+function conditionDisadvantage(keys, kind, ability) {
+  return conditionKeys(keys)
+    .map((key) => CONDITIONS.find((entry) => entry.key === key))
+    .filter((condition) => {
+      const rolls = condition && condition.rolls;
+      if (!rolls) return false;
+      if (kind === 'attack') return Boolean(rolls.attacks);
+      if (kind === 'save') return Boolean(ability) && (rolls.saves || []).includes(ability);
+      return Boolean(rolls.checks);
+    })
+    .map((condition) => condition.label);
+}
+
 /** A d20 modifier as it would be rolled: 2024 exhaustion is −2 per level on every test. */
 function d20Modifier(base) {
   return Math.round(num(base)) + exhaustionPenalty(state.combat.exhaustion, rulesetKey());
@@ -2317,9 +2337,10 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
   const level = state.combat.exhaustion;
   const base = Math.round(num(modifier));
   const penalty = exhaustionPenalty(level, ruleset);
+  const conditions = conditionDisadvantage(state.combat.conditionList, kind, opts.ability);
   const advantage = (opts.mode || rollMode) === 'advantage' || Boolean(opts.advantage);
   const disadvantage = (opts.mode || rollMode) === 'disadvantage' || Boolean(opts.disadvantage)
-    || exhaustionDisadvantage(level, ruleset, kind);
+    || exhaustionDisadvantage(level, ruleset, kind) || conditions.length > 0;
   const mode = resolveRollMode(advantage, disadvantage);
   const rollDie = () => 1 + Math.floor(Math.random() * 20);
   const dice = mode === 'normal' ? [rollDie()] : [rollDie(), rollDie()];
@@ -2335,6 +2356,9 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
     penalty,
     total,
     mode,
+    // Only name the condition when it actually left the roll at disadvantage;
+    // an advantage that cancelled it out is not a penalty.
+    conditions: mode === 'disadvantage' ? conditions : [],
     note: die === 20 ? 'natural 20' : die === 1 ? 'natural 1' : '',
   };
 
@@ -2361,7 +2385,7 @@ function rollSave(key, opts) {
   const ability = ABILITIES.find((entry) => entry.key === key);
   if (!ability) return;
   const modifier = abilityMod(state.abilities[key]) + (state.saveProfs[key] ? profBonus(state.meta.level) : 0);
-  rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`, { ...opts, kind: 'save' });
+  rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`, { ...opts, kind: 'save', ability: ability.key });
 }
 
 /* Initiative is a Dexterity check, so it takes exhaustion like any other. */
@@ -5918,11 +5942,12 @@ function view() {
 /** The pinned result of the last skill, save, attack or initiative roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
-  const { label, dice, kept, base, penalty, total, mode, note } = lastRoll;
+  const { label, dice, kept, base, penalty, total, mode, note, conditions = [] } = lastRoll;
   const diceText = dice.map((value, index) => (index === kept ? `<strong>${value}</strong>` : `<s>${value}</s>`)).join(' ');
   const parts = [`d20 ${diceText}`];
   if (base) parts.push(fmt(base));
   if (penalty) parts.push(`<span class="roll-penalty">${fmt(penalty)} exhaustion</span>`);
+  if (conditions.length) parts.push(`<span class="roll-penalty">${esc(conditions.join(', '))}</span>`);
   const notes = [mode === 'normal' ? '' : mode, note].filter(Boolean).join(' · ');
   return `
     <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${total}">

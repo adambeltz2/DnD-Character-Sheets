@@ -90,7 +90,7 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
-  'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
+  'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration', 'conditionDisadvantage',
 ];
 
 const code = [
@@ -113,7 +113,7 @@ const code = [
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
   '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
-  '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration,',
+  '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -990,6 +990,40 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a blank concentration is dropped',
     String(api.normalize({ meta: {}, combat: { concentration: { spell: ' ' } } }).combat.concentration),
     'undefined');
+
+  // The ticked conditions that change a roll, by the kind of d20 test.
+  eq('poisoned puts attacks at disadvantage',
+    api.conditionDisadvantage(['poisoned'], 'attack').join(), 'Poisoned');
+  eq('poisoned puts ability checks at disadvantage',
+    api.conditionDisadvantage(['poisoned'], 'check').join(), 'Poisoned');
+  eq('poisoned leaves saving throws alone',
+    api.conditionDisadvantage(['poisoned'], 'save', 'con').length, 0);
+  eq('frightened puts attacks at disadvantage',
+    api.conditionDisadvantage(['frightened'], 'attack').join(), 'Frightened');
+  eq('frightened puts ability checks at disadvantage',
+    api.conditionDisadvantage(['frightened'], 'check').join(), 'Frightened');
+  eq('frightened leaves saving throws alone',
+    api.conditionDisadvantage(['frightened'], 'save', 'wis').length, 0);
+  eq('restrained puts attacks at disadvantage',
+    api.conditionDisadvantage(['restrained'], 'attack').join(), 'Restrained');
+  eq('restrained puts Dexterity saves at disadvantage',
+    api.conditionDisadvantage(['restrained'], 'save', 'dex').join(), 'Restrained');
+  eq('restrained leaves Constitution saves alone',
+    api.conditionDisadvantage(['restrained'], 'save', 'con').length, 0);
+  eq('prone puts attacks at disadvantage',
+    api.conditionDisadvantage(['prone'], 'attack').join(), 'Prone');
+  eq('prone gives no Dexterity save disadvantage',
+    api.conditionDisadvantage(['prone'], 'save', 'dex').length, 0);
+  eq('prone leaves ability checks alone',
+    api.conditionDisadvantage(['prone'], 'check').length, 0);
+  eq('a death save names no ability to match',
+    api.conditionDisadvantage(['restrained'], 'save').length, 0);
+  eq('two conditions are both named, in SRD order',
+    api.conditionDisadvantage(['restrained', 'poisoned'], 'attack').join(', '), 'Poisoned, Restrained');
+  eq('an unticked sheet has no disadvantage',
+    api.conditionDisadvantage(undefined, 'attack').length, 0);
+  eq('conditions that do not change a roll add nothing',
+    api.conditionDisadvantage(['charmed', 'deafened'], 'attack').length, 0);
 }
 
 /* ---------------------------------------------------------------- */
