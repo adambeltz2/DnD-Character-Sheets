@@ -88,7 +88,7 @@ const functions = [
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
-  'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
+  'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
 ];
 
@@ -110,7 +110,7 @@ const code = [
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
-  '  armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
+  '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
   '  setState: (next) => { state = next; },',
   '};',
@@ -795,6 +795,27 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a shield stacks on top', api.armorClassFor([{ name: 'Chain Mail', ac: '16' }, { name: 'Shield', category: 'Shield', ac: '2' }], 2), 18);
   eq('a shield without armour still applies', api.armorClassFor([{ name: 'Shield', category: 'Shield', ac: '2' }], 1), 13);
 
+  eq('no armour breaks down as 10 plus Dex',
+    JSON.stringify(api.armorClassParts([], 3)),
+    JSON.stringify({ armor: 10, shield: 0, dex: 3, other: 0 }));
+  eq('heavy armour puts every point in the armour line',
+    JSON.stringify(api.armorClassParts([{ name: 'Chain Mail', ac: '16' }], 2)),
+    JSON.stringify({ armor: 16, shield: 0, dex: 0, other: 0 }));
+  eq('light armour gives Dex its own line',
+    JSON.stringify(api.armorClassParts([{ name: 'Leather Armor', ac: '11 + Dex' }], 2)),
+    JSON.stringify({ armor: 11, shield: 0, dex: 2, other: 0 }));
+  eq('a medium-armour cap shows as the Dex line',
+    JSON.stringify(api.armorClassParts([{ name: 'Scale Mail', ac: '12 + Dex (max 2)' }], 4)),
+    JSON.stringify({ armor: 12, shield: 0, dex: 2, other: 0 }));
+  eq('the best body armour is the one broken down',
+    JSON.stringify(api.armorClassParts([{ name: 'Leather Armor', ac: '11 + Dex' }, { name: 'Plate Armor', ac: '18' }], 2)),
+    JSON.stringify({ armor: 18, shield: 0, dex: 0, other: 0 }));
+  eq('a shield is its own line',
+    JSON.stringify(api.armorClassParts([{ name: 'Chain Mail', ac: '16' }, { name: 'Shield', category: 'Shield', ac: '2' }], 2)),
+    JSON.stringify({ armor: 16, shield: 2, dex: 0, other: 0 }));
+  const kitParts = api.armorClassParts([{ name: 'Chain Mail', ac: '16' }, { name: 'Shield', category: 'Shield', ac: '2' }], 4);
+  eq('the parts always add up to the AC', kitParts.armor + kitParts.shield + kitParts.dex + kitParts.other, 18);
+
   const scores = { str: 16, dex: 12, con: 14, int: 10, wis: 10, cha: 8 };
   eq('a longsword uses Strength', api.weaponModFor(scores, { range: 'Melee', props: [] }), 3);
   eq('a longbow uses Dexterity', api.weaponModFor(scores, { range: 'Ranged', props: [] }), 1);
@@ -906,6 +927,13 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a sheet with no death saves gets zeros',
     JSON.stringify(api.normalize({ meta: {}, combat: {} }).combat.deathSaves),
     JSON.stringify({ successes: 0, failures: 0 }));
+
+  eq('an AC breakdown is kept and clamped',
+    JSON.stringify(api.normalize({ meta: {}, combat: { acParts: { armor: 14, shield: 2, dex: '1', other: '' } } }).combat.acParts),
+    JSON.stringify({ armor: 14, shield: 2, dex: 1, other: '' }));
+  eq('a sheet with no AC breakdown gets none invented',
+    String(api.normalize({ meta: {}, combat: {} }).combat.acParts),
+    'undefined');
 }
 
 /* ---------------------------------------------------------------- */

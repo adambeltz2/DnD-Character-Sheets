@@ -630,6 +630,57 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   margin-bottom: 14px;
 }
 
+/* The four lines behind the AC box: armour, shield, Dex and anything else. */
+.ac-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 12px;
+  margin: -4px 0 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.ac-breakdown-title {
+  align-self: center;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ac-parts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.ac-part { display: flex; align-items: center; gap: 4px; }
+
+.ac-part span {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ac-part input {
+  width: 44px;
+  padding: 4px 6px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  text-align: center;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+}
+
+.ac-part-sum {
+  margin-left: auto;
+  align-self: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.ac-part-sum.mismatch { color: var(--text); font-weight: 700; }
+
 .derived {
   display: flex;
   align-items: center;
@@ -1714,6 +1765,13 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .hp-fill { background: #bbbbbb !important; }
   .hp-text { color: #000000; text-shadow: none; font-size: 9pt; }
   .combat-grid { gap: 6pt; margin-bottom: 8pt; }
+  .ac-breakdown { gap: 2pt 8pt; margin: 0 0 8pt; padding-top: 4pt; border-top: 0; }
+  .ac-breakdown[data-empty="true"] { display: none !important; }
+  .ac-breakdown-title { font-size: 7pt; }
+  .ac-parts { gap: 4pt 6pt; }
+  .ac-part span { font-size: 7.5pt; }
+  .ac-part input { width: 22pt; padding: 0 !important; font-size: 9pt !important; }
+  .ac-part-sum { margin-left: 0; font-size: 8pt; }
   .hp-numbers { gap: 6pt; }
 
   .empty { font-size: 9pt; margin: 3pt 0 5pt; }

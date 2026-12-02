@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -286,6 +286,24 @@ function normalize(sheet) {
     successes: clamp(Math.round(num(deathSaves.successes)), 0, 3),
     failures: clamp(Math.round(num(deathSaves.failures)), 0, 3),
   };
+  // The AC breakdown is opt-in: a sheet without one keeps its AC and shows an
+  // empty row rather than parts the reader never set.
+  if (isObject(sheet.combat.acParts)) {
+    const stored = sheet.combat.acParts;
+    const part = (value) => {
+      if (value === '' || value === null || value === undefined) return '';
+      const number = Math.round(num(value));
+      return Number.isFinite(number) ? clamp(number, -20, 30) : '';
+    };
+    sheet.combat.acParts = {
+      armor: part(stored.armor),
+      shield: part(stored.shield),
+      dex: part(stored.dex),
+      other: part(stored.other),
+    };
+  } else {
+    delete sheet.combat.acParts;
+  }
   if (!Array.isArray(sheet.attacks)) sheet.attacks = [];
   // Magic bonuses are a homebrew hook: a +1 sword is magic 1 on the attack row.
   sheet.attacks.forEach((attack) => {
@@ -3397,6 +3415,13 @@ function builderMaxHp(die, conModifier, level) {
   return Math.max(1, hitDieFaces(die) + con) + (levels - 1) * Math.max(1, hitDieAverage(die) + con);
 }
 
+const AC_PARTS = [
+  { key: 'armor', label: 'Armour' },
+  { key: 'shield', label: 'Shield' },
+  { key: 'dex', label: 'Dex' },
+  { key: 'other', label: 'Other' },
+];
+
 /** Reads an armour AC string: '14', '11 + Dex', '12 + Dex (max 2)'. */
 function armorClassValue(ac, dexModifier) {
   const text = String(ac || '');
@@ -3409,17 +3434,45 @@ function armorClassValue(ac, dexModifier) {
   return base + (cap ? Math.min(dex, Number(cap[1])) : dex);
 }
 
-/** Body armour is the best single piece; shields stack on top; no armour is 10 + Dex. */
-function armorClassFor(armor, dexModifier) {
+/**
+ * The same total as armorClassFor, split into the points a reader can check:
+ * the armour's own number, the shield bonus, the Dex it allows, and anything else.
+ */
+function armorClassParts(armor, dexModifier) {
   const items = (armor || []).filter((item) => item && String(item.ac || '').trim() !== '');
   const isShield = (item) => /shield/i.test(`${item.category || ''} ${item.name || ''}`);
   const shields = items.filter(isShield);
   const worn = items.filter((item) => !isShield(item));
-  const base = worn.length
-    ? Math.max(...worn.map((item) => armorClassValue(item.ac, dexModifier)))
-    : 10 + num(dexModifier);
-  const shieldBonus = shields.reduce((sum, item) => sum + num(String(item.ac).replace(/[^0-9]/g, '')), 0);
-  return base + shieldBonus;
+  const shield = shields.reduce((sum, item) => sum + num(String(item.ac).replace(/[^0-9]/g, '')), 0);
+  if (!worn.length) return { armor: 10, shield, dex: num(dexModifier), other: 0 };
+  let best = null;
+  worn.forEach((item) => {
+    const total = armorClassValue(item.ac, dexModifier);
+    if (!best || total > best.total) best = { total, ac: String(item.ac) };
+  });
+  const digits = best.ac.match(/\d+/);
+  const armorPart = digits ? Number(digits[0]) : 10;
+  return { armor: armorPart, shield, dex: best.total - armorPart, other: 0 };
+}
+
+/** Body armour is the best single piece; shields stack on top; no armour is 10 + Dex. */
+function armorClassFor(armor, dexModifier) {
+  const parts = armorClassParts(armor, dexModifier);
+  return parts.armor + parts.shield + parts.dex + parts.other;
+}
+
+/** A sheet's recorded breakdown, with blanks kept blank rather than counted as zero. */
+function acPartsOf(combat) {
+  const stored = isObject(combat && combat.acParts) ? combat.acParts : {};
+  return AC_PARTS.reduce((parts, part) => {
+    const value = stored[part.key];
+    parts[part.key] = value === '' || value === null || value === undefined ? '' : num(value);
+    return parts;
+  }, {});
+}
+
+function acPartsTotal(parts) {
+  return AC_PARTS.reduce((sum, part) => sum + num(parts[part.key]), 0);
 }
 
 /** The attack modifier a draft's scores give a weapon, before proficiency or magic. */
@@ -4154,6 +4207,7 @@ function applyBuilder() {
   sheet.combat.maxHp = hp;
   sheet.combat.curHp = hp;
   sheet.combat.ac = armorClassFor(draft.armor, abilityMod(scores.dex));
+  sheet.combat.acParts = armorClassParts(draft.armor, abilityMod(scores.dex));
   sheet.attacks = draft.attacks.map((attack) => ({ ...attack }));
   sheet.inventory = draft.inventory.map((item) => ({ ...item }));
   sheet.tools = (draft.tools || [])
@@ -5316,6 +5370,31 @@ function toggleDeathPip(kind, index) {
   commit();
 }
 
+/** The four fields behind the AC box, so no point of the total is unexplained. */
+function renderArmorClass(combat) {
+  const parts = acPartsOf(combat);
+  const recorded = AC_PARTS.some((part) => parts[part.key] !== '');
+  const total = acPartsTotal(parts);
+  const ac = combat.ac === undefined || combat.ac === null ? '' : String(combat.ac).trim();
+  const mismatch = recorded && ac !== '' && total !== num(ac);
+  return `
+    <div class="ac-breakdown" data-empty="${recorded ? 'false' : 'true'}">
+      <span class="ac-breakdown-title">AC from</span>
+      <div class="ac-parts">
+        ${AC_PARTS.map((part) => `
+          <label class="ac-part">
+            <span>${part.label}</span>
+            <input type="number" inputmode="numeric" data-path="combat.acParts.${part.key}"
+              data-focus-key="ac-part-${part.key}" value="${esc(parts[part.key])}"
+              placeholder="—" aria-label="AC from ${part.label.toLowerCase()}">
+          </label>`).join('')}
+      </div>
+      <span class="ac-part-sum${mismatch ? ' mismatch' : ''}">${recorded
+        ? `= ${total}${mismatch ? ` · AC ${esc(ac)}` : ''}`
+        : 'Not broken down yet'}</span>
+    </div>`;
+}
+
 function renderCombat(pb) {
   const combat = state.combat;
   const cur = num(combat.curHp);
@@ -5351,6 +5430,7 @@ function renderCombat(pb) {
           </select>
         </label>
       </div>
+      ${renderArmorClass(combat)}
 
       <div class="hp-numbers">
         <label class="field"><span class="label">Current HP</span>
