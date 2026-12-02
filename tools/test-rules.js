@@ -76,7 +76,7 @@ function functionDeclaration(name) {
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
-  'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET'];
+  'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -90,6 +90,7 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
+  'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
 ];
 
 const code = [
@@ -97,7 +98,7 @@ const code = [
   ...functions.map((name) => functionDeclaration(name)),
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
   'const api = {',
-  '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
+  '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt, CONDITIONS,',
   '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
   '  SRD_BACKGROUNDS, SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
@@ -112,6 +113,7 @@ const code = [
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
   '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
+  '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -937,6 +939,60 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
 }
 
 /* ---------------------------------------------------------------- */
+/* 11. Conditions and concentration                                  */
+/* ---------------------------------------------------------------- */
+
+{
+  eq('every SRD condition is offered, exhaustion aside', api.CONDITIONS.length, 14);
+  eq('conditions keep the SRD order',
+    api.CONDITIONS.map((condition) => condition.label).join(', '),
+    'Blinded, Charmed, Deafened, Frightened, Grappled, Incapacitated, Invisible, Paralyzed, Petrified, Poisoned, Prone, Restrained, Stunned, Unconscious');
+  eq('every condition carries its rule',
+    api.CONDITIONS.every((condition) => condition.effect.length > 20), true);
+  eq('five conditions break concentration',
+    api.CONDITIONS.filter((condition) => condition.incapacitating).map((condition) => condition.key).join(),
+    'incapacitated,paralyzed,petrified,stunned,unconscious');
+
+  eq('only known keys are kept', api.conditionKeys(['prone', 'homebrew']).join(), 'prone');
+  eq('conditions come back in SRD order, not stored order',
+    api.conditionKeys(['stunned', 'blinded']).join(), 'blinded,stunned');
+  eq('duplicates collapse', api.conditionKeys(['prone', 'prone']).join(), 'prone');
+  eq('a missing list is empty', api.conditionKeys(undefined).length, 0);
+  eq('a non-list is empty', api.conditionKeys('prone').length, 0);
+
+  eq('no damage is a DC 10 save', api.concentrationSaveDC(''), 10);
+  eq('18 damage is still DC 10', api.concentrationSaveDC(18), 10);
+  eq('21 damage halves to DC 10', api.concentrationSaveDC(21), 10);
+  eq('22 damage raises the save to DC 11', api.concentrationSaveDC(22), 11);
+  eq('a hundred damage is DC 50', api.concentrationSaveDC(100), 50);
+  eq('negative damage cannot lower the DC', api.concentrationSaveDC(-5), 10);
+
+  eq('a sheet with no concentration holds nothing', api.concentrationSpell({}), '');
+  eq('the held spell is read back', api.concentrationSpell({ concentration: { spell: ' Bless ' } }), 'Bless');
+  eq('a blank spell name is no concentration', api.concentrationSpell({ concentration: { spell: '   ' } }), '');
+  const held = { combat: { concentration: { spell: 'Bless' } } };
+  eq('clearing concentration reports it was held', api.clearConcentration(held), true);
+  eq('the concentration record is gone', String(held.combat.concentration), 'undefined');
+  eq('clearing again reports nothing', api.clearConcentration(held), false);
+
+  eq('normalize keeps known conditions in SRD order',
+    JSON.stringify(api.normalize({ meta: {}, combat: { conditionList: ['stunned', 'prone', 'bogus'] } }).combat.conditionList),
+    JSON.stringify(['prone', 'stunned']));
+  eq('an empty condition list is dropped',
+    String(api.normalize({ meta: {}, combat: { conditionList: [] } }).combat.conditionList),
+    'undefined');
+  eq('a sheet with no condition list gets none invented',
+    String(api.normalize({ meta: {}, combat: {} }).combat.conditionList),
+    'undefined');
+  eq('normalize keeps the named spell',
+    JSON.stringify(api.normalize({ meta: {}, combat: { concentration: { spell: '  Bless ' } } }).combat.concentration),
+    JSON.stringify({ spell: 'Bless' }));
+  eq('a blank concentration is dropped',
+    String(api.normalize({ meta: {}, combat: { concentration: { spell: ' ' } } }).combat.concentration),
+    'undefined');
+}
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -957,3 +1013,4 @@ console.log('  point-buy costs and budget, standard-array validity, builder draf
 console.log('  magic weapon bonuses in attacks and damage, builder HP, AC and weapon maths');
 console.log('  drafted attacks rebuilt from the class, level and scores they were built with');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');
+console.log('  conditions by key, and concentration save DCs of 10 or half the damage taken');

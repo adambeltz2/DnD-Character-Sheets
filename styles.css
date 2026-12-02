@@ -793,6 +793,78 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
 .exhaustion-effect { font-size: 11.5px; color: var(--muted); }
 
+/* ----------------------------- conditions & concentration ----------------------------- */
+
+.concentration {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.concentration-row { display: flex; align-items: flex-end; gap: 8px; }
+.concentration-name { flex: 1 1 auto; }
+.concentration-name input { width: 100%; }
+
+.concentration-save {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.concentration-damage {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.concentration-damage input { width: 62px; padding: 4px 6px; font-size: 12px; }
+
+.concentration-dc { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.condition-block { margin-top: 14px; }
+
+.condition-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.condition-head .label { margin: 0; }
+
+.condition-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+
+.condition-chip {
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  background: #ffffff;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.condition-chip:hover { border-color: #000000; color: var(--text); }
+.condition-chip.on { color: #ffffff; background: #1a1a1a; border-color: #000000; font-weight: 600; }
+.condition-chip:focus-visible { outline: 2px solid var(--gold-soft); outline-offset: 2px; }
+
+.condition-active {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.condition-active li { font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.condition-active strong { color: var(--text); font-weight: 600; }
+
+.condition-empty { margin-top: 8px; }
+
 /* ----------------------------- rows (attacks / inventory / spells) ----------------------------- */
 
 .attack-row,
@@ -1773,6 +1845,22 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .ac-part input { width: 22pt; padding: 0 !important; font-size: 9pt !important; }
   .ac-part-sum { margin-left: 0; font-size: 8pt; }
   .hp-numbers { gap: 6pt; }
+
+  /* The paper carries the held spell and the ticked conditions, not the
+     chips, save box or anything else that only works on screen. */
+  .concentration { margin-top: 8pt; padding-top: 0; border-top: 0; }
+  .concentration[data-empty="true"] { display: none !important; }
+  .concentration-name .label { margin-bottom: 2pt; }
+  .concentration-save { display: none !important; }
+  .condition-block { margin-top: 8pt; }
+  .condition-head[data-empty="true"] { display: none !important; }
+  .condition-chips, .condition-empty { display: none !important; }
+  .condition-active { margin: 3pt 0 0; gap: 1pt; }
+  .condition-active li { font-size: 8pt; line-height: 1.3; color: #333333; }
+  .condition-active strong { color: #000000; }
+  .condition-notes { margin-top: 4pt; }
+  /* An empty box is for writing in, so its hint must not print as content. */
+  .condition-notes textarea::placeholder { color: transparent !important; }
 
   .empty { font-size: 9pt; margin: 3pt 0 5pt; }
 

@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -48,6 +48,28 @@ const SKILLS = [
 
 const HIT_DICE = ['d6', 'd8', 'd10', 'd12'];
 const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'];
+
+/*
+ * The conditions both SRD printings share, in the order they list them, with
+ * the rule each one carries. Exhaustion is not here: it has its own stepper.
+ * `incapacitating` marks the conditions that also end concentration.
+ */
+const CONDITIONS = [
+  { key: 'blinded', label: 'Blinded', effect: "Can't see: attacks against it have advantage, its own have disadvantage." },
+  { key: 'charmed', label: 'Charmed', effect: "Can't attack the charmer, who has advantage on social checks with it." },
+  { key: 'deafened', label: 'Deafened', effect: "Can't hear, and fails ability checks that rely on hearing." },
+  { key: 'frightened', label: 'Frightened', effect: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer." },
+  { key: 'grappled', label: 'Grappled', effect: 'Speed 0. Ends if the grappler is incapacitated or moves away.' },
+  { key: 'incapacitated', label: 'Incapacitated', effect: "Can't take actions or reactions. Concentration ends.", incapacitating: true },
+  { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.' },
+  { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true },
+  { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. Resistant to all damage.', incapacitating: true },
+  { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.' },
+  { key: 'prone', label: 'Prone', effect: 'Can only crawl. Attacks from within 5 ft have advantage, ranged attacks disadvantage.' },
+  { key: 'restrained', label: 'Restrained', effect: 'Speed 0. Attacks against it have advantage; its attacks and DEX saves have disadvantage.' },
+  { key: 'stunned', label: 'Stunned', effect: "Incapacitated, can't move. STR and DEX saves fail; attacks against it have advantage.", incapacitating: true },
+  { key: 'unconscious', label: 'Unconscious', effect: "Incapacitated, prone and unaware. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true },
+];
 
 const RULESETS = {
   '2014': {
@@ -304,6 +326,20 @@ function normalize(sheet) {
   } else {
     delete sheet.combat.acParts;
   }
+  // Conditions are stored as keys, so a chip and a hand-edited save agree.
+  // An emptied list is dropped rather than saved, keeping sheets clean.
+  if (Array.isArray(sheet.combat.conditionList)) {
+    const keys = conditionKeys(sheet.combat.conditionList);
+    if (keys.length) sheet.combat.conditionList = keys;
+    else delete sheet.combat.conditionList;
+  } else {
+    delete sheet.combat.conditionList;
+  }
+  // One spell at a time: the record is the name, or nothing at all.
+  const concentration = isObject(sheet.combat.concentration) ? sheet.combat.concentration : null;
+  const spell = concentration ? String(concentration.spell || '').trim().slice(0, 80) : '';
+  if (spell) sheet.combat.concentration = { spell };
+  else delete sheet.combat.concentration;
   if (!Array.isArray(sheet.attacks)) sheet.attacks = [];
   // Magic bonuses are a homebrew hook: a +1 sword is magic 1 on the attack row.
   sheet.attacks.forEach((attack) => {
@@ -447,6 +483,9 @@ let pendingFocus = null;
 /* The inline short-rest form: whether it is open, and how many dice it will spend. */
 let shortRestOpen = false;
 let shortRestDice = 0;
+// Typed, not saved: the damage a concentration save is rolled against is a
+// moment at the table, not part of the character.
+let concentrationDamage = '';
 
 const toastEl = document.createElement('div');
 toastEl.className = 'toast';
@@ -5370,6 +5409,98 @@ function toggleDeathPip(kind, index) {
   commit();
 }
 
+/** Selected condition keys, in the SRD's order and only ones the app knows. */
+function conditionKeys(value) {
+  const stored = Array.isArray(value) ? value.map((key) => String(key || '').toLowerCase()) : [];
+  return CONDITIONS.map((condition) => condition.key).filter((key) => stored.includes(key));
+}
+
+/** The spell being concentrated on, or '' when none is recorded. */
+function concentrationSpell(combat) {
+  if (!isObject(combat) || !isObject(combat.concentration)) return '';
+  return String(combat.concentration.spell || '').trim().slice(0, 80);
+}
+
+/** A concentration save is DC 10 or half the damage taken, whichever is higher. */
+function concentrationSaveDC(damage) {
+  return Math.max(10, Math.floor(Math.max(0, num(damage)) / 2));
+}
+
+/** Drop the concentration record; true when there was one to drop. */
+function clearConcentration(sheet) {
+  if (!isObject(sheet) || !isObject(sheet.combat)) return false;
+  const had = Boolean(concentrationSpell(sheet.combat));
+  delete sheet.combat.concentration;
+  return had;
+}
+
+/** Add or remove one condition. Becoming incapacitated also breaks concentration. */
+function toggleCondition(key) {
+  const condition = CONDITIONS.find((entry) => entry.key === key);
+  if (!condition) return;
+  const active = conditionKeys(state.combat.conditionList);
+  const on = active.includes(condition.key);
+  const next = on ? active.filter((entry) => entry !== condition.key) : [...active, condition.key];
+  if (next.length) state.combat.conditionList = next;
+  else delete state.combat.conditionList;
+  const broke = !on && Boolean(condition.incapacitating) && clearConcentration(state);
+  if (broke) concentrationDamage = '';
+  commit();
+  toast(
+    on ? `${condition.label} removed` : `${condition.label} added`,
+    broke ? 'Concentration ends when you are incapacitated.' : condition.effect,
+  );
+}
+
+/** Roll the CON save a damaging hit forces while a spell is held. */
+function rollConcentrationSave() {
+  const spell = concentrationSpell(state.combat);
+  if (!spell) {
+    toast('Nothing to concentrate on', 'Name the spell on the Concentration line first.');
+    return;
+  }
+  const input = document.getElementById('concentration-damage');
+  if (input) concentrationDamage = input.value;
+  const dc = concentrationSaveDC(concentrationDamage);
+  const save = abilityMod(state.abilities.con) + (state.saveProfs.con ? profBonus(state.meta.level) : 0);
+  rollCheck('Concentration save', save, 'concentration-damage', { kind: 'save' });
+  if (!lastRoll) return;
+  if (lastRoll.total >= dc) {
+    toast(`Concentration save: ${lastRoll.total} vs DC ${dc}`, `${spell} holds.`);
+    return;
+  }
+  clearConcentration(state);
+  concentrationDamage = '';
+  commit();
+  toast(`Concentration save: ${lastRoll.total} vs DC ${dc}`, `${spell} ends — the spell is lost.`);
+}
+
+/** One held spell, and the save a hit forces on it. */
+function renderConcentration(combat) {
+  const spell = concentrationSpell(combat);
+  const damage = concentrationDamage === '' ? '' : Math.max(0, Math.round(num(concentrationDamage)));
+  return `
+    <div class="concentration" data-empty="${spell ? 'false' : 'true'}">
+      <div class="concentration-row">
+        <label class="field concentration-name">
+          <span class="label">Concentration</span>
+          <input type="text" data-path="combat.concentration.spell" data-focus-key="combat.concentration.spell"
+            value="${esc(spell)}" placeholder="No spell held" aria-label="Spell being concentrated on">
+        </label>
+        ${spell ? '<button type="button" class="mini-btn" data-action="concentration-end">End</button>' : ''}
+      </div>
+      ${spell ? `
+        <div class="concentration-save">
+          <label class="concentration-damage">Damage taken
+            <input type="number" inputmode="numeric" min="0" id="concentration-damage" value="${esc(damage)}"
+              aria-label="Damage taken while concentrating">
+          </label>
+          <span class="concentration-dc" id="concentration-dc">CON save DC ${concentrationSaveDC(damage)}</span>
+          <button type="button" class="mini-btn" data-action="concentration-save">Roll CON save</button>
+        </div>` : ''}
+    </div>`;
+}
+
 /** The four fields behind the AC box, so no point of the total is unexplained. */
 function renderArmorClass(combat) {
   const parts = acPartsOf(combat);
@@ -5403,6 +5534,7 @@ function renderCombat(pb) {
   const pct = max > 0 ? clamp((cur / max) * 100, 0, 100) : 0;
   const hpClass = pct <= 25 ? 'critical' : pct <= 50 ? 'low' : '';
   const initiative = d20Modifier(abilityMod(state.abilities.dex));
+  const activeConditions = conditionKeys(combat.conditionList);
 
   return `
     <section class="card" aria-label="Combat">
@@ -5470,11 +5602,34 @@ function renderCombat(pb) {
         <span class="exhaustion-effect">${esc(exhaustionText())}</span>
       </div>
 
-      <label class="field field-block">
-        <span class="label">Conditions</span>
-        <textarea rows="2" data-path="combat.conditions" data-focus-key="combat.conditions"
-          placeholder="Poisoned, prone, frightened…" aria-label="Conditions">${esc(combat.conditions)}</textarea>
-      </label>
+      ${renderConcentration(combat)}
+
+      <div class="condition-block">
+        <div class="condition-head" data-empty="${activeConditions.length ? 'false' : 'true'}">
+          <span class="label">Conditions</span>
+          <span class="hint">Exhaustion is tracked above.</span>
+        </div>
+        <div class="condition-chips" role="group" aria-label="Conditions">
+          ${CONDITIONS.map((condition) => {
+            const on = activeConditions.includes(condition.key);
+            return `<button type="button" class="condition-chip${on ? ' on' : ''}" data-action="toggle-condition"
+              data-key="${condition.key}" aria-pressed="${on}" title="${esc(condition.effect)}">${condition.label}</button>`;
+          }).join('')}
+        </div>
+        ${activeConditions.length ? `
+          <ul class="condition-active">
+            ${activeConditions.map((key) => {
+              const condition = CONDITIONS.find((entry) => entry.key === key);
+              return `<li><strong>${condition.label}</strong> ${esc(condition.effect)}</li>`;
+            }).join('')}
+          </ul>` : '<p class="hint condition-empty">None ticked.</p>'}
+
+        <label class="field field-block condition-notes">
+          <span class="label">Other conditions &amp; notes</span>
+          <textarea rows="2" data-path="combat.conditions" data-focus-key="combat.conditions"
+            placeholder="Anything the list misses…" aria-label="Other conditions and notes">${esc(combat.conditions)}</textarea>
+        </label>
+      </div>
 
       <div class="combat-rest">
         <button type="button" class="btn" data-action="short-rest">Short rest</button>
@@ -5830,6 +5985,14 @@ app.addEventListener('input', (event) => {
     diceExpr = target.value;
     return;
   }
+  // The damage behind a concentration save is a moment, not saved state, so it
+  // updates the DC in place instead of re-rendering the card.
+  if (target.id === 'concentration-damage') {
+    concentrationDamage = target.value;
+    const dc = document.getElementById('concentration-dc');
+    if (dc) dc.textContent = `CON save DC ${concentrationSaveDC(concentrationDamage)}`;
+    return;
+  }
   if (target.tagName === 'SELECT' || target.type === 'checkbox') return;
   handleField(target);
 });
@@ -5986,6 +6149,19 @@ app.addEventListener('click', (event) => {
     case 'exhaustion-step':
       state.combat.exhaustion = clamp(num(state.combat.exhaustion) + num(trigger.dataset.delta), 0, 6);
       commit();
+      break;
+    case 'toggle-condition':
+      toggleCondition(String(trigger.dataset.key || ''));
+      break;
+    case 'concentration-end':
+      if (clearConcentration(state)) {
+        concentrationDamage = '';
+        commit();
+        toast('Concentration ended', 'The spell is no longer held.');
+      }
+      break;
+    case 'concentration-save':
+      rollConcentrationSave();
       break;
     case 'undo':
       undoLast();
