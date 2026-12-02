@@ -85,16 +85,19 @@ function functionDeclaration(name) {
 
 const constants = [
   'num', 'clamp', 'uid', 'isObject', 'COINS', 'SKILLS', 'HOMEBREW_LIMIT', 'HOMEBREW_CSV_COLUMNS',
-  'APP_VERSION',
+  'APP_VERSION', 'GRANT_SOURCES',
   'HOMEBREW_TYPES', 'HOMEBREW_TYPE_ALIASES', 'HOMEBREW_CSV_KEYS',
 ];
 const functions = [
-  'homebrewType', 'homebrewBool', 'splitHomebrewList', 'skillKey', 'normalizeSkillList',
+  'homebrewType', 'homebrewBool', 'splitHomebrewList', 'skillKey', 'normalizeSkillList', 'normalizeNameList',
   'entrySkillKeys', 'skillLabel', 'entrySkillLabels', 'parseCostText',
   'normalizeHomebrewEntry', 'collectHomebrew', 'parseHomebrewJson',
   'homebrewCsvColumns', 'parseHomebrewCsv', 'homebrewCsvRows', 'homebrewSummary',
   'mergeHomebrewEntries', 'sheetHasHomebrew', 'clearSkillGrant', 'applyIdentitySkills',
-  'builderApplyIdentitySkills', 'parseCsv', 'csvValue', 'csvCell',
+  'emptyGrantMap', 'grantNameKey', 'listHasName', 'addNameRow', 'removeNameRow', 'clearNameGrant', 'applyNameGrants',
+  'applyIdentityGrants',
+  'builderApplyIdentitySkills', 'builderApplyNameGrants', 'builderApplyIdentityGrants',
+  'parseCsv', 'csvValue', 'csvCell',
   'withHomebrewData', 'sheetSourceKeys', 'homebrewUsedBySheet', 'sheetExportPayload',
   'homebrewCarriedBySheet', 'splitSheetPayload',
 ];
@@ -102,7 +105,7 @@ const functions = [
 const api = eval([
   ...constants.map(constDeclaration),
   ...functions.map(functionDeclaration),
-  'let state = { spellcasting: { spells: [] }, attacks: [], inventory: [], features: [] };',
+  'let state = { spellcasting: { spells: [] }, attacks: [], inventory: [], features: [], tools: [], languages: [], meta: { skillGrants: { background: [], species: [], subclass: [] }, toolGrants: { background: [], species: [], subclass: [] }, languageGrants: { background: [], species: [], subclass: [] } } };',
   'const api = {',
   `  ${constants.join(', ')},`,
   `  ${functions.join(', ')},`,
@@ -213,6 +216,8 @@ const PACK = {
       name: 'Saltborn',
       traits: 'You can breathe salt water and hold your breath for an hour.',
       skills: ['Perception', 'survival'],
+      tools: ['Herbalism kit'],
+      languages: ['Aquan'],
     },
     {
       type: 'subclass',
@@ -220,6 +225,7 @@ const PACK = {
       class: 'Fighter',
       level: 3,
       skills: ['Insight'],
+      tools: ["Navigator's tools"],
       desc: 'You guard the docks, and the tide answers when you call.',
     },
   ],
@@ -239,8 +245,11 @@ const PACK = {
   eq('species traits become the description', parsed.entries[5].desc,
     'You can breathe salt water and hold your breath for an hour.');
   eq('species skills are canonical', parsed.entries[5].skills, ['perception', 'survival']);
+  eq('species tools', parsed.entries[5].tools, ['Herbalism kit']);
+  eq('species languages', parsed.entries[5].languages, ['Aquan']);
   eq('subclass class', parsed.entries[6].className, 'Fighter');
   eq('subclass skills are canonical', parsed.entries[6].skills, ['insight']);
+  eq('subclass tools', parsed.entries[6].tools, ["Navigator's tools"]);
   eq('summary', api.homebrewSummary(parsed.entries),
     '1 spell · 1 weapon · 1 armor · 1 item · 1 feature · 1 species · 1 subclass');
 }
@@ -514,8 +523,14 @@ const PACK = {
     fromJson.entries.find((entry) => entry.type === 'spell').classes.includes('Wizard'));
   eq('sample species grants skills', fromJson.entries.find((entry) => entry.type === 'species').skills,
     ['perception', 'survival']);
+  eq('sample species grants a tool and language',
+    [fromJson.entries.find((entry) => entry.type === 'species').tools,
+      fromJson.entries.find((entry) => entry.type === 'species').languages],
+    [['Herbalism kit'], ['Aquan']]);
   eq('sample subclass grants a skill', fromJson.entries.find((entry) => entry.type === 'subclass').skills,
     ['insight']);
+  eq('sample subclass grants a tool', fromJson.entries.find((entry) => entry.type === 'subclass').tools,
+    ["Navigator's tools"]);
 }
 
 /* 16. Species and subclass skills reach the sheet, without stealing manual picks. */
@@ -532,7 +547,16 @@ const PACK = {
   const blank = () => {
     const profs = {};
     api.SKILLS.forEach((skill) => { profs[skill.key] = 0; });
-    return { meta: { skillGrants: { species: [], subclass: [] } }, skillProfs: profs };
+    return {
+      meta: {
+        skillGrants: api.emptyGrantMap(),
+        toolGrants: api.emptyGrantMap(),
+        languageGrants: api.emptyGrantMap(),
+      },
+      skillProfs: profs,
+      tools: [],
+      languages: [],
+    };
   };
 
   api.setState(blank());
@@ -581,6 +605,48 @@ const PACK = {
   api.applyIdentitySkills('species', speciesA);
   api.clearSkillGrant('survival');
   eq('manual change clears the grant marker', api.getState().meta.skillGrants.species, ['perception']);
+
+  // Tools and languages follow the same ownership rules as skills.
+  const acolyte = {
+    skills: ['insight', 'religion'], tools: ["Calligrapher's Supplies"], languages: ['Celestial'],
+  };
+  api.setState(blank());
+  api.applyIdentityGrants('background', acolyte);
+  eq('background marks its two skills',
+    [api.getState().skillProfs.insight, api.getState().skillProfs.religion], [1, 1]);
+  eq('background adds its tool', api.getState().tools.map((item) => item.name), ["Calligrapher's Supplies"]);
+  eq('background adds its language', api.getState().languages.map((item) => item.name), ['Celestial']);
+  eq('background records the tool and language grants',
+    [api.getState().meta.toolGrants.background, api.getState().meta.languageGrants.background],
+    [["Calligrapher's Supplies"], ['Celestial']]);
+  api.applyIdentityGrants('background', null);
+  eq('leaving a background removes its tool and language',
+    [api.getState().tools.length, api.getState().languages.length], [0, 0]);
+  eq('leaving a background clears only granted skills', api.getState().skillProfs.insight, 0);
+
+  api.setState(blank());
+  api.applyIdentityGrants('background', acolyte);
+  api.applyIdentityGrants('species', { tools: ["Calligrapher's Supplies"], languages: ['Celestial'] });
+  api.applyIdentityGrants('background', null);
+  eq('a tool two sources grant survives one leaving', api.getState().tools.length, 1);
+  eq('a language two sources grant survives one leaving', api.getState().languages.length, 1);
+  api.clearNameGrant('toolGrants', "Calligrapher's Supplies");
+  eq('a manual edit releases the tool from every source', api.getState().meta.toolGrants.species, []);
+
+  const toolDraft = {
+    skills: { insight: 0, religion: 0 },
+    skillGrants: api.emptyGrantMap(),
+    toolGrants: api.emptyGrantMap(),
+    languageGrants: api.emptyGrantMap(),
+    tools: [],
+    languages: [],
+  };
+  api.builderApplyIdentityGrants(toolDraft, 'background', acolyte);
+  eq('builder applies background skills, tools and languages',
+    [toolDraft.skills.insight, toolDraft.skills.religion, toolDraft.tools, toolDraft.languages],
+    [1, 1, ["Calligrapher's Supplies"], ['Celestial']]);
+  api.builderApplyIdentityGrants(toolDraft, 'background', null);
+  eq('builder removes what the background added', [toolDraft.tools.length, toolDraft.languages.length], [0, 0]);
 
   // Builder drafts apply the same rules.
   const draft = {

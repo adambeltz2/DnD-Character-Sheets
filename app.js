@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -123,7 +123,9 @@ function defaultState() {
       level: 1,
       race: 'Human',
       subclass: '',
-      skillGrants: { species: [], subclass: [] },
+      skillGrants: { species: [], subclass: [], background: [] },
+      toolGrants: { species: [], subclass: [], background: [] },
+      languageGrants: { species: [], subclass: [], background: [] },
       background: 'Soldier',
       alignment: 'Neutral Good',
       xp: 0,
@@ -191,6 +193,8 @@ function defaultState() {
         uses: { max: 1, used: 0, recharge: 'short' },
       },
     ],
+    tools: [],
+    languages: [],
     notes: '',
   };
 }
@@ -230,12 +234,41 @@ function normalize(sheet) {
   sheet.meta.subclass = String(sheet.meta.subclass || '');
   // Only known skills are kept, so a hand-edited save cannot point a grant at
   // a key that would never render.
-  const grants = isObject(sheet.meta.skillGrants) ? sheet.meta.skillGrants : {};
-  const grantList = (value) => (Array.isArray(value) ? value : [])
+  const skillGrantList = (value) => (Array.isArray(value) ? value : [])
     .map((key) => String(key || '').trim())
     .filter((key) => SKILLS.some((skill) => skill.key === key))
     .filter((key, index, all) => all.indexOf(key) === index);
-  sheet.meta.skillGrants = { species: grantList(grants.species), subclass: grantList(grants.subclass) };
+  const grants = isObject(sheet.meta.skillGrants) ? sheet.meta.skillGrants : {};
+  sheet.meta.skillGrants = {
+    background: skillGrantList(grants.background),
+    species: skillGrantList(grants.species),
+    subclass: skillGrantList(grants.subclass),
+  };
+  // Tools and languages are open lists, so a grant is matched by name: case and
+  // surrounding space are ignored, and only names the sheet still holds count.
+  const nameGrantMap = (value) => {
+    const source = isObject(value) ? value : {};
+    const list = (items) => (Array.isArray(items) ? items : [])
+      .map((name) => String(name || '').trim().slice(0, 60))
+      .filter(Boolean)
+      .filter((name, index, all) => all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index);
+    return { background: list(source.background), species: list(source.species), subclass: list(source.subclass) };
+  };
+  sheet.meta.toolGrants = nameGrantMap(sheet.meta.toolGrants);
+  sheet.meta.languageGrants = nameGrantMap(sheet.meta.languageGrants);
+  const nameRows = (value) => {
+    const seen = [];
+    return (Array.isArray(value) ? value : []).map((row) => {
+      const name = String((isObject(row) ? row.name : row) || '').trim().slice(0, 60);
+      if (!name) return null;
+      const key = name.toLowerCase();
+      if (seen.includes(key)) return null;
+      seen.push(key);
+      return { id: row && row.id ? String(row.id) : uid(), name };
+    }).filter(Boolean).slice(0, 50);
+  };
+  sheet.tools = nameRows(sheet.tools);
+  sheet.languages = nameRows(sheet.languages);
   ABILITIES.forEach((ability) => {
     sheet.abilities[ability.key] = clamp(Math.round(num(sheet.abilities[ability.key], 10)), 1, 30);
   });
@@ -983,7 +1016,7 @@ document.addEventListener('keydown', (event) => {
 
 const HOMEBREW_CSV_COLUMNS = [
   'Type', 'Name', 'Qty', 'Level', 'School', 'Cast Time', 'Range', 'Components', 'Duration',
-  'Concentration', 'Ritual', 'Class', 'Skills', 'Category', 'AC', 'Strength', 'Stealth',
+  'Concentration', 'Ritual', 'Class', 'Skills', 'Tools', 'Languages', 'Category', 'AC', 'Strength', 'Stealth',
   'Damage', 'Damage Type', 'Properties', 'Weight (lb)', 'Cost', 'Description',
 ];
 
@@ -1028,6 +1061,10 @@ const HOMEBREW_CSV_KEYS = {
   skills: 'skills',
   proficiencies: 'skills',
   'skill proficiencies': 'skills',
+  tools: 'tools',
+  'tool proficiencies': 'tools',
+  languages: 'languages',
+  'language proficiencies': 'languages',
   category: 'category',
   ac: 'ac',
   strength: 'strMin',
@@ -1082,6 +1119,14 @@ function normalizeSkillList(value) {
     if (!keys.includes(key)) keys.push(key);
   });
   return { keys, unknown };
+}
+
+/** Tool or language names a pack grants, trimmed and de-duplicated. */
+function normalizeNameList(value) {
+  const list = splitHomebrewList(value)
+    .map((name) => String(name).trim().slice(0, 60))
+    .filter(Boolean);
+  return list.filter((name, index) => list.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === index);
 }
 
 /** The canonical skills an entry grants, ready for skillProfs. */
@@ -1221,7 +1266,16 @@ function normalizeHomebrewEntry(raw) {
   if (type === 'species') {
     const skills = normalizeSkillList(raw.skills ?? raw.proficiencies ?? raw.skillProficiencies);
     if (skills.unknown.length) return { problem: `unknown skill "${skills.unknown[0]}"` };
-    return { entry: { type, name, skills: skills.keys, desc } };
+    return {
+      entry: {
+        type,
+        name,
+        skills: skills.keys,
+        tools: normalizeNameList(raw.tools),
+        languages: normalizeNameList(raw.languages),
+        desc,
+      },
+    };
   }
 
   if (type === 'subclass') {
@@ -1238,6 +1292,8 @@ function normalizeHomebrewEntry(raw) {
         className,
         level: clamp(Math.round(num(raw.level, 3)), 1, 20),
         skills: skills.keys,
+        tools: normalizeNameList(raw.tools),
+        languages: normalizeNameList(raw.languages),
         desc,
       },
     };
@@ -1342,6 +1398,8 @@ function homebrewCsvRows(entries) {
       Ritual: spell && entry.ritual ? 'Yes' : '',
       Class: spell ? (entry.classes || []).join('; ') : type === 'feature' || subclass ? entry.className || '' : '',
       Skills: type === 'species' || subclass ? entrySkillLabels(entry).join('; ') : '',
+      Tools: type === 'species' || subclass ? (entry.tools || []).join('; ') : '',
+      Languages: type === 'species' || subclass ? (entry.languages || []).join('; ') : '',
       Category: weapon || armor || gear ? entry.category || '' : '',
       AC: armor ? num(entry.ac) : '',
       Strength: armor && entry.strMin ? num(entry.strMin) : '',
@@ -1440,6 +1498,9 @@ function setHomebrewPack(next, { backup = false } = {}) {
     toast('Homebrew not saved', 'Browser storage is full. Export the library to keep a copy.');
   }
   renderSrdList();
+  // Species, subclass and feature pickers on the sheet read the library, so
+  // refresh them too — an import should be visible as soon as it is closed.
+  render();
 }
 
 function readHomebrewBackup() {
@@ -1493,12 +1554,15 @@ function homebrewEntryDetail(entry) {
   }
   if (entry.type === 'species') {
     const skills = entrySkillLabels(entry);
-    return skills.length ? `Skills: ${skills.join(', ')}` : '';
+    const tools = Array.isArray(entry.tools) ? entry.tools : [];
+    return [skills.length ? `Skills: ${skills.join(', ')}` : '', tools.length ? `Tools: ${tools.join(', ')}` : '']
+      .filter(Boolean).join(' · ');
   }
   if (entry.type === 'subclass') {
     const skills = entrySkillLabels(entry);
+    const tools = Array.isArray(entry.tools) ? entry.tools : [];
     return [entry.className && `${entry.className} subclass`, entry.level ? `Level ${num(entry.level)}` : '',
-      skills.length ? `Skills: ${skills.join(', ')}` : '']
+      skills.length ? `Skills: ${skills.join(', ')}` : '', tools.length ? `Tools: ${tools.join(', ')}` : '']
       .filter(Boolean).join(' · ');
   }
   if (entry.type === 'armor') {
@@ -1722,10 +1786,17 @@ function homebrewIdentityEntry(type, name) {
     && String(entry.name || '').trim().toLowerCase() === key) || null;
 }
 
-/** A skill the player changed by hand is no longer owned by a species or subclass. */
+const GRANT_SOURCES = ['background', 'species', 'subclass'];
+
+/** A fresh ownership map for skills, tools or languages. */
+function emptyGrantMap() {
+  return { background: [], species: [], subclass: [] };
+}
+
+/** A skill the player changed by hand is no longer owned by any identity. */
 function clearSkillGrant(key) {
   if (!isObject(state.meta.skillGrants)) return;
-  ['species', 'subclass'].forEach((source) => {
+  GRANT_SOURCES.forEach((source) => {
     const list = Array.isArray(state.meta.skillGrants[source]) ? state.meta.skillGrants[source] : [];
     state.meta.skillGrants[source] = list.filter((item) => item !== key);
   });
@@ -1735,38 +1806,110 @@ function clearSkillGrant(key) {
 function skillGrantSource(key) {
   if (!isObject(state.meta.skillGrants)) return '';
   const grants = state.meta.skillGrants;
+  if ((grants.background || []).includes(key)) return state.meta.background ? `${state.meta.background} background` : 'background';
   if ((grants.species || []).includes(key)) return state.meta.race ? `${state.meta.race} species` : 'species';
   if ((grants.subclass || []).includes(key)) return state.meta.subclass ? `${state.meta.subclass} subclass` : 'subclass';
   return '';
 }
 
+function grantNameKey(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+/** A tool or language the player edited or removed is no longer owned by an identity. */
+function clearNameGrant(kind, name) {
+  const key = grantNameKey(name);
+  if (!key || !isObject(state.meta[kind])) return;
+  GRANT_SOURCES.forEach((source) => {
+    const list = Array.isArray(state.meta[kind][source]) ? state.meta[kind][source] : [];
+    state.meta[kind][source] = list.filter((item) => grantNameKey(item) !== key);
+  });
+}
+
+function listHasName(list, name) {
+  const key = grantNameKey(name);
+  return (list || []).some((item) => grantNameKey(isObject(item) ? item.name : item) === key);
+}
+
+function addNameRow(list, name) {
+  const value = String(name || '').trim().slice(0, 60);
+  if (!value || listHasName(list, value)) return false;
+  list.push({ id: uid(), name: value });
+  return true;
+}
+
+function removeNameRow(list, name) {
+  const key = grantNameKey(name);
+  return (list || []).filter((item) => grantNameKey(isObject(item) ? item.name : item) !== key);
+}
+
 /**
- * Applies a species or subclass's skills. Only the ranks the entry itself added
- * are recorded, so leaving that species later cannot remove a proficiency the
- * player picked by hand; a rank already at expertise is never lowered.
+ * Applies a species, subclass or background's skills. Only the ranks the entry
+ * itself added are recorded, so leaving that identity later cannot remove a
+ * proficiency the player picked by hand; a rank at expertise is never lowered.
+ * `target` is the sheet, or a builder draft with the same shape.
  */
-function applyIdentitySkills(source, entry) {
-  if (!isObject(state.meta.skillGrants)) state.meta.skillGrants = { species: [], subclass: [] };
-  const previous = Array.isArray(state.meta.skillGrants[source]) ? state.meta.skillGrants[source] : [];
-  const otherSource = source === 'species' ? 'subclass' : 'species';
-  const other = Array.isArray(state.meta.skillGrants[otherSource]) ? state.meta.skillGrants[otherSource] : [];
+function applyIdentitySkills(source, entry, target = state) {
+  if (!target || !isObject(target.meta)) return { added: [], removed: [] };
+  if (!isObject(target.meta.skillGrants)) target.meta.skillGrants = emptyGrantMap();
+  const previous = Array.isArray(target.meta.skillGrants[source]) ? target.meta.skillGrants[source] : [];
+  const others = GRANT_SOURCES.filter((key) => key !== source)
+    .flatMap((key) => (Array.isArray(target.meta.skillGrants[key]) ? target.meta.skillGrants[key] : []));
   const next = entrySkillKeys(entry);
 
   previous.forEach((key) => {
-    if (next.includes(key) || other.includes(key)) return;
-    if (num(state.skillProfs[key]) === 1) state.skillProfs[key] = 0;
+    if (next.includes(key) || others.includes(key)) return;
+    if (num(target.skillProfs[key]) === 1) target.skillProfs[key] = 0;
   });
 
   const kept = [];
   next.forEach((key) => {
-    const wasOff = num(state.skillProfs[key]) === 0;
-    if (wasOff) state.skillProfs[key] = 1;
+    const wasOff = num(target.skillProfs[key]) === 0;
+    if (wasOff) target.skillProfs[key] = 1;
     // A skill another identity also grants stays co-owned, so removing one
     // source cannot clear a proficiency the other still provides.
-    if (wasOff || previous.includes(key) || other.includes(key)) kept.push(key);
+    if (wasOff || previous.includes(key) || others.includes(key)) kept.push(key);
   });
-  state.meta.skillGrants[source] = kept;
+  target.meta.skillGrants[source] = kept;
   return { added: next.filter((key) => !previous.includes(key)), removed: previous.filter((key) => !next.includes(key)) };
+}
+
+/** The same ownership rule for tools and languages, matched by name. */
+function applyNameGrants(kind, source, names, target = state) {
+  if (!target || !isObject(target.meta)) return;
+  const grantMap = kind === 'toolGrants' ? 'toolGrants' : 'languageGrants';
+  const listKey = grantMap === 'toolGrants' ? 'tools' : 'languages';
+  if (!isObject(target.meta[grantMap])) target.meta[grantMap] = emptyGrantMap();
+  const previous = Array.isArray(target.meta[grantMap][source]) ? target.meta[grantMap][source] : [];
+  const others = GRANT_SOURCES.filter((key) => key !== source)
+    .flatMap((key) => (Array.isArray(target.meta[grantMap][key]) ? target.meta[grantMap][key] : []));
+  const next = (Array.isArray(names) ? names : [])
+    .map((name) => String(name || '').trim().slice(0, 60))
+    .filter(Boolean)
+    .filter((name, index, all) => all.findIndex((other) => grantNameKey(other) === grantNameKey(name)) === index);
+  if (!Array.isArray(target[listKey])) target[listKey] = [];
+
+  previous.forEach((name) => {
+    const key = grantNameKey(name);
+    if (next.some((item) => grantNameKey(item) === key) || others.some((item) => grantNameKey(item) === key)) return;
+    target[listKey] = removeNameRow(target[listKey], name);
+  });
+
+  const kept = [];
+  next.forEach((name) => {
+    const had = listHasName(target[listKey], name);
+    addNameRow(target[listKey], name);
+    if (!had || previous.some((item) => grantNameKey(item) === grantNameKey(name))
+      || others.some((item) => grantNameKey(item) === grantNameKey(name))) kept.push(name);
+  });
+  target.meta[grantMap][source] = kept;
+}
+
+/** Applies every proficiency an identity grants — skills, tools and languages. */
+function applyIdentityGrants(source, entry, target = state) {
+  applyIdentitySkills(source, entry, target);
+  applyNameGrants('toolGrants', source, entry && entry.tools, target);
+  applyNameGrants('languageGrants', source, entry && entry.languages, target);
 }
 
 /** Sets the species or subclass and applies the skills its library entry grants. */
@@ -1774,7 +1917,7 @@ function chooseIdentity(source, name, entry = homebrewIdentityEntry(source, name
   const value = String(name || '').trim();
   if (source === 'species') state.meta.race = value;
   else state.meta.subclass = value;
-  applyIdentitySkills(source, entry);
+  applyIdentityGrants(source, entry);
   return entry;
 }
 
@@ -1890,7 +2033,7 @@ function setPath(object, path, value) {
 function resolveListItem(list, id) {
   if (list === 'slots') return state.spellcasting.slots[num(id)];
   if (list === 'spells') return state.spellcasting.spells.find((item) => item.id === id);
-  if (list === 'attacks' || list === 'inventory' || list === 'features') {
+  if (list === 'attacks' || list === 'inventory' || list === 'features' || list === 'tools' || list === 'languages') {
     return state[list].find((item) => item.id === id);
   }
   return null;
@@ -1924,7 +2067,15 @@ function handleField(target) {
     setPath(state, path, value);
     // The pips only mean anything at 0 HP, so coming back up clears them.
     if (path === 'combat.curHp' && num(value) > 0) clearDeathSaves(state);
+    // Background grants differ between printings; re-read the chosen one.
+    if (path === 'meta.ruleset') {
+      applyIdentityGrants('background', srdBackground(state.meta.background, rulesetKey()));
+    }
   } else {
+    // A hand-edited tool or language is no longer the identity's to remove.
+    if (field === 'name' && (list === 'tools' || list === 'languages')) {
+      clearNameGrant(list === 'tools' ? 'toolGrants' : 'languageGrants', item.name);
+    }
     // Row fields take dotted paths too, so a counter can edit uses.max.
     setPath(item, field, value);
     // Any edit turns an SRD copy into homebrew, so the accent is dropped —
@@ -2189,9 +2340,13 @@ const ADD_ROW_FACTORIES = {
   spells: () => ({ id: uid(), name: 'New spell', level: 1, prepared: true }),
   inventory: () => ({ id: uid(), name: 'New item', qty: 1, weight: 0 }),
   features: () => ({ id: uid(), name: 'New feature', notes: '' }),
+  tools: () => ({ id: uid(), name: '' }),
+  languages: () => ({ id: uid(), name: '' }),
 };
 
-const FOCUS_PREFIX = { attacks: 'attack', spells: 'spell', inventory: 'item', features: 'feature' };
+const FOCUS_PREFIX = {
+  attacks: 'attack', spells: 'spell', inventory: 'item', features: 'feature', tools: 'tool', languages: 'lang',
+};
 
 function addRow(list) {
   const factory = ADD_ROW_FACTORIES[list];
@@ -2208,6 +2363,11 @@ function removeRow(list, id) {
   if (list === 'spells') {
     state.spellcasting.spells = state.spellcasting.spells.filter((item) => item.id !== id);
   } else if (state[list]) {
+    const item = state[list].find((row) => row.id === id);
+    // A hand removal takes the proficiency back from whichever identity
+    // granted it, so switching later cannot silently put it back.
+    if (item && list === 'tools') clearNameGrant('toolGrants', item.name);
+    if (item && list === 'languages') clearNameGrant('languageGrants', item.name);
     state[list] = state[list].filter((item) => item.id !== id);
   }
   commit();
@@ -3315,8 +3475,11 @@ function builderDraftSheet() {
     className: 'Fighter',
     level: 1,
     race: '',
+    background: '',
     subclass: '',
-    skillGrants: { species: [], subclass: [] },
+    skillGrants: emptyGrantMap(),
+    toolGrants: emptyGrantMap(),
+    languageGrants: emptyGrantMap(),
     alignment: '',
     ruleset: rulesetKey(),
     abilities: { method: 'pointbuy', scores: { ...BUILDER_SCORES } },
@@ -3324,6 +3487,8 @@ function builderDraftSheet() {
     attacks: [],
     inventory: [],
     armor: [],
+    tools: [],
+    languages: [],
     spells: [],
     features: [],
     featureKey: '',
@@ -3342,6 +3507,16 @@ function builderRaceOptions(draft) {
   const races = speciesOptions(draft.ruleset);
   const options = !current || races.includes(current) ? races : [...races, current];
   return `${current ? '' : '<option value="" selected>Choose a species…</option>'}`
+    + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
+    + '<option value="__other">Other…</option>';
+}
+
+/** The SRD backgrounds for a draft's edition, keeping a typed or imported one. */
+function builderBackgroundOptions(draft) {
+  const current = String(draft.background || '').trim();
+  const names = srdBackgrounds(draft.ruleset).map((entry) => entry.name);
+  const options = !current || names.includes(current) ? names : [...names, current];
+  return `<option value="" ${current ? '' : 'selected'}>— none —</option>`
     + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
     + '<option value="__other">Other…</option>';
 }
@@ -3378,6 +3553,11 @@ function builderCharacterStep(draft) {
           ${builderRaceOptions(draft)}
         </select>
       </label>
+      <label class="field"><span class="label">Background</span>
+        <select data-builder-field="background" aria-label="Background">
+          ${builderBackgroundOptions(draft)}
+        </select>
+      </label>
       <label class="field"><span class="label">Alignment</span>
         <select data-builder-field="alignment" aria-label="Alignment">
           ${builderAlignmentOptions(draft)}
@@ -3412,7 +3592,7 @@ function builderCharacterStep(draft) {
         <div class="builder-summary-row"><span>Proficiency bonus</span><strong>${fmt(profBonus(draft.level))}</strong></div>
         <div class="builder-summary-row"><span>Hit dice</span><strong>${clamp(num(draft.level, 1), 1, 20)}${esc(info.die)}</strong></div>
       </div>
-      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. Their skill proficiencies are applied automatically; other traits live in the homebrew description. Subclass options are the homebrew subclasses for the chosen class and work the same way; backgrounds are free text.</p>
+      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. Their skill proficiencies are applied automatically; other traits live in the homebrew description. Subclass options are the homebrew subclasses for the chosen class and work the same way. A background applies its two skills and tool proficiency; a language it leaves you to choose is added on the sheet.</p>
     </section>`;
 }
 
@@ -3614,12 +3794,15 @@ function builderReviewStep(draft) {
       ${row('Class &amp; level', `${esc(draft.className)} ${clamp(num(draft.level, 1), 1, 20)}`)}
       ${row('Subclass', esc(draft.subclass || '—'))}
       ${row('Species', esc(draft.race || '—'))}
+      ${row('Background', esc(draft.background || '—'))}
       ${row('Alignment', esc(draft.alignment || '—'))}
       ${row('Scores', ABILITIES.map((ability) => `${ability.short} ${num(scores[ability.key])} (${fmt(abilityMod(scores[ability.key]))})`).join(' · '))}
       ${row('Hit points', String(hp))}
       ${row('Armour Class', String(ac))}
       ${row('Proficiency', fmt(profBonus(draft.level)))}
       ${row('Skills', skills.length ? esc(skills.join(', ')) : '—')}
+      ${row('Tools', draft.tools.length ? esc(draft.tools.join(', ')) : '—')}
+      ${row('Languages', draft.languages.length ? esc(draft.languages.join(', ')) : '—')}
       ${row('Attacks', draft.attacks.length ? esc(draft.attacks.map((attack) => `${attack.name} ${fmt(attackTotal(attack))}`).join(' · ')) : '—')}
       ${row('Features', String(features.length))}
       ${row('Spells', String(draft.spells.length))}
@@ -3717,16 +3900,17 @@ function builderSetClass(name) {
   builderDraft.spells = [];
   // A subclass belongs to its class, so changing class starts that choice again.
   builderDraft.subclass = '';
-  builderDraft.skillGrants = { species: [], subclass: [] };
-  // Class skills reset, but a species belongs to the character, not the class.
-  builderApplyIdentitySkills(builderDraft, 'species', homebrewIdentityEntry('species', builderDraft.race));
+  builderApplyIdentityGrants(builderDraft, 'subclass', null);
+  // Class skills reset, but a species and background belong to the character.
+  builderApplyIdentityGrants(builderDraft, 'species', homebrewIdentityEntry('species', builderDraft.race));
   builderFocus = `[data-builder-class="${name}"]`;
   renderBuilder();
 }
 
-/** The species or subclass whose granted skill is currently marked, for the skills list. */
+/** The identity whose granted skill is currently marked, for the skills list. */
 function builderSkillSource(draft, key) {
   if (!draft || !isObject(draft.skillGrants)) return '';
+  if ((draft.skillGrants.background || []).includes(key)) return 'background';
   if ((draft.skillGrants.species || []).includes(key)) return 'species';
   if ((draft.skillGrants.subclass || []).includes(key)) return 'subclass';
   return '';
@@ -3735,14 +3919,14 @@ function builderSkillSource(draft, key) {
 /** Mirrors applyIdentitySkills against a builder draft instead of the saved sheet. */
 function builderApplyIdentitySkills(draft, source, entry) {
   if (!draft) return;
-  if (!isObject(draft.skillGrants)) draft.skillGrants = { species: [], subclass: [] };
+  if (!isObject(draft.skillGrants)) draft.skillGrants = emptyGrantMap();
   const previous = Array.isArray(draft.skillGrants[source]) ? draft.skillGrants[source] : [];
-  const otherSource = source === 'species' ? 'subclass' : 'species';
-  const other = Array.isArray(draft.skillGrants[otherSource]) ? draft.skillGrants[otherSource] : [];
+  const others = GRANT_SOURCES.filter((key) => key !== source)
+    .flatMap((key) => (Array.isArray(draft.skillGrants[key]) ? draft.skillGrants[key] : []));
   const next = entrySkillKeys(entry);
 
   previous.forEach((key) => {
-    if (next.includes(key) || other.includes(key)) return;
+    if (next.includes(key) || others.includes(key)) return;
     if (draft.skills[key]) draft.skills[key] = 0;
   });
 
@@ -3750,14 +3934,52 @@ function builderApplyIdentitySkills(draft, source, entry) {
   next.forEach((key) => {
     const wasOff = !draft.skills[key];
     if (wasOff) draft.skills[key] = 1;
-    if (wasOff || previous.includes(key) || other.includes(key)) kept.push(key);
+    if (wasOff || previous.includes(key) || others.includes(key)) kept.push(key);
   });
   draft.skillGrants[source] = kept;
 }
 
+/** Mirrors applyNameGrants against a builder draft's plain name lists. */
+function builderApplyNameGrants(draft, kind, source, names) {
+  if (!draft) return;
+  const grantMap = kind === 'toolGrants' ? 'toolGrants' : 'languageGrants';
+  const listKey = grantMap === 'toolGrants' ? 'tools' : 'languages';
+  if (!isObject(draft[grantMap])) draft[grantMap] = emptyGrantMap();
+  const previous = Array.isArray(draft[grantMap][source]) ? draft[grantMap][source] : [];
+  const others = GRANT_SOURCES.filter((key) => key !== source)
+    .flatMap((key) => (Array.isArray(draft[grantMap][key]) ? draft[grantMap][key] : []));
+  const next = (Array.isArray(names) ? names : [])
+    .map((name) => String(name || '').trim().slice(0, 60))
+    .filter(Boolean)
+    .filter((name, index, all) => all.findIndex((other) => grantNameKey(other) === grantNameKey(name)) === index);
+  if (!Array.isArray(draft[listKey])) draft[listKey] = [];
+
+  previous.forEach((name) => {
+    const key = grantNameKey(name);
+    if (next.some((item) => grantNameKey(item) === key) || others.some((item) => grantNameKey(item) === key)) return;
+    draft[listKey] = draft[listKey].filter((item) => grantNameKey(item) !== key);
+  });
+
+  const kept = [];
+  next.forEach((name) => {
+    const had = draft[listKey].some((item) => grantNameKey(item) === grantNameKey(name));
+    if (!had) draft[listKey].push(name);
+    if (!had || previous.some((item) => grantNameKey(item) === grantNameKey(name))
+      || others.some((item) => grantNameKey(item) === grantNameKey(name))) kept.push(name);
+  });
+  draft[grantMap][source] = kept;
+}
+
+/** Applies every proficiency a draft's identity grants. */
+function builderApplyIdentityGrants(draft, source, entry) {
+  builderApplyIdentitySkills(draft, source, entry);
+  builderApplyNameGrants(draft, 'toolGrants', source, entry && entry.tools);
+  builderApplyNameGrants(draft, 'languageGrants', source, entry && entry.languages);
+}
+
 function clearBuilderSkillGrant(draft, key) {
   if (!draft || !isObject(draft.skillGrants)) return;
-  ['species', 'subclass'].forEach((source) => {
+  GRANT_SOURCES.forEach((source) => {
     const list = Array.isArray(draft.skillGrants[source]) ? draft.skillGrants[source] : [];
     draft.skillGrants[source] = list.filter((item) => item !== key);
   });
@@ -3880,6 +4102,7 @@ function applyBuilder() {
   sheet.meta.className = draft.className;
   sheet.meta.level = clamp(num(draft.level, 1), 1, 20);
   sheet.meta.race = draft.race;
+  sheet.meta.background = String(draft.background || '').trim();
   sheet.meta.subclass = String(draft.subclass || '').trim();
   // A draft opened before alignment was asked for has no value: leave the
   // sheet's own blank rather than writing "undefined" into the field.
@@ -3893,6 +4116,7 @@ function applyBuilder() {
     sheet.skillProfs[skill.key] = draft.skills[skill.key] ? 1 : 0;
   });
   sheet.meta.skillGrants = {
+    background: (draft.skillGrants.background || []).filter((key) => sheet.skillProfs[key]),
     species: (draft.skillGrants.species || []).filter((key) => sheet.skillProfs[key]),
     subclass: (draft.skillGrants.subclass || []).filter((key) => sheet.skillProfs[key]),
   };
@@ -3903,6 +4127,23 @@ function applyBuilder() {
   sheet.combat.ac = armorClassFor(draft.armor, abilityMod(scores.dex));
   sheet.attacks = draft.attacks.map((attack) => ({ ...attack }));
   sheet.inventory = draft.inventory.map((item) => ({ ...item }));
+  sheet.tools = (draft.tools || [])
+    .map((name) => ({ id: uid(), name: String(name || '').trim().slice(0, 60) }))
+    .filter((item) => item.name);
+  sheet.languages = (draft.languages || [])
+    .map((name) => ({ id: uid(), name: String(name || '').trim().slice(0, 60) }))
+    .filter((item) => item.name);
+  const grantedNames = (names, list) => (Array.isArray(names) ? names : []).filter((name) => listHasName(list, name));
+  sheet.meta.toolGrants = {
+    background: grantedNames(draft.toolGrants && draft.toolGrants.background, sheet.tools),
+    species: grantedNames(draft.toolGrants && draft.toolGrants.species, sheet.tools),
+    subclass: grantedNames(draft.toolGrants && draft.toolGrants.subclass, sheet.tools),
+  };
+  sheet.meta.languageGrants = {
+    background: grantedNames(draft.languageGrants && draft.languageGrants.background, sheet.languages),
+    species: grantedNames(draft.languageGrants && draft.languageGrants.species, sheet.languages),
+    subclass: grantedNames(draft.languageGrants && draft.languageGrants.subclass, sheet.languages),
+  };
   sheet.spellcasting.ability = info.spellAbility || 'int';
   // A new character has no hand-set slots, so the class table fills them.
   applySlotProposal(sheet, slotProposal(sheet.meta.className, sheet.meta.level, sheet.meta.ruleset));
@@ -3970,15 +4211,30 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'race') {
       if (field.value !== '__other') {
         draft.race = field.value;
-        builderApplyIdentitySkills(draft, 'species', homebrewIdentityEntry('species', draft.race));
+        builderApplyIdentityGrants(draft, 'species', homebrewIdentityEntry('species', draft.race));
         return;
       }
       const entered = window.prompt('Species', draft.race || '');
       const name = String(entered || '').trim();
       if (name) draft.race = name;
-      builderApplyIdentitySkills(draft, 'species', homebrewIdentityEntry('species', draft.race));
+      builderApplyIdentityGrants(draft, 'species', homebrewIdentityEntry('species', draft.race));
       // Re-render so the select shows the typed name instead of "Other…".
       builderFocus = '[data-builder-field="race"]';
+      renderBuilder();
+      return;
+    }
+    if (key === 'background') {
+      if (field.value !== '__other') {
+        draft.background = field.value;
+        builderApplyIdentityGrants(draft, 'background', srdBackground(draft.background, draft.ruleset));
+        return;
+      }
+      const entered = window.prompt('Background', draft.background || '');
+      const name = String(entered || '').trim();
+      if (name) draft.background = name;
+      builderApplyIdentityGrants(draft, 'background', srdBackground(draft.background, draft.ruleset));
+      // Re-render so the select shows the typed name instead of "Other…".
+      builderFocus = '[data-builder-field="background"]';
       renderBuilder();
       return;
     }
@@ -3998,13 +4254,13 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'subclass') {
       if (field.value !== '__other') {
         draft.subclass = field.value;
-        builderApplyIdentitySkills(draft, 'subclass', homebrewIdentityEntry('subclass', draft.subclass));
+        builderApplyIdentityGrants(draft, 'subclass', homebrewIdentityEntry('subclass', draft.subclass));
         return;
       }
       const entered = window.prompt('Subclass', draft.subclass || '');
       const name = String(entered || '').trim();
       if (name) draft.subclass = name;
-      builderApplyIdentitySkills(draft, 'subclass', homebrewIdentityEntry('subclass', draft.subclass));
+      builderApplyIdentityGrants(draft, 'subclass', homebrewIdentityEntry('subclass', draft.subclass));
       // Re-render so the select shows the typed subclass instead of "Other…".
       builderFocus = '[data-builder-field="subclass"]';
       renderBuilder();
@@ -4027,6 +4283,8 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'ruleset') {
       draft.ruleset = field.value;
       draft.featureKey = '';
+      // Background grants differ between printings, so re-read the chosen one.
+      builderApplyIdentityGrants(draft, 'background', srdBackground(draft.background, draft.ruleset));
       builderFocus = '[data-builder-field="ruleset"]';
       renderBuilder();
       loadSrdData(draft.ruleset).then(() => {
@@ -4421,7 +4679,7 @@ function renderIdentity(pb) {
             ${subclassPicker(meta)}
           </label>
           <label class="field"><span class="label">Background</span>
-            <input type="text" data-path="meta.background" data-focus-key="meta.background" value="${esc(meta.background)}" aria-label="Background">
+            ${backgroundPicker(meta)}
           </label>
           <label class="field"><span class="label">Alignment</span>
             ${alignmentPicker(meta)}
@@ -4446,6 +4704,7 @@ function renderIdentity(pb) {
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
         <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
+        ${backgroundNote()}
         ${identityHomebrewNote()}
       </div>
       <div class="quick-stats">
@@ -4513,6 +4772,49 @@ const SRD_RACES = {
 /** The SRD race list for an edition; an unknown edition falls back to 2014. */
 function srdRaces(ruleset) {
   return SRD_RACES[ruleset] || SRD_RACES['2014'];
+}
+
+/*
+ * The backgrounds the SRD actually ships, with the proficiencies each grants.
+ * SRD 5.1 carries one (Acolyte); SRD 5.2.1 carries four. A 2024 background also
+ * grants an origin feat and equipment, which the sheet leaves on the feature
+ * and inventory lists rather than inventing a rule for them.
+ */
+const SRD_BACKGROUNDS = {
+  '2014': [
+    { name: 'Acolyte', skills: ['insight', 'religion'], tools: [], languages: 2 },
+  ],
+  '2024': [
+    { name: 'Acolyte', skills: ['insight', 'religion'], tools: ["Calligrapher's Supplies"] },
+    { name: 'Criminal', skills: ['sleight-of-hand', 'stealth'], tools: ["Thieves' Tools"] },
+    { name: 'Sage', skills: ['arcana', 'history'], tools: ["Calligrapher's Supplies"] },
+    { name: 'Soldier', skills: ['athletics', 'intimidation'], tools: ['Gaming set'] },
+  ],
+};
+
+/** The SRD backgrounds for an edition; an unknown edition falls back to 2014. */
+function srdBackgrounds(ruleset) {
+  return SRD_BACKGROUNDS[ruleset] || SRD_BACKGROUNDS['2014'];
+}
+
+/** One background's grants, or null for a free-text or unknown background. */
+function srdBackground(name, ruleset) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return null;
+  return srdBackgrounds(ruleset).find((entry) => entry.name.toLowerCase() === key) || null;
+}
+
+/** "Insight, Religion · Calligrapher's Supplies · 2 languages of your choice" */
+function backgroundGrantSummary(entry) {
+  if (!entry) return '';
+  const skills = entrySkillLabels(entry);
+  const tools = Array.isArray(entry.tools) ? entry.tools : [];
+  const languages = num(entry.languages);
+  return [
+    skills.length ? skills.join(', ') : '',
+    tools.join(', '),
+    languages ? `${languages} language${languages === 1 ? '' : 's'} of your choice` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 /** Homebrew species names, so the pickers can offer them beside the SRD's. */
@@ -4600,7 +4902,14 @@ function identityHomebrewNote() {
       const skills = entrySkillKeys(entry)
         .filter((granted) => num(state.skillProfs[granted]) >= 1)
         .map(skillLabel);
-      const note = [short, skills.length ? `Proficient: ${skills.join(', ')}` : ''].filter(Boolean).join(' · ');
+      const tools = (Array.isArray(entry.tools) ? entry.tools : []).filter((name) => listHasName(state.tools, name));
+      const languages = (Array.isArray(entry.languages) ? entry.languages : []).filter((name) => listHasName(state.languages, name));
+      const note = [
+        short,
+        skills.length ? `Proficient: ${skills.join(', ')}` : '',
+        tools.length ? `Tools: ${tools.join(', ')}` : '',
+        languages.length ? `Languages: ${languages.join(', ')}` : '',
+      ].filter(Boolean).join(' · ');
       return note ? `<span><strong>${esc(entry.name)}</strong> — ${esc(note)}</span>` : '';
     })
     .filter(Boolean);
@@ -4624,6 +4933,45 @@ function pickRace(value) {
   if (!value) return;
   chooseIdentity('species', value);
   commit();
+}
+
+/** A background picker: the SRD's short list plus any value already on the sheet. */
+function backgroundPicker(meta) {
+  const current = String(meta.background || '').trim();
+  const names = srdBackgrounds(rulesetKey()).map((entry) => entry.name);
+  const options = !current || names.includes(current) ? names : [...names, current];
+  return `<select data-background-picker data-focus-key="meta.background" aria-label="Background">
+    <option value="" ${current ? '' : 'selected'}>— none —</option>
+    ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+    <option value="__other">Other…</option>
+  </select>`;
+}
+
+/** Sets the background and applies the proficiencies its SRD entry grants. */
+function pickBackground(value) {
+  if (value === '__other') {
+    const entered = window.prompt('Background', String(state.meta.background || ''));
+    const name = String(entered || '').trim();
+    // Cancelled or blank: re-render so the picker falls back to the real value.
+    if (!name) {
+      render();
+      return;
+    }
+    state.meta.background = name;
+  } else {
+    state.meta.background = value || '';
+  }
+  applyIdentityGrants('background', srdBackground(state.meta.background, rulesetKey()));
+  commit();
+}
+
+/** What the chosen background grants, including any choice it leaves open. */
+function backgroundNote() {
+  const entry = srdBackground(state.meta.background, rulesetKey());
+  const granted = backgroundGrantSummary(entry);
+  return granted
+    ? `<p class="ruleset-note identity-background"><strong>${esc(entry.name)}</strong> — ${esc(granted)}</p>`
+    : '';
 }
 
 /*
@@ -4749,6 +5097,44 @@ function renderSkills() {
       <div class="legend">
         <span>○ none</span><span>● proficient</span><span>★ expertise</span>
         <span>Shift-click advantage · Alt-click disadvantage</span>
+      </div>
+    </section>`;
+}
+
+/** One editable column of tools or languages. */
+function renderNameRows(list, label, placeholder) {
+  const prefix = list === 'tools' ? 'tool' : 'lang';
+  return state[list].length ? state[list].map((item) => `
+        <div class="prof-row">
+          <input type="text" data-list="${list}" data-id="${item.id}" data-field="name"
+            data-focus-key="${prefix}-${item.id}-name" value="${esc(item.name)}"
+            placeholder="${esc(placeholder)}" aria-label="${label} name">
+          <button type="button" class="icon-btn" data-action="remove-row" data-list="${list}" data-id="${item.id}"
+            aria-label="Remove ${esc(item.name || label)}">×</button>
+        </div>`).join('') : `<p class="empty">No ${label.toLowerCase()}s recorded.</p>`;
+}
+
+/** Tools and languages as their own lists, with background grants marked by name. */
+function renderProficiencies() {
+  const entry = srdBackground(state.meta.background, rulesetKey());
+  const granted = backgroundGrantSummary(entry);
+  return `
+    <section class="card" aria-label="Tools and languages" data-empty="${state.tools.length || state.languages.length ? 'false' : 'true'}">
+      <div class="card-head">
+        <h2>Tools &amp; Languages</h2>
+        <span class="hint">${granted ? `${esc(entry.name)}: ${esc(granted)}` : 'Proficiencies and languages known'}</span>
+      </div>
+      <div class="prof-grid">
+        <div>
+          <h3 class="prof-title">Tools</h3>
+          <div class="prof-list">${renderNameRows('tools', 'Tool', 'Thieves’ tools')}</div>
+          <button type="button" class="link-btn" data-action="add-row" data-list="tools">+ Add tool</button>
+        </div>
+        <div>
+          <h3 class="prof-title">Languages</h3>
+          <div class="prof-list">${renderNameRows('languages', 'Language', 'Elvish')}</div>
+          <button type="button" class="link-btn" data-action="add-row" data-list="languages">+ Add language</button>
+        </div>
       </div>
     </section>`;
 }
@@ -5241,6 +5627,7 @@ function view() {
         <div class="col">
           ${renderAbilities(pb)}
           ${renderSkills()}
+          ${renderProficiencies()}
           ${renderDice()}
           ${renderInventory()}
         </div>
@@ -5346,6 +5733,10 @@ app.addEventListener('change', (event) => {
   }
   if (target.dataset && target.dataset.racePicker !== undefined) {
     pickRace(target.value);
+    return;
+  }
+  if (target.dataset && target.dataset.backgroundPicker !== undefined) {
+    pickBackground(target.value);
     return;
   }
   if (target.dataset && target.dataset.alignmentPicker !== undefined) {

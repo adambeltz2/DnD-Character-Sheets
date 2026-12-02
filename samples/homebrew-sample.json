@@ -59,6 +59,8 @@
       "type": "species",
       "name": "Saltborn",
       "skills": ["Perception", "Survival"],
+      "tools": ["Herbalism kit"],
+      "languages": ["Aquan"],
       "desc": "Born between tide and hearth. You can breathe salt water, hold your breath for an hour, and see in dim light within 60 feet as if it were bright light."
     },
     {
@@ -67,6 +69,7 @@
       "class": "Fighter",
       "level": 3,
       "skills": ["Insight"],
+      "tools": ["Navigator's tools"],
       "desc": "A Fighter subclass for guards of the docks. At 3rd level you gain a swim speed equal to your walking speed and can shout a warning that gives one ally within 30 feet advantage on its next saving throw."
     }
   ]

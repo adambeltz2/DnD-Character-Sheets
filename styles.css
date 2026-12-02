@@ -534,6 +534,29 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   color: var(--muted);
 }
 
+/* ----------------------------- tools & languages ----------------------------- */
+
+.prof-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 18px; }
+
+.prof-title {
+  margin: 0 0 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.prof-list { display: grid; gap: 4px; margin-bottom: 8px; }
+
+.prof-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+.prof-row input { padding: 7px 9px; font-size: 13.5px; }
+
 /* ----------------------------- dice ----------------------------- */
 
 .dice-controls { display: flex; gap: 8px; }
@@ -1590,6 +1613,7 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .head-actions,
   .btn, .mini-btn, .icon-btn, .link-btn, .chip { display: none !important; }
   .card[aria-label="Dice roller"] { display: none !important; }
+  .card[data-empty="true"] { display: none !important; }
 
   .sheet { width: auto; max-width: none; margin: 0; padding: 0; display: block; }
   /* Balanced columns: cards flow in reading order and break at card edges,
@@ -1677,6 +1701,13 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .skill-row.prof-1 .skill-name { font-weight: 600; }
   .skill-row.prof-2 .skill-name { font-weight: 700; color: #000000; }
   .skill-bonus { color: #000000; }
+
+  .prof-grid { grid-template-columns: 1fr; gap: 6pt; }
+  .prof-title { font-size: 7.5pt; margin-bottom: 3pt; }
+  .prof-list { gap: 1pt; }
+  .prof-list .empty { display: none !important; }
+  .prof-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .prof-row input { padding: 0 !important; border-bottom: 1px solid var(--border) !important; }
 
   .derived { color: #000000; font-size: 12pt; min-height: auto; padding: 3pt 5pt; border-radius: 4px; }
   .hp-bar { background: #fff; border: 1px solid var(--border); height: 16pt; border-radius: 4px; }

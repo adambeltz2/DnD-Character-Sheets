@@ -76,7 +76,7 @@ function functionDeclaration(name) {
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
-  'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET'];
+  'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -89,7 +89,7 @@ const functions = [
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
   'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
-  'srdRaces',
+  'srdRaces', 'srdBackgrounds', 'srdBackground',
 ];
 
 const code = [
@@ -99,7 +99,7 @@ const code = [
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt,',
   '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
-  '  SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
+  '  SRD_BACKGROUNDS, SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
@@ -111,6 +111,7 @@ const code = [
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
   '  armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
+  '  srdBackgrounds, srdBackground,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -349,13 +350,38 @@ eq('rank "1" parses', normalized((s) => { s.skillProfs.stealth = '1'; }).skillPr
 eq('rank "" becomes 0', normalized((s) => { s.skillProfs.stealth = ''; }).skillProfs.stealth, 0);
 eq('rank null becomes 0', normalized((s) => { s.skillProfs.stealth = null; }).skillProfs.stealth, 0);
 eq('every skill gets a rank', api.SKILLS.every((skill) => typeof normalized(() => {}).skillProfs[skill.key] === 'number'), true);
-eq('skill grants default empty', JSON.stringify(normalized(() => {}).meta.skillGrants), '{"species":[],"subclass":[]}');
+eq('skill grants default empty', JSON.stringify(normalized(() => {}).meta.skillGrants), '{"background":[],"species":[],"subclass":[]}');
 eq('grants keep known keys once', normalized((s) => {
   s.meta.skillGrants = { species: ['perception', 'perception', 'bogus', 'Perception'], subclass: 'nope' };
 }).meta.skillGrants.species.join(), 'perception');
 eq('a non-list grant becomes empty', normalized((s) => {
   s.meta.skillGrants = { species: [], subclass: 'nope' };
 }).meta.skillGrants.subclass.join(), '');
+
+// Tools and languages are first-class lists, clamped like the rest.
+eq('tools default empty', JSON.stringify(normalized(() => {}).tools), '[]');
+eq('languages default empty', JSON.stringify(normalized(() => {}).languages), '[]');
+{
+  const named = normalized((s) => {
+    s.tools = [{ name: ' Thieves’ tools ' }, { name: 'thieves’ tools' }, { name: '' }];
+    s.languages = ['Common', 'common', 'Elvish'];
+    s.meta.toolGrants = { background: [" Thieves' tools "], species: 'nope' };
+  });
+  eq('tools are trimmed and de-duplicated by name', JSON.stringify(named.tools.map((item) => item.name)), JSON.stringify(['Thieves’ tools']));
+  eq('languages are trimmed and de-duplicated by name', JSON.stringify(named.languages.map((item) => item.name)), JSON.stringify(['Common', 'Elvish']));
+  eq('tool grants keep a name once', JSON.stringify(named.meta.toolGrants.background), JSON.stringify(["Thieves' tools"]));
+  eq('a non-list tool grant becomes empty', named.meta.toolGrants.species.length, 0);
+}
+
+// Backgrounds ship only what the SRD actually contains, with real skill keys.
+eq('2014 background list', api.srdBackgrounds('2014').map((entry) => entry.name).join(), 'Acolyte');
+eq('2024 background list', api.srdBackgrounds('2024').map((entry) => entry.name).join(),
+  'Acolyte,Criminal,Sage,Soldier');
+ok('every background skill is a known skill', Object.values(api.SRD_BACKGROUNDS).flat()
+  .every((entry) => entry.skills.every((key) => api.SKILLS.some((skill) => skill.key === key))));
+eq('2014 Acolyte leaves two languages to choose', api.srdBackground('acolyte', '2014').languages, 2);
+eq('2024 Criminal grants thieves’ tools', api.srdBackground('Criminal', '2024').tools.join(), "Thieves' Tools");
+eq('a background outside the edition is unknown', api.srdBackground('Sailor', '2014'), null);
 
 // The end-to-end case that motivated this: a triple-proficiency import.
 {
