@@ -88,7 +88,7 @@ const functions = [
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
-  'weaponForAttack', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
+  'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -113,7 +113,7 @@ const code = [
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
-  '  weaponForAttack, attackDerivation, attackMatches, syncedAttacks, attackDrift,',
+  '  weaponForAttack, attackProficient, attackDerivation, attackMatches, syncedAttacks, attackDrift,',
   '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
@@ -884,6 +884,27 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
       { scores, level: 1 }, { scores: raised, level: 1 }, weapons)[0].bonus, '+7');
   eq('a level-up that raises proficiency moves the row',
     api.syncedAttacks([plusOne], { scores, level: 4 }, { scores, level: 5 }, weapons)[0].bonus, '+6');
+
+  // A weapon the character is not trained with keeps its ability modifier but
+  // loses the proficiency bonus, and the sync chip follows that same number.
+  const untrained = { ...plusOne, proficient: false, bonus: '+3' };
+  eq('a row with no proficiency flag is proficient', api.attackProficient(plusOne), true);
+  eq('a row marked non-proficient is not', api.attackProficient(untrained), false);
+  eq('a non-proficient row drops the proficiency bonus', api.attackDerivation(untrained, scores, 1, weapons).bonus, '+3');
+  eq('non-proficiency never touches the damage', api.attackDerivation(untrained, scores, 1, weapons).damage, '1d8+3 slashing');
+  eq('a non-proficient row matching its numbers has no sync chip',
+    api.attackDrift(untrained, scores, 1, weapons), null);
+  eq('a proficient row carrying the non-proficient bonus shows the chip',
+    api.attackDrift({ ...untrained, proficient: true }, scores, 1, weapons).bonus, '+5');
+  eq('a non-proficient row follows a score change without gaining proficiency',
+    `${api.syncedAttacks([untrained], { scores, level: 1 }, { scores: raised, level: 1 }, weapons)[0].bonus}`,
+    '+4');
+  eq('a higher proficiency bonus never moves a non-proficient row',
+    api.syncedAttacks([untrained], { scores, level: 4 }, { scores, level: 5 }, weapons)[0].bonus, '+3');
+  eq('marking a row non-proficient keeps the flag through a sync',
+    api.syncedAttacks([untrained], { scores, level: 1 }, { scores: raised, level: 1 }, weapons)[0].proficient, false);
+  eq('a non-proficient row is still a weapon row for the chip',
+    Boolean(api.attackDrift({ ...untrained, bonus: '+9' }, scores, 1, weapons)), true);
 
   eq('a row that matches the scores has no sync chip', api.attackDrift(plusOne, scores, 1, weapons), null);
   eq('a stale row reports the numbers it should have',

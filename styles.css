@@ -885,7 +885,9 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   padding: 5px 0;
 }
 
-.attack-row { grid-template-columns: minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
+.attack-row { grid-template-columns: 18px minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
+/* The tick beside an attack records proficiency; it is not a roll button. */
+.attack-row .attack-prof { justify-self: center; }
 
 .attack-bonus { display: flex; align-items: center; gap: 4px; }
 .attack-bonus > input { flex: 1 1 auto; min-width: 0; }
@@ -1403,8 +1405,8 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .card { padding: 14px; }
   .quick-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .attack-row { grid-template-columns: minmax(0, 1fr) 112px auto; }
-  .attack-row .damage-input { grid-column: 1 / 3; }
+  .attack-row { grid-template-columns: 18px minmax(0, 1fr) 112px auto; }
+  .attack-row .damage-input { grid-column: 2 / 4; }
   .item-row { grid-template-columns: minmax(0, 1fr) 48px 62px auto; }
   .spell-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .spell-row select { grid-column: 2; }
@@ -1859,6 +1861,10 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .ac-part input { width: 22pt; padding: 0 !important; font-size: 9pt !important; }
   .ac-part-sum { margin-left: 0; font-size: 8pt; }
   .hp-numbers { gap: 6pt; }
+
+  /* Proficiency is a control; the printed bonus already leaves it out. */
+  .attack-prof { display: none !important; }
+  .attack-row { grid-template-columns: minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
 
   /* The paper carries the held spell and the ticked conditions, not the
      chips, save box or anything else that only works on screen. */

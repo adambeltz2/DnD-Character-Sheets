@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.22.0';
+const APP_VERSION = '1.23.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -345,6 +345,9 @@ function normalize(sheet) {
   sheet.attacks.forEach((attack) => {
     if (!attack || typeof attack !== 'object') return;
     attack.magic = clamp(Math.round(num(attack.magic)), 0, 10);
+    // A row is proficient unless it says otherwise, so only a real false is
+    // worth storing; the flag is absent on every sheet written before it.
+    if (attack.proficient !== false) delete attack.proficient;
   });
   if (!Array.isArray(sheet.inventory)) sheet.inventory = [];
   if (!Array.isArray(sheet.features)) sheet.features = [];
@@ -2149,11 +2152,25 @@ function handleField(target) {
     if (field === 'name' && (list === 'tools' || list === 'languages')) {
       clearNameGrant(list === 'tools' ? 'toolGrants' : 'languageGrants', item.name);
     }
+    // Recording proficiency changes what a weapon row derives, so a row still
+    // carrying the old numbers follows the tick; a row typed over waits for
+    // the sync chip, like every other hand edit.
+    const before = list === 'attacks' && field === 'proficient'
+      ? attackDerivation(item, state.abilities, state.meta.level, sheetWeapons())
+      : null;
     // Row fields take dotted paths too, so a counter can edit uses.max.
     setPath(item, field, value);
+    if (before && attackMatches(item, before)) {
+      const after = attackDerivation(item, state.abilities, state.meta.level, sheetWeapons());
+      if (after) {
+        item.bonus = after.bonus;
+        item.damage = after.damage;
+      }
+    }
     // Any edit turns an SRD copy into homebrew, so the accent is dropped —
-    // except marking a use spent, which does not change the feature itself.
-    if (item.srd && field !== 'prepared' && !field.startsWith('uses.')) delete item.srd;
+    // except marking a use spent or a weapon's proficiency, neither of which
+    // changes the feature or weapon itself.
+    if (item.srd && field !== 'prepared' && field !== 'proficient' && !field.startsWith('uses.')) delete item.srd;
   }
   commit();
   if (path === 'meta.ruleset') {
@@ -2839,6 +2856,7 @@ function exportSheet() {
 /* CSV export: one row per item, filtered by the Type column. */
 const CSV_COLUMNS = [
   'Type', 'Name', 'Qty', 'Weight (lb)', 'Total (lb)', 'Spell Level', 'Prepared', 'Attack Bonus', 'Magic', 'Damage',
+  'Proficient',
 ];
 
 function csvCell(value) {
@@ -2859,7 +2877,8 @@ function csvRows(sheet) {
     ]);
   });
   sheet.attacks.forEach((attack) => {
-    rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, num(attack.magic) || '', attack.damage]);
+    rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, num(attack.magic) || '', attack.damage,
+      attackProficient(attack) ? 'Yes' : 'No']);
   });
   sheet.spellcasting.spells.forEach((spell) => {
     rows.push([
@@ -2868,10 +2887,10 @@ function csvRows(sheet) {
   });
   // Tools and languages are name-only lists, so only the Type and Name cells apply.
   (sheet.tools || []).forEach((tool) => {
-    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '']);
+    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '', '']);
   });
   (sheet.languages || []).forEach((language) => {
-    rows.push(['Language', language.name, '', '', '', '', '', '', '', '']);
+    rows.push(['Language', language.name, '', '', '', '', '', '', '', '', '']);
   });
   return rows;
 }
@@ -2970,6 +2989,7 @@ function applyCsv(sheet, rows) {
     bonus: header.indexOf('attack bonus'),
     magic: header.indexOf('magic'),
     damage: header.indexOf('damage'),
+    proficient: header.indexOf('proficient'),
   };
 
   const counts = { added: 0, updated: 0, skipped: 0 };
@@ -3034,6 +3054,12 @@ function applyCsv(sheet, rows) {
         ? (existing ? clamp(Math.round(num(target.magic)), 0, 10) : 0)
         : clamp(Math.round(num(magic, 0)), 0, 10);
       target.damage = damage === undefined ? (existing ? target.damage : '') : damage;
+      // A blank cell keeps what the sheet says, like Magic.
+      const proficient = cell('proficient');
+      if (proficient !== undefined && proficient !== '') {
+        if (csvBool(proficient)) delete target.proficient;
+        else target.proficient = false;
+      }
     } else {
       const level = cell('level');
       target.level = level === '' || level === undefined
@@ -3665,10 +3691,19 @@ function weaponForAttack(attack, weapons) {
 }
 
 /**
+ * Weapon rows are proficient unless they say otherwise: the tick beside an
+ * attack is how a character records a weapon they are not trained with.
+ */
+function attackProficient(attack) {
+  return !attack || attack.proficient !== false;
+}
+
+/**
  * The numbers an SRD weapon gives at these scores and level: ability modifier
  * plus proficiency to hit, the weapon's damage die plus the same ability
  * modifier to damage. A row's magic bonus is separate and follows the same
- * convention as the magic-weapon box.
+ * convention as the magic-weapon box, and proficiency only ever touches the
+ * bonus — unticking it costs the attack roll, never the damage.
  */
 function attackDerivation(attack, scores, level, weapons) {
   const weapon = weaponForAttack(attack, weapons);
@@ -3676,7 +3711,7 @@ function attackDerivation(attack, scores, level, weapons) {
   const modifier = weaponModFor(scores, weapon);
   return {
     weapon,
-    bonus: fmt(modifier + profBonus(level)),
+    bonus: fmt(modifier + (attackProficient(attack) ? profBonus(level) : 0)),
     damage: weaponDamageFor(scores, weapon, 0),
   };
 }
@@ -5844,6 +5879,11 @@ function renderAttacks() {
       </div>
       ${state.attacks.length ? state.attacks.map((attack, index) => `
         <div class="attack-row${attack.srd ? ' is-srd' : ''}">
+          <input type="checkbox" class="check attack-prof" data-list="attacks" data-id="${attack.id}"
+            data-field="proficient" data-focus-key="attack-${attack.id}-proficient"
+            ${attackProficient(attack) ? 'checked' : ''}
+            title="Proficient with this weapon — its attack bonus includes your proficiency bonus (+${profBonus(state.meta.level)}). Untick a weapon this character is not trained with."
+            aria-label="Proficient with ${esc(attack.name || 'this attack')}">
           <input type="text" data-list="attacks" data-id="${attack.id}" data-field="name"
             data-focus-key="attack-${attack.id}-name" value="${esc(attack.name)}" placeholder="Name" aria-label="Attack name">
           <div class="attack-bonus">

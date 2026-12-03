@@ -92,15 +92,16 @@ const api = eval([
   functionDeclaration('csvRows'),
   functionDeclaration('parseCsv'),
   functionDeclaration('csvValue'),
+  functionDeclaration('attackProficient'),
   functionDeclaration('applyCsv'),
   'const api = {',
   '  num, clamp, uid, round2, CSV_COLUMNS, csvBool, CSV_TYPE_ALIASES,',
-  '  csvCell, csvRows, parseCsv, csvValue, applyCsv,',
+  '  csvCell, csvRows, parseCsv, csvValue, attackProficient, applyCsv,',
   '};',
   'api;',
 ].join('\n'));
 
-for (const name of ['num', 'clamp', 'uid', 'round2', 'csvCell', 'csvRows', 'parseCsv', 'csvValue', 'csvBool', 'CSV_COLUMNS', 'applyCsv']) {
+for (const name of ['num', 'clamp', 'uid', 'round2', 'csvCell', 'csvRows', 'parseCsv', 'csvValue', 'csvBool', 'CSV_COLUMNS', 'attackProficient', 'applyCsv']) {
   if (typeof api[name] === 'undefined') throw new Error(`extraction returned no value for ${name}`);
 }
 
@@ -304,6 +305,32 @@ const roundTrip = (sheet, bom = false) => {
     'Attack,Longsword +1,,',
   ].join('\r\n')));
   eq('a blank magic cell keeps the old bonus', sheet.attacks[0].magic, 1);
+}
+
+/* 11b. Proficiency travels as its own column, and a blank cell keeps it. */
+{
+  const sheet = EMPTY();
+  sheet.attacks.push({ id: 'a1', name: 'Longbow', bonus: '+3', magic: 0, damage: '1d8+1 piercing', proficient: false });
+  sheet.attacks.push({ id: 'a2', name: 'Longsword', bonus: '+5', magic: 0, damage: '1d8+3 slashing' });
+  const rows = api.csvRows(sheet);
+  const at = rows[0].indexOf('Proficient');
+  ok('Proficient is an exported column', at !== -1, JSON.stringify(rows[0]));
+  eq('proficiency exports as Yes/No', [rows[1][at], rows[2][at]], ['No', 'Yes']);
+
+  const target = EMPTY();
+  target.attacks.push({ id: 'b1', name: 'Longbow', bonus: '+3', magic: 0, damage: '1d8+1 piercing', proficient: false });
+  api.applyCsv(target, api.parseCsv('Type,Name,Attack Bonus,Proficient\r\nAttack,Longbow,+3,'));
+  eq('a blank Proficient cell keeps the row non-proficient', target.attacks[0].proficient, false);
+
+  api.applyCsv(target, api.parseCsv('Type,Name,Proficient\r\nAttack,Longbow,Yes'));
+  eq('Yes clears the non-proficiency flag', 'proficient' in target.attacks[0], false);
+
+  const fresh = EMPTY();
+  api.applyCsv(fresh, api.parseCsv('Type,Name,Attack Bonus,Proficient\r\nAttack,Longbow,+3,No'));
+  eq('No marks a new row non-proficient', fresh.attacks[0].proficient, false);
+
+  const plain = api.applyCsv(EMPTY(), api.parseCsv('Type,Name,Attack Bonus\r\nAttack,Longsword,+5'));
+  eq('a file with no Proficient column still imports', plain.added, 1);
 }
 
 /* 12. Parsing itself: quotes, embedded newlines, blank lines. */

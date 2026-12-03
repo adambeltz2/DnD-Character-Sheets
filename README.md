@@ -69,7 +69,7 @@ Then open http://localhost:8000.
 - **Background** is a picker of the backgrounds the SRD carries for the chosen edition — Acolyte in 5.1; Acolyte, Criminal, Sage and Soldier in 5.2.1 — and keeps any value an older sheet carried as an option rather than renaming it. Choosing one marks its two skills proficient and adds its tool proficiency; the note under the identity block names any language it leaves you to choose. **— none —** clears it, **Other…** takes a free-text background. A new sheet starts with **— none —**, so no background is named until you pick one the chosen edition carries.
 - **Tools & Languages** sit under Skills as two editable lists. A background's tool arrives already recorded; type over a name, add another, or remove one. A tool or language the background added is removed when you switch background, but one you added or renamed yourself is never taken away. Languages have no proficiency ranks — knowing one is the whole mark.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.22.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
+- The footer shows the app version (`v1.23.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -90,6 +90,8 @@ What the wizard deliberately leaves out: the bundled data holds no racial traits
 Every attack row has a small `+` box beside its bonus. That is the magic bonus: a +1 longsword is bonus `+4` and magic `1`, the row's roll button reads `d20 +5`, and the damage roll adds the same bonus to its modifier (`1d8+3` becomes `1d8+4`). SRD and imported weapons start at 0. The bonus is clamped to 0–10 on load and import, and travels through CSV as its own `Magic` column.
 
 **Weapon rows follow your scores.** A row still carrying the numbers your ability scores and level produce is rebuilt when either changes: raise Strength after a level-up and the longsword above goes from `+4` / `1d8+2` to `+5` / `1d8+3`, and proficiency rising at 5th, 9th, 13th and 17th moves every weapon row with it. A row you typed over is never rewritten — it grows a dashed **sync +N** chip naming the bonus your scores now give, and clicking it adopts those numbers for that row. Attacks whose names aren't an SRD or homebrew weapon, such as a spell attack, are left alone.
+
+**The tick at the start of an attack row records proficiency.** Every row is proficient until you untick it, so the tick is on for a weapon the character is trained with and off for one they are not — the SRD bonus assumes training, and this is how the sheet stops assuming it. A non-proficient row loses the proficiency bonus from its derived attack bonus only, never from its damage: a level 1 fighter with Strength 16 and a longbow goes from `+5` / `1d8+3` to `+3` / `1d8+3`. Unticking a row that still carried the proficient numbers rewrites it to the non-proficient ones (and ticking it back restores them); a row you typed over is left alone and grows the same **sync +N** chip as any other hand edit, naming the bonus for that row's proficiency. The flag travels in the JSON backup and in CSV's `Proficient` column, and the tick itself does not print — the printed bonus already leaves proficiency out.
 
 Anything else homebrew is a normal row: add an attack, item, spell or feature and type over it. Rows copied from the SRD are marked as such and turn into homebrew the moment you edit them, so your changes always win.
 
@@ -171,14 +173,14 @@ What it deliberately doesn't do: **spells known and prepared counts aren't compu
 **Export CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the five lists apart. It opens as a single sheet with the same column order every time, and the same file comes back in through **Import**:
 
 ```csv
-Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Magic,Damage
-Inventory,Explorer’s pack,1,59,59,,,,,
-Inventory,"Rope, 50 ft",2,10.4,20.8,,,,,
-Attack,Eldritch Blast,,,,,,'+7,,1d10+4 force
-Spell,Hex,,,,1,Yes,,,
-Spell,Eldritch Blast,,,,0,No,,,
-Tool,Thieves’ tools,,,,,,,,
-Language,Elvish,,,,,,,,
+Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Magic,Damage,Proficient
+Inventory,Explorer’s pack,1,59,59,,,,,,
+Inventory,"Rope, 50 ft",2,10.4,20.8,,,,,,
+Attack,Eldritch Blast,,,,,,'+7,,1d10+4 force,Yes
+Spell,Hex,,,,1,Yes,,,,
+Spell,Eldritch Blast,,,,0,No,,,,
+Tool,Thieves’ tools,,,,,,,,,
+Language,Elvish,,,,,,,,,
 ```
 
 - `Total (lb)` is `Qty` × `Weight (lb)`, rounded to two decimals, matching the carried-weight maths on the sheet. `SUM` it for a total load.
@@ -194,8 +196,9 @@ Language,Elvish,,,,,,,,
 - Rows are matched to the sheet on **Type + Name**, ignoring case. A match updates that row; anything unmatched is added.
 - Rows that exist on the sheet but not in the file are **kept**. Deleting something is done on the sheet, not by deleting a spreadsheet line, so an import can never silently remove an item.
 - Renaming a row in the spreadsheet adds a new entry instead of renaming; the old one stays, and you can remove it on the sheet.
-- Blank numbers keep the value already on the sheet — type `0` to mean zero. Blank `Attack Bonus` / `Damage` cells clear those fields, since "no bonus" is meaningful; a blank `Magic` cell keeps the existing magic bonus.
+- Blank numbers keep the value already on the sheet — type `0` to mean zero. Blank `Attack Bonus` / `Damage` cells clear those fields, since "no bonus" is meaningful; a blank `Magic` or `Proficient` cell keeps what the row already has.
 - `Magic` is the weapon's magic bonus (1 for a +1 sword), so a spreadsheet edit does not lose it.
+- `Proficient` is `Yes`/`No` on attack rows and blank everywhere else. `No` records a weapon the character is not trained with, so the sheet's derived attack bonus and its sync chip leave the proficiency bonus out; a blank cell keeps whatever the row says, like `Magic`.
 - `Type` understands `Inventory`, `Attack`, `Spell`, `Tool` and `Language` in any casing (and `Item` / `Items` / `Attacks` / `Spells` / `Tools` / `Languages`); any other type is skipped and counted in the result.
 - A `Tool` or `Language` row uses `Name` alone — the other columns are ignored — because those two lists hold a name and nothing else. A name already on the sheet is matched ignoring case, so a row can fix its spelling without adding a duplicate; names the file leaves out stay on the sheet.
 - Column order does not matter and extra columns are ignored, so adding your own notes column in the spreadsheet is fine.
