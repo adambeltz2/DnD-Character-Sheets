@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.21.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -61,7 +61,7 @@ const CONDITIONS = [
   { key: 'frightened', label: 'Frightened', effect: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer.", rolls: { checks: true, attacks: true } },
   { key: 'grappled', label: 'Grappled', effect: 'Speed 0. Ends if the grappler is incapacitated or moves away.' },
   { key: 'incapacitated', label: 'Incapacitated', effect: "Can't take actions or reactions. Concentration ends.", incapacitating: true },
-  { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.', rolls: { attacksAdvantage: true } },
+  { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.', rolls: { attacksAdvantage: true, initiativeAdvantage: true } },
   { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
   { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. STR and DEX saves fail; resistant to all damage.', incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
   { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.', rolls: { checks: true, attacks: true } },
@@ -2292,13 +2292,18 @@ function exhaustionDisadvantage(level, ruleset, kind) {
  * Poisoned and Frightened cost attack rolls and ability checks, Blinded,
  * Restrained and Prone only attacks, and Restrained also costs Dexterity
  * saves. Attacks made against the character are the DM's roll, so they are not
- * reflected here.
+ * reflected here. Initiative is its own case: under 2024 any incapacitated
+ * creature has disadvantage on it, which `ruleset` gates.
  */
-function conditionDisadvantage(keys, kind, ability) {
+function conditionDisadvantage(keys, kind, ability, ruleset) {
   return conditionKeys(keys)
     .map((key) => CONDITIONS.find((entry) => entry.key === key))
     .filter((condition) => {
       const rolls = condition && condition.rolls;
+      if (kind === 'initiative') {
+        if (ruleset === '2024' && condition && condition.incapacitating) return true;
+        return Boolean(rolls && rolls.checks);
+      }
       if (!rolls) return false;
       if (kind === 'attack') return Boolean(rolls.attacks);
       if (kind === 'save') return Boolean(ability) && (rolls.saves || []).includes(ability);
@@ -2310,13 +2315,20 @@ function conditionDisadvantage(keys, kind, ability) {
 /**
  * The ticked conditions that grant this d20 test advantage, by label.
  * Invisible gives the character's own attack rolls advantage; attacks made
- * against it are the DM's roll, so they are not reflected here.
+ * against it are the DM's roll, so they are not reflected here. Under 2024 it
+ * also gives advantage on the Initiative roll, which `ruleset` gates.
  */
-function conditionAdvantage(keys, kind) {
-  if (kind !== 'attack') return [];
+function conditionAdvantage(keys, kind, ruleset) {
+  if (kind !== 'attack' && kind !== 'initiative') return [];
   return conditionKeys(keys)
     .map((key) => CONDITIONS.find((entry) => entry.key === key))
-    .filter((condition) => Boolean(condition && condition.rolls && condition.rolls.attacksAdvantage))
+    .filter((condition) => {
+      const rolls = condition && condition.rolls;
+      if (!rolls) return false;
+      return kind === 'attack'
+        ? Boolean(rolls.attacksAdvantage)
+        : ruleset === '2024' && Boolean(rolls.initiativeAdvantage);
+    })
     .map((condition) => condition.label);
 }
 
@@ -2357,16 +2369,17 @@ function pickKept(dice, mode) {
 /**
  * Roll one d20 against a modifier and pin the result on screen.
  * The card stays until dismissed, so it can be read out at the table.
- * `kind` is 'check', 'save' or 'attack', which 2014 exhaustion treats differently.
+ * `kind` is 'check', 'save', 'attack' or 'initiative', which 2014 exhaustion
+ * treats differently and which the conditions weigh against.
  */
 function rollCheck(label, modifier, focusKey, opts = {}) {
-  const kind = ['save', 'attack'].includes(opts.kind) ? opts.kind : 'check';
+  const kind = ['save', 'attack', 'initiative'].includes(opts.kind) ? opts.kind : 'check';
   const ruleset = rulesetKey();
   const level = state.combat.exhaustion;
   const base = Math.round(num(modifier));
   const penalty = exhaustionPenalty(level, ruleset);
-  const conditions = conditionDisadvantage(state.combat.conditionList, kind, opts.ability);
-  const boosts = conditionAdvantage(state.combat.conditionList, kind);
+  const conditions = conditionDisadvantage(state.combat.conditionList, kind, opts.ability, ruleset);
+  const boosts = conditionAdvantage(state.combat.conditionList, kind, ruleset);
   const advantage = (opts.mode || rollMode) === 'advantage' || Boolean(opts.advantage) || boosts.length > 0;
   const disadvantage = (opts.mode || rollMode) === 'disadvantage' || Boolean(opts.disadvantage)
     || exhaustionDisadvantage(level, ruleset, kind) || conditions.length > 0;
@@ -2438,9 +2451,10 @@ function rollSave(key, opts) {
   rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`, { ...opts, kind: 'save', ability: ability.key });
 }
 
-/* Initiative is a Dexterity check, so it takes exhaustion like any other. */
+/* Initiative is a Dexterity check, so it takes exhaustion like any other; 2024
+   also gives it its own condition modifiers (Invisible helps, Incapacitated hurts). */
 function rollInitiative() {
-  rollCheck('Initiative', abilityMod(state.abilities.dex), null, { kind: 'check' });
+  rollCheck('Initiative', abilityMod(state.abilities.dex), null, { kind: 'initiative' });
 }
 
 /* Attacks keep their own modifier rather than the Checks toggle, but exhaustion

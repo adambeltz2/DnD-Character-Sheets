@@ -1043,6 +1043,31 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('conditions with no attack advantage add nothing',
     api.conditionAdvantage(['poisoned', 'restrained'], 'attack').length, 0);
 
+  // 2024 makes Initiative its own roll: Invisible helps it, Incapacitated hurts it.
+  eq('invisible grants initiative advantage under 2024',
+    api.conditionAdvantage(['invisible'], 'initiative', '2024').join(), 'Invisible');
+  eq('2014 initiative ignores Invisible',
+    api.conditionAdvantage(['invisible'], 'initiative', '2014').length, 0);
+  eq('invisible still helps attacks in 2014',
+    api.conditionAdvantage(['invisible'], 'attack', '2014').join(), 'Invisible');
+  eq('incapacitated costs initiative under 2024',
+    api.conditionDisadvantage(['incapacitated'], 'initiative', undefined, '2024').join(), 'Incapacitated');
+  eq('2014 initiative ignores Incapacitated',
+    api.conditionDisadvantage(['incapacitated'], 'initiative', undefined, '2014').length, 0);
+  eq('the conditions that include Incapacitated share its initiative cost',
+    api.conditionDisadvantage(['unconscious', 'stunned', 'petrified', 'paralyzed'], 'initiative', undefined, '2024').join(', '),
+    'Paralyzed, Petrified, Stunned, Unconscious');
+  eq('Poisoned still costs initiative as an ability check',
+    api.conditionDisadvantage(['poisoned'], 'initiative', undefined, '2024').join(), 'Poisoned');
+  eq('invisible and incapacitated cancel on initiative',
+    api.resolveRollMode(
+      api.conditionAdvantage(['invisible'], 'initiative', '2024').length > 0,
+      api.conditionDisadvantage(['incapacitated'], 'initiative', undefined, '2024').length > 0),
+    'normal');
+  eq('an unticked sheet has no initiative modifiers under 2024',
+    api.conditionAdvantage(undefined, 'initiative', '2024').length
+      + api.conditionDisadvantage(undefined, 'initiative', undefined, '2024').length, 0);
+
   // Paralyzed, Petrified, Stunned and Unconscious fail STR and DEX saves without a roll.
   eq('paralyzed fails Strength saves',
     api.conditionAutoFail(['paralyzed'], 'str').join(), 'Paralyzed');
