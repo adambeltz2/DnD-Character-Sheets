@@ -1107,6 +1107,7 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .roll-card-break strong { color: var(--text); font-weight: 700; }
 .roll-card-break s { opacity: 0.5; text-decoration-thickness: 1px; }
 .roll-penalty { color: #000000; }
+.roll-advantage { color: #000000; }
 .roll-card-note { font-size: 11px; color: var(--gold); text-transform: capitalize; }
 
 /* ----------------------------- restore points ----------------------------- */

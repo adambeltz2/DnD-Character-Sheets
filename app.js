@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.19.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -55,20 +55,20 @@ const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'];
  * `incapacitating` marks the conditions that also end concentration.
  */
 const CONDITIONS = [
-  { key: 'blinded', label: 'Blinded', effect: "Can't see: attacks against it have advantage, its own have disadvantage." },
+  { key: 'blinded', label: 'Blinded', effect: "Can't see: attacks against it have advantage, its own have disadvantage.", rolls: { attacks: true } },
   { key: 'charmed', label: 'Charmed', effect: "Can't attack the charmer, who has advantage on social checks with it." },
   { key: 'deafened', label: 'Deafened', effect: "Can't hear, and fails ability checks that rely on hearing." },
   { key: 'frightened', label: 'Frightened', effect: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer.", rolls: { checks: true, attacks: true } },
   { key: 'grappled', label: 'Grappled', effect: 'Speed 0. Ends if the grappler is incapacitated or moves away.' },
   { key: 'incapacitated', label: 'Incapacitated', effect: "Can't take actions or reactions. Concentration ends.", incapacitating: true },
-  { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.' },
-  { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true },
+  { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.', rolls: { attacksAdvantage: true } },
+  { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
   { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. Resistant to all damage.', incapacitating: true },
   { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.', rolls: { checks: true, attacks: true } },
   { key: 'prone', label: 'Prone', effect: 'Can only crawl. Attacks from within 5 ft have advantage, ranged attacks disadvantage.', rolls: { attacks: true } },
   { key: 'restrained', label: 'Restrained', effect: 'Speed 0. Attacks against it have advantage; its attacks and DEX saves have disadvantage.', rolls: { attacks: true, saves: ['dex'] } },
-  { key: 'stunned', label: 'Stunned', effect: "Incapacitated, can't move. STR and DEX saves fail; attacks against it have advantage.", incapacitating: true },
-  { key: 'unconscious', label: 'Unconscious', effect: "Incapacitated, prone and unaware. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true },
+  { key: 'stunned', label: 'Stunned', effect: "Incapacitated, can't move. STR and DEX saves fail; attacks against it have advantage.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
+  { key: 'unconscious', label: 'Unconscious', effect: "Incapacitated, prone and unaware. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
 ];
 
 const RULESETS = {
@@ -2289,9 +2289,9 @@ function exhaustionDisadvantage(level, ruleset, kind) {
 /**
  * The ticked conditions that put this d20 test at disadvantage, by label.
  * `kind` is 'check', 'save' or 'attack', and `ability` names a save's ability.
- * Poisoned and Frightened cost attack rolls and ability checks, Restrained
- * also costs Dexterity saves, and Prone only attacks. Attacks made against the
- * character are the DM's roll, so they are not reflected here.
+ * Poisoned, Frightened and Blinded cost attack rolls and ability checks,
+ * Restrained also costs Dexterity saves, and Prone only attacks. Attacks made
+ * against the character are the DM's roll, so they are not reflected here.
  */
 function conditionDisadvantage(keys, kind, ability) {
   return conditionKeys(keys)
@@ -2303,6 +2303,33 @@ function conditionDisadvantage(keys, kind, ability) {
       if (kind === 'save') return Boolean(ability) && (rolls.saves || []).includes(ability);
       return Boolean(rolls.checks);
     })
+    .map((condition) => condition.label);
+}
+
+/**
+ * The ticked conditions that grant this d20 test advantage, by label.
+ * Invisible gives the character's own attack rolls advantage; attacks made
+ * against it are the DM's roll, so they are not reflected here.
+ */
+function conditionAdvantage(keys, kind) {
+  if (kind !== 'attack') return [];
+  return conditionKeys(keys)
+    .map((key) => CONDITIONS.find((entry) => entry.key === key))
+    .filter((condition) => Boolean(condition && condition.rolls && condition.rolls.attacksAdvantage))
+    .map((condition) => condition.label);
+}
+
+/**
+ * The ticked conditions that make a saving throw fail outright, by label.
+ * Paralyzed, Stunned and Unconscious fail Strength and Dexterity saves without
+ * a roll, so `ability` has to name the save's ability to match.
+ */
+function conditionAutoFail(keys, ability) {
+  if (!ability) return [];
+  return conditionKeys(keys)
+    .map((key) => CONDITIONS.find((entry) => entry.key === key))
+    .filter((condition) => Boolean(condition && condition.rolls
+      && (condition.rolls.autoFailSaves || []).includes(ability)))
     .map((condition) => condition.label);
 }
 
@@ -2338,7 +2365,8 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
   const base = Math.round(num(modifier));
   const penalty = exhaustionPenalty(level, ruleset);
   const conditions = conditionDisadvantage(state.combat.conditionList, kind, opts.ability);
-  const advantage = (opts.mode || rollMode) === 'advantage' || Boolean(opts.advantage);
+  const boosts = conditionAdvantage(state.combat.conditionList, kind);
+  const advantage = (opts.mode || rollMode) === 'advantage' || Boolean(opts.advantage) || boosts.length > 0;
   const disadvantage = (opts.mode || rollMode) === 'disadvantage' || Boolean(opts.disadvantage)
     || exhaustionDisadvantage(level, ruleset, kind) || conditions.length > 0;
   const mode = resolveRollMode(advantage, disadvantage);
@@ -2356,9 +2384,10 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
     penalty,
     total,
     mode,
-    // Only name the condition when it actually left the roll at disadvantage;
-    // an advantage that cancelled it out is not a penalty.
+    // Only name the condition that actually moved the roll: one whose effect
+    // was cancelled out by the other side is not a penalty or a bonus.
     conditions: mode === 'disadvantage' ? conditions : [],
+    advantages: mode === 'advantage' ? boosts : [],
     note: die === 20 ? 'natural 20' : die === 1 ? 'natural 1' : '',
   };
 
@@ -2384,6 +2413,26 @@ function rollSkill(key, opts) {
 function rollSave(key, opts) {
   const ability = ABILITIES.find((entry) => entry.key === key);
   if (!ability) return;
+  // Paralyzed, Stunned and Unconscious fail STR and DEX saves outright, so
+  // there is no die to roll: the card says so and names the condition.
+  const failed = conditionAutoFail(state.combat.conditionList, ability.key);
+  if (failed.length) {
+    lastRoll = {
+      label: `${ability.short} save`,
+      dice: [],
+      kept: 0,
+      base: 0,
+      penalty: 0,
+      total: 0,
+      mode: 'normal',
+      conditions: failed,
+      autoFail: true,
+      note: '',
+    };
+    pendingFocus = `roll-save-${ability.key}`;
+    render();
+    return;
+  }
   const modifier = abilityMod(state.abilities[key]) + (state.saveProfs[key] ? profBonus(state.meta.level) : 0);
   rollCheck(`${ability.short} save`, modifier, `roll-save-${ability.key}`, { ...opts, kind: 'save', ability: ability.key });
 }
@@ -5942,18 +5991,20 @@ function view() {
 /** The pinned result of the last skill, save, attack or initiative roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
-  const { label, dice, kept, base, penalty, total, mode, note, conditions = [] } = lastRoll;
+  const { label, dice, kept, base, penalty, total, mode, note, conditions = [], advantages = [], autoFail = false } = lastRoll;
   const diceText = dice.map((value, index) => (index === kept ? `<strong>${value}</strong>` : `<s>${value}</s>`)).join(' ');
-  const parts = [`d20 ${diceText}`];
+  const parts = [autoFail ? 'no roll' : `d20 ${diceText}`];
   if (base) parts.push(fmt(base));
   if (penalty) parts.push(`<span class="roll-penalty">${fmt(penalty)} exhaustion</span>`);
   if (conditions.length) parts.push(`<span class="roll-penalty">${esc(conditions.join(', '))}</span>`);
+  if (advantages.length) parts.push(`<span class="roll-advantage">${esc(advantages.join(', '))}</span>`);
+  const totalText = autoFail ? 'Fail' : `${total}`;
   const notes = [mode === 'normal' ? '' : mode, note].filter(Boolean).join(' · ');
   return `
-    <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${total}">
+    <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${autoFail ? 'failed' : total}">
       <div class="roll-card-text">
         <span class="roll-card-label">${esc(label)}</span>
-        <span class="roll-card-total">${total}</span>
+        <span class="roll-card-total">${totalText}</span>
         <span class="roll-card-break">${parts.join(' · ')}</span>
         ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
       </div>

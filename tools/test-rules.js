@@ -90,7 +90,8 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
-  'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration', 'conditionDisadvantage',
+  'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
+  'conditionDisadvantage', 'conditionAdvantage', 'conditionAutoFail',
 ];
 
 const code = [
@@ -114,6 +115,7 @@ const code = [
   '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
+  '  conditionAdvantage, conditionAutoFail,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -1024,6 +1026,42 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     api.conditionDisadvantage(undefined, 'attack').length, 0);
   eq('conditions that do not change a roll add nothing',
     api.conditionDisadvantage(['charmed', 'deafened'], 'attack').length, 0);
+
+  // Blinded and Invisible move the character's own attacks, in opposite ways.
+  eq('blinded puts its own attacks at disadvantage',
+    api.conditionDisadvantage(['blinded'], 'attack').join(), 'Blinded');
+  eq('blinded leaves ability checks alone',
+    api.conditionDisadvantage(['blinded'], 'check').length, 0);
+  eq('invisible gives its own attacks advantage',
+    api.conditionAdvantage(['invisible'], 'attack').join(), 'Invisible');
+  eq('invisible gives no advantage on ability checks',
+    api.conditionAdvantage(['invisible'], 'check').length, 0);
+  eq('invisible gives no advantage on saving throws',
+    api.conditionAdvantage(['invisible'], 'save', 'dex').length, 0);
+  eq('an unticked sheet has no attack advantage',
+    api.conditionAdvantage(undefined, 'attack').length, 0);
+  eq('conditions with no attack advantage add nothing',
+    api.conditionAdvantage(['poisoned', 'restrained'], 'attack').length, 0);
+
+  // Paralyzed, Stunned and Unconscious fail STR and DEX saves without a roll.
+  eq('paralyzed fails Strength saves',
+    api.conditionAutoFail(['paralyzed'], 'str').join(), 'Paralyzed');
+  eq('paralyzed fails Dexterity saves',
+    api.conditionAutoFail(['paralyzed'], 'dex').join(), 'Paralyzed');
+  eq('paralyzed leaves Constitution saves alone',
+    api.conditionAutoFail(['paralyzed'], 'con').length, 0);
+  eq('stunned fails Dexterity saves',
+    api.conditionAutoFail(['stunned'], 'dex').join(), 'Stunned');
+  eq('unconscious fails Strength saves',
+    api.conditionAutoFail(['unconscious'], 'str').join(), 'Unconscious');
+  eq('a save with no ability named cannot auto-fail',
+    api.conditionAutoFail(['paralyzed']).length, 0);
+  eq('conditions without save effects do not auto-fail',
+    api.conditionAutoFail(['poisoned', 'restrained'], 'str').length, 0);
+  eq('two failing conditions are both named, in SRD order',
+    api.conditionAutoFail(['stunned', 'paralyzed'], 'dex').join(', '), 'Paralyzed, Stunned');
+  eq('an unticked sheet auto-fails nothing',
+    api.conditionAutoFail(undefined, 'dex').length, 0);
 }
 
 /* ---------------------------------------------------------------- */
