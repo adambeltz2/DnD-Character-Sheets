@@ -2289,9 +2289,10 @@ function exhaustionDisadvantage(level, ruleset, kind) {
 /**
  * The ticked conditions that put this d20 test at disadvantage, by label.
  * `kind` is 'check', 'save' or 'attack', and `ability` names a save's ability.
- * Poisoned, Frightened and Blinded cost attack rolls and ability checks,
- * Restrained also costs Dexterity saves, and Prone only attacks. Attacks made
- * against the character are the DM's roll, so they are not reflected here.
+ * Poisoned and Frightened cost attack rolls and ability checks, Blinded,
+ * Restrained and Prone only attacks, and Restrained also costs Dexterity
+ * saves. Attacks made against the character are the DM's roll, so they are not
+ * reflected here.
  */
 function conditionDisadvantage(keys, kind, ability) {
   return conditionKeys(keys)
