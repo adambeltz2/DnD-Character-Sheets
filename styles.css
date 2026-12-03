@@ -160,6 +160,15 @@ h1, h2, h3 { margin: 0; font-family: var(--font-display); font-weight: 600; lett
 }
 .mini-btn:hover { background: var(--gold-dim); border-color: rgba(0, 0, 0, 0.45); }
 
+/* A weapon row that no longer matches the scores offers the numbers it should have. */
+.attack-sync {
+  border-style: dashed;
+  color: var(--muted);
+  font-size: 10px;
+  padding: 4px 6px;
+}
+.attack-sync:hover { color: var(--gold-soft); }
+
 .btn:focus-visible,
 .mini-btn:focus-visible,
 .icon-btn:focus-visible,
@@ -1078,6 +1087,9 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   right: 18px;
   bottom: 18px;
   z-index: 45;
+  /* A read-out, not a control: clicks pass through to the sheet beneath, so
+     the card can never swallow a roll button it happens to cover. */
+  pointer-events: none;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -1088,6 +1100,7 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   border-radius: 12px;
   box-shadow: 0 18px 38px -18px rgba(0, 0, 0, 0.9);
 }
+.roll-card [data-action="dismiss-roll"] { pointer-events: auto; }
 .roll-card-text { display: flex; flex-direction: column; gap: 1px; }
 .roll-card-label {
   font-size: 10.5px;

@@ -88,6 +88,7 @@ const functions = [
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
+  'weaponForAttack', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -112,6 +113,7 @@ const code = [
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
   '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
+  '  weaponForAttack, attackDerivation, attackMatches, syncedAttacks, attackDrift,',
   '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
@@ -835,13 +837,60 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a drafted attack remembers its SRD weapon', drafted.srd, 'Longsword');
   const magicSword = api.builderAttackFor(scores, 5, sword, 1);
   eq('a higher level raises the drafted bonus', magicSword.bonus, '+6');
-  eq('a magic drafted attack names itself and adds magic to damage', `${magicSword.name} ${magicSword.damage}`, 'Longsword +1 1d8+4 slashing');
+  eq('a magic drafted attack names itself and leaves magic out of the damage text', `${magicSword.name} ${magicSword.damage}`, 'Longsword +1 1d8+3 slashing');
   const stronger = api.builderAttackFor({ ...scores, str: 20 }, 1, sword, 0);
   eq('raising Strength raises the drafted bonus and damage', `${stronger.bonus} ${stronger.damage}`, '+7 1d8+5 slashing');
   const finesse = api.builderAttackFor({ str: 8, dex: 18 }, 1, { ...sword, props: ['Finesse'] }, 0);
   eq('a finesse weapon follows Dexterity in the draft', finesse.bonus, '+6');
   eq('the drafted magic bonus is clamped to 10', api.builderAttackFor(scores, 1, sword, 99).magic, 10);
   eq('the drafted attack starts with that same magic bonus', api.builderAttackFor(scores, 1, sword, 0).magic, 0);
+
+  // Weapon rows follow the scores; a row typed over is flagged, never rewritten.
+  const weapons = [
+    sword,
+    { name: 'Rapier', dmg: '1d8', dtype: 'Piercing', range: 'Melee', props: ['Finesse'] },
+    { name: 'Longbow', dmg: '1d8', dtype: 'Piercing', range: 'Ranged', props: ['Ammunition'] },
+  ];
+  eq('a magic weapon name still finds its SRD weapon',
+    api.weaponForAttack({ name: '+1 Longsword' }, weapons).name, 'Longsword');
+  eq('a trailing magic affix is ignored too',
+    api.weaponForAttack({ name: 'Longsword +1' }, weapons).name, 'Longsword');
+  eq('weapon names match without case', api.weaponForAttack({ name: 'longsword' }, weapons).name, 'Longsword');
+  eq('a weapon named with its magic affix prefers the exact entry',
+    api.weaponForAttack({ name: 'Longsword +1' }, [...weapons, { name: 'Longsword +1', dmg: '2d6', dtype: 'Slashing', range: 'Melee', props: [] }]).dmg,
+    '2d6');
+  eq('an attack that is not a weapon has no weapon', api.weaponForAttack({ name: 'Eldritch Blast' }, weapons), null);
+
+  const plusOne = { id: 'a1', name: '+1 Longsword', bonus: '+5', magic: 1, damage: '1d8+3 slashing' };
+  const derivedNow = api.attackDerivation(plusOne, scores, 1, weapons);
+  eq('a weapon row derives its bonus from the score and proficiency', derivedNow.bonus, '+5');
+  eq('derived damage carries the ability modifier, not the magic bonus', derivedNow.damage, '1d8+3 slashing');
+  eq('a higher proficiency raises the derived bonus', api.attackDerivation(plusOne, scores, 5, weapons).bonus, '+6');
+  eq('a finesse row derives from the better of Strength and Dexterity',
+    api.attackDerivation({ name: 'Rapier' }, { str: 8, dex: 18 }, 1, weapons).bonus, '+6');
+  eq('a ranged row derives from Dexterity', api.attackDerivation({ name: 'Longbow' }, scores, 1, weapons).bonus, '+3');
+
+  const raised = { ...scores, str: 18 };
+  const synced = api.syncedAttacks([plusOne], { scores, level: 1 }, { scores: raised, level: 1 }, weapons);
+  eq('raising a score moves a weapon row that matched it', `${synced[0].bonus} ${synced[0].damage}`, '+6 1d8+4 slashing');
+  eq('syncing keeps the row identity and its magic bonus', `${synced[0].id} ${synced[0].magic}`, 'a1 1');
+  eq('a hand-typed bonus is never overwritten',
+    api.syncedAttacks([{ ...plusOne, bonus: '+9' }], { scores, level: 1 }, { scores: raised, level: 1 }, weapons)[0].bonus, '+9');
+  eq('damage typed over by hand also stops the row following',
+    api.syncedAttacks([{ ...plusOne, damage: '1d10+3 slashing' }],
+      { scores, level: 1 }, { scores: raised, level: 1 }, weapons)[0].damage, '1d10+3 slashing');
+  eq('a row with no matching weapon is left alone',
+    api.syncedAttacks([{ id: 'x', name: 'Eldritch Blast', bonus: '+7', magic: 0, damage: '1d10 force' }],
+      { scores, level: 1 }, { scores: raised, level: 1 }, weapons)[0].bonus, '+7');
+  eq('a level-up that raises proficiency moves the row',
+    api.syncedAttacks([plusOne], { scores, level: 4 }, { scores, level: 5 }, weapons)[0].bonus, '+6');
+
+  eq('a row that matches the scores has no sync chip', api.attackDrift(plusOne, scores, 1, weapons), null);
+  eq('a stale row reports the numbers it should have',
+    `${api.attackDrift(plusOne, raised, 1, weapons).bonus} ${api.attackDrift(plusOne, raised, 1, weapons).damage}`,
+    '+6 1d8+4 slashing');
+  eq('an attack that is not a weapon never shows a sync chip',
+    api.attackDrift({ name: 'Eldritch Blast', bonus: '+7', damage: '1d10 force' }, scores, 1, weapons), null);
 
   eq('the wizard is a d6 with INT and WIS saves', `${api.classBuild('Wizard').die} ${api.classBuild('Wizard').saves.join(',')}`, 'd6 int,wis');
   eq('the rogue picks four skills', api.classBuild('Rogue').choose, 4);

@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.21.0';
+const APP_VERSION = '1.22.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -734,6 +734,10 @@ let srdTriggerTab = 'spells';
 let srdQuery = '';
 let srdFailed = false;
 let srdVisible = [];
+// Tracked while the bundled weapons are fetched for the attack rows, so a
+// failed fetch does not retry on every render.
+let srdWeaponsLoading = false;
+const srdWeaponsFailed = new Set();
 
 function srdData() {
   return (window.SRD && window.SRD[rulesetKey()]) || null;
@@ -2123,8 +2127,17 @@ function handleField(target) {
   // decimal point in "0.", which the browser reports as unchanged.
   if (current === value) return;
 
+  // Ability scores and level feed every weapon row, so rows still carrying the
+  // old numbers follow the change; hand-typed ones wait for the sync chip.
+  const previousRolls = path && (path.startsWith('abilities.') || path === 'meta.level')
+    ? { scores: { ...state.abilities }, level: state.meta.level }
+    : null;
   if (path) {
     setPath(state, path, value);
+    if (previousRolls) {
+      state.attacks = syncedAttacks(state.attacks, previousRolls,
+        { scores: state.abilities, level: state.meta.level }, sheetWeapons());
+    }
     // The pips only mean anything at 0 HP, so coming back up clears them.
     if (path === 'combat.curHp' && num(value) > 0) clearDeathSaves(state);
     // Background grants differ between printings; re-read the chosen one.
@@ -3323,9 +3336,12 @@ function applyBuild() {
   const scores = buildDraftScores(buildDraft);
   pushRestorePoint('Before ability build', state);
   lastEditAt = Date.now();
+  const previousRolls = { scores: { ...state.abilities }, level: state.meta.level };
   ABILITIES.forEach((ability, index) => {
     state.abilities[ability.key] = scores[index];
   });
+  state.attacks = syncedAttacks(state.attacks, previousRolls,
+    { scores: state.abilities, level: state.meta.level }, sheetWeapons());
   commit();
   closeBuild();
   toast('Ability scores built', ABILITIES.map((ability, index) => `${ability.short} ${scores[index]}`).join(' · '));
@@ -3624,9 +3640,70 @@ function builderAttackFor(scores, level, weapon, magic) {
     name: bonus ? `${weapon.name} +${bonus}` : weapon.name,
     bonus: fmt(weaponModFor(scores, weapon) + profBonus(level)),
     magic: bonus,
-    damage: weaponDamageFor(scores, weapon, bonus),
+    // The magic bonus stays in its own field and is added when the damage is
+    // rolled, so it must not be baked into the damage text as well.
+    damage: weaponDamageFor(scores, weapon, 0),
     srd: weapon.name,
   };
+}
+
+/**
+ * The weapon an attack row names, ignoring a magic affix such as "+1 " or
+ * " +1", so a hand-typed "+1 Longsword" still counts as a longsword.
+ */
+function weaponForAttack(attack, weapons) {
+  const list = weapons || [];
+  const raw = String((attack && attack.name) || '').trim().toLowerCase();
+  if (!raw) return null;
+  // A homebrew weapon may itself be named "Longsword +1", so look for the
+  // name as written before falling back to the name without its magic affix.
+  const exact = list.find((weapon) => String(weapon.name || '').trim().toLowerCase() === raw);
+  if (exact) return exact;
+  const bare = raw.replace(/^\+\s*\d+\s*/, '').replace(/\s*\+\s*\d+\s*$/, '').trim();
+  if (!bare) return null;
+  return list.find((weapon) => String(weapon.name || '').trim().toLowerCase() === bare) || null;
+}
+
+/**
+ * The numbers an SRD weapon gives at these scores and level: ability modifier
+ * plus proficiency to hit, the weapon's damage die plus the same ability
+ * modifier to damage. A row's magic bonus is separate and follows the same
+ * convention as the magic-weapon box.
+ */
+function attackDerivation(attack, scores, level, weapons) {
+  const weapon = weaponForAttack(attack, weapons);
+  if (!weapon) return null;
+  const modifier = weaponModFor(scores, weapon);
+  return {
+    weapon,
+    bonus: fmt(modifier + profBonus(level)),
+    damage: weaponDamageFor(scores, weapon, 0),
+  };
+}
+
+/** True when a row still carries exactly the numbers these scores produce. */
+function attackMatches(attack, derived) {
+  return attackBonusNumber(attack && attack.bonus) === attackBonusNumber(derived.bonus)
+    && String((attack && attack.damage) || '').trim().toLowerCase() === derived.damage.trim().toLowerCase();
+}
+
+/**
+ * Weapon rows still carrying the old numbers follow a score or level change;
+ * a row someone typed over is left alone and shows the sync chip instead.
+ */
+function syncedAttacks(attacks, previous, next, weapons) {
+  return (attacks || []).map((attack) => {
+    const before = attackDerivation(attack, previous.scores, previous.level, weapons);
+    if (!before || !attackMatches(attack, before)) return attack;
+    const after = attackDerivation(attack, next.scores, next.level, weapons);
+    return after ? { ...attack, bonus: after.bonus, damage: after.damage } : attack;
+  });
+}
+
+/** The numbers this row's weapon would have now, when they differ from its own. */
+function attackDrift(attack, scores, level, weapons) {
+  const derived = attackDerivation(attack, scores, level, weapons);
+  return derived && !attackMatches(attack, derived) ? derived : null;
 }
 
 /**
@@ -3670,6 +3747,28 @@ function withHomebrewData(srd, entries) {
 function builderData() {
   const edition = builderDraft ? builderDraft.ruleset : rulesetKey();
   return withHomebrewData((window.SRD && window.SRD[edition]) || null, homebrew.entries);
+}
+
+/**
+ * The weapons the sheet's edition offers, homebrew included. The bundled data
+ * is fetched on demand, so a sheet with attack rows pulls it in quietly and
+ * redraws once it lands; until then the rows are simply left as they are.
+ */
+function sheetWeapons() {
+  // Nothing to derive without attack rows, so a bare sheet fetches nothing.
+  if (!state.attacks || !state.attacks.length) return [];
+  const data = srdData();
+  if (!data) {
+    const edition = rulesetKey();
+    if (!srdWeaponsLoading && !srdWeaponsFailed.has(edition)) {
+      srdWeaponsLoading = true;
+      loadSrdData(edition)
+        .then(() => { srdWeaponsLoading = false; render(); })
+        .catch(() => { srdWeaponsLoading = false; srdWeaponsFailed.add(edition); });
+    }
+    return [];
+  }
+  return (withHomebrewData(data, homebrew.entries) || {}).weapons || [];
 }
 
 /**
@@ -4809,6 +4908,7 @@ function applyLevelUp() {
 
   pushRestorePoint('Before level up', state);
   lastEditAt = Date.now();
+  const previousRolls = { scores: state.abilities, level: state.meta.level };
   state.meta.level = to;
   state.combat.maxHp = Math.max(0, num(state.combat.maxHp) + hp);
   state.combat.curHp = Math.max(0, num(state.combat.curHp) + hp);
@@ -4826,6 +4926,9 @@ function applyLevelUp() {
       srd: feature.name,
     });
   });
+  // Proficiency rises at 5th, 9th, 13th and 17th, so attacks follow the level.
+  state.attacks = syncedAttacks(state.attacks, previousRolls,
+    { scores: state.abilities, level: state.meta.level }, sheetWeapons());
   commit();
   closeLevelUp();
   const slots = slotSummary(state.spellcasting.slots);
@@ -5728,6 +5831,8 @@ function renderCombat(pb) {
 }
 
 function renderAttacks() {
+  const weapons = sheetWeapons();
+  const drift = state.attacks.map((attack) => attackDrift(attack, state.abilities, state.meta.level, weapons));
   return `
     <section class="card" aria-label="Attacks">
       <div class="card-head">
@@ -5737,7 +5842,7 @@ function renderAttacks() {
           <button type="button" class="btn small" data-action="add-row" data-list="attacks">+ Add attack</button>
         </div>
       </div>
-      ${state.attacks.length ? state.attacks.map((attack) => `
+      ${state.attacks.length ? state.attacks.map((attack, index) => `
         <div class="attack-row${attack.srd ? ' is-srd' : ''}">
           <input type="text" data-list="attacks" data-id="${attack.id}" data-field="name"
             data-focus-key="attack-${attack.id}-name" value="${esc(attack.name)}" placeholder="Name" aria-label="Attack name">
@@ -5753,6 +5858,8 @@ function renderAttacks() {
           <input type="text" class="damage-input" data-list="attacks" data-id="${attack.id}" data-field="damage"
             data-focus-key="attack-${attack.id}-damage" value="${esc(attack.damage)}" placeholder="1d8+2 slashing" aria-label="Damage">
           <div class="row-actions">
+            ${drift[index] ? `<button type="button" class="mini-btn attack-sync" data-action="sync-attack" data-id="${attack.id}"
+              title="Your scores give ${esc(drift[index].bonus)} to hit and ${esc(drift[index].damage)} damage — click to use them">sync ${esc(drift[index].bonus)}</button>` : ''}
             <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack (${fmt(d20Modifier(attackTotal(attack)))})">d20 ${fmt(d20Modifier(attackTotal(attack)))}</button>
             <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}" title="Roll damage">dmg</button>
             <button type="button" class="icon-btn" data-action="remove-row" data-list="attacks" data-id="${attack.id}" aria-label="Remove attack">×</button>
@@ -6164,6 +6271,17 @@ app.addEventListener('click', (event) => {
     case 'roll-damage':
       rollDamage(id);
       break;
+    case 'sync-attack': {
+      const attack = state.attacks.find((item) => item.id === id);
+      const derived = attack && attackDerivation(attack, state.abilities, state.meta.level, sheetWeapons());
+      if (derived) {
+        attack.bonus = derived.bonus;
+        attack.damage = derived.damage;
+        commit();
+        toast('Attack synced', `${attack.name || 'Attack'}: d20 ${fmt(attackTotal(attack))} · ${derived.damage}`);
+      }
+      break;
+    }
     case 'slot-pip':
       clickSlotPip(num(level), num(index));
       break;
