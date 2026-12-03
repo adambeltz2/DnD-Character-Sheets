@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -63,7 +63,7 @@ const CONDITIONS = [
   { key: 'incapacitated', label: 'Incapacitated', effect: "Can't take actions or reactions. Concentration ends.", incapacitating: true },
   { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.', rolls: { attacksAdvantage: true } },
   { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
-  { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. Resistant to all damage.', incapacitating: true },
+  { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. STR and DEX saves fail; resistant to all damage.', incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
   { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.', rolls: { checks: true, attacks: true } },
   { key: 'prone', label: 'Prone', effect: 'Can only crawl. Attacks from within 5 ft have advantage, ranged attacks disadvantage.', rolls: { attacks: true } },
   { key: 'restrained', label: 'Restrained', effect: 'Speed 0. Attacks against it have advantage; its attacks and DEX saves have disadvantage.', rolls: { attacks: true, saves: ['dex'] } },
@@ -2322,8 +2322,8 @@ function conditionAdvantage(keys, kind) {
 
 /**
  * The ticked conditions that make a saving throw fail outright, by label.
- * Paralyzed, Stunned and Unconscious fail Strength and Dexterity saves without
- * a roll, so `ability` has to name the save's ability to match.
+ * Paralyzed, Petrified, Stunned and Unconscious fail Strength and Dexterity
+ * saves without a roll, so `ability` has to name the save's ability to match.
  */
 function conditionAutoFail(keys, ability) {
   if (!ability) return [];

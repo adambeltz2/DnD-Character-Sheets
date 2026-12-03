@@ -1043,7 +1043,7 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('conditions with no attack advantage add nothing',
     api.conditionAdvantage(['poisoned', 'restrained'], 'attack').length, 0);
 
-  // Paralyzed, Stunned and Unconscious fail STR and DEX saves without a roll.
+  // Paralyzed, Petrified, Stunned and Unconscious fail STR and DEX saves without a roll.
   eq('paralyzed fails Strength saves',
     api.conditionAutoFail(['paralyzed'], 'str').join(), 'Paralyzed');
   eq('paralyzed fails Dexterity saves',
@@ -1054,6 +1054,12 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     api.conditionAutoFail(['stunned'], 'dex').join(), 'Stunned');
   eq('unconscious fails Strength saves',
     api.conditionAutoFail(['unconscious'], 'str').join(), 'Unconscious');
+  eq('petrified fails Strength saves',
+    api.conditionAutoFail(['petrified'], 'str').join(), 'Petrified');
+  eq('petrified fails Dexterity saves',
+    api.conditionAutoFail(['petrified'], 'dex').join(), 'Petrified');
+  eq('petrified leaves Constitution saves alone',
+    api.conditionAutoFail(['petrified'], 'con').length, 0);
   eq('a save with no ability named cannot auto-fail',
     api.conditionAutoFail(['paralyzed']).length, 0);
   eq('conditions without save effects do not auto-fail',
