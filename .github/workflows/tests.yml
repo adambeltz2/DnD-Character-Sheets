@@ -1,0 +1,20 @@
+name: Tests
+
+on: push
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Rules maths
+        run: node tools/test-rules.js
+      - name: CSV round trip
+        run: node tools/test-csv.js
+      - name: Homebrew library
+        run: node tools/test-homebrew.js
+      - name: SRD data
+        run: node tools/verify-srd.js

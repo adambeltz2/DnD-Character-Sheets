@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.24.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -350,6 +350,12 @@ function normalize(sheet) {
     if (attack.proficient !== false) delete attack.proficient;
   });
   if (!Array.isArray(sheet.inventory)) sheet.inventory = [];
+  // Attunement is a flag, so only a real true is stored; every older item and
+  // every other value reads as not attuned.
+  sheet.inventory.forEach((item) => {
+    if (!item || typeof item !== 'object') return;
+    if (item.attuned !== true) delete item.attuned;
+  });
   if (!Array.isArray(sheet.features)) sheet.features = [];
   // Uses are opt-in: a feature with no counter stays exactly the row it was.
   sheet.features.forEach((feature) => {
@@ -2170,7 +2176,8 @@ function handleField(target) {
     // Any edit turns an SRD copy into homebrew, so the accent is dropped —
     // except marking a use spent or a weapon's proficiency, neither of which
     // changes the feature or weapon itself.
-    if (item.srd && field !== 'prepared' && field !== 'proficient' && !field.startsWith('uses.')) delete item.srd;
+    if (item.srd && field !== 'prepared' && field !== 'proficient' && field !== 'attuned'
+      && !field.startsWith('uses.')) delete item.srd;
   }
   commit();
   if (path === 'meta.ruleset') {
@@ -2199,6 +2206,18 @@ function carriedWeight() {
   return state.inventory.reduce((sum, item) => sum + num(item.qty) * num(item.weight), 0);
 }
 
+/** Attunement is capped at three items, so the sheet counts the ticks. */
+const ATTUNEMENT_LIMIT = 3;
+
+function attunedCount(inventory) {
+  return (inventory || []).filter((item) => item && item.attuned === true).length;
+}
+
+/** True when more items are ticked than attunement allows. */
+function attunementOver(inventory) {
+  return attunedCount(inventory) > ATTUNEMENT_LIMIT;
+}
+
 function attackBonusNumber(bonus) {
   const match = String(bonus || '').match(/[+-]?\d+/);
   return match ? Number(match[0]) : 0;
@@ -2224,6 +2243,21 @@ function withFlatBonus(formula, flat) {
 function extractDamageFormula(damage) {
   const match = String(damage || '').match(/\d*d\d+(?:\s*[+-]\s*\d+)?/i);
   return match ? match[0] : null;
+}
+
+/**
+ * A critical hit doubles the dice and leaves the flat part alone: '2d6+3'
+ * becomes '4d6+3', so a high ability score and a +1 sword's magic bonus are
+ * added once, not twice. Text with no dice comes back unchanged.
+ */
+function critFormula(formula) {
+  const text = String(formula || '');
+  let found = false;
+  const doubled = text.replace(/(\d*)d(\d+)/gi, (match, count, faces) => {
+    found = true;
+    return `${(count === '' ? 1 : Number(count)) * 2}d${faces}`;
+  });
+  return found ? doubled : text;
 }
 
 function rulesetKey() {
@@ -2428,11 +2462,17 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
     penalty,
     total,
     mode,
+    kind,
+    attackId: opts.attackId || '',
     // Only name the condition that actually moved the roll: one whose effect
     // was cancelled out by the other side is not a penalty or a bonus.
     conditions: mode === 'disadvantage' ? conditions : [],
     advantages: mode === 'advantage' ? boosts : [],
-    note: die === 20 ? 'natural 20' : die === 1 ? 'natural 1' : '',
+    // A natural 20 on an attack is a critical hit, so the card says so and the
+    // damage button for that row knows to double its dice.
+    note: die === 20
+      ? (kind === 'attack' ? 'natural 20 — critical hit' : 'natural 20')
+      : die === 1 ? 'natural 1' : '',
   };
 
   const shown = dice.map((value, index) => (index === kept ? `${value}` : `(${value})`)).join('/');
@@ -2492,21 +2532,37 @@ function rollInitiative() {
 function rollAttack(id) {
   const attack = state.attacks.find((item) => item.id === id);
   if (!attack) return;
-  rollCheck(`${attack.name || 'Attack'} attack`, attackTotal(attack), null, { kind: 'attack', mode: 'normal' });
+  rollCheck(`${attack.name || 'Attack'} attack`, attackTotal(attack), null,
+    { kind: 'attack', mode: 'normal', attackId: id });
 }
 
-function rollDamage(id) {
+/**
+ * True when the pinned card is a natural 20 on this row's own attack roll, so
+ * the damage button can double its dice without a second click on crit.
+ */
+function attackCardIsCritical(id) {
+  return Boolean(lastRoll && lastRoll.kind === 'attack' && lastRoll.attackId === id
+    && lastRoll.dice[lastRoll.kept] === 20);
+}
+
+function rollDamage(id, opts = {}) {
   const attack = state.attacks.find((item) => item.id === id);
   if (!attack) return;
-  const formula = extractDamageFormula(attack.damage);
-  if (!formula) {
+  const base = extractDamageFormula(attack.damage);
+  if (!base) {
     toast('No dice formula in damage', attack.damage);
     return;
   }
-  const flavour = String(attack.damage).replace(formula, '').replace(/[,\s]+/g, ' ').trim();
+  // A critical doubles the weapon's dice only; the magic bonus below is added
+  // once, to the same modifier it always was.
+  const critical = Boolean(opts.critical) || attackCardIsCritical(id);
+  const formula = critical ? critFormula(base) : base;
+  const flavour = String(attack.damage).replace(base, '').replace(/[,\s]+/g, ' ').trim();
   const magic = num(attack.magic);
-  const detail = [flavour, magic ? `includes ${fmt(magic)} magic` : ''].filter(Boolean).join(' · ');
-  addRoll(`${attack.name || 'Attack'} damage`, withFlatBonus(formula, magic), detail);
+  const detail = [critical ? 'critical: dice doubled' : '', flavour,
+    magic ? `includes ${fmt(magic)} magic` : ''].filter(Boolean).join(' · ');
+  addRoll(`${attack.name || 'Attack'} damage${critical ? ' (critical)' : ''}`,
+    withFlatBonus(formula, magic), detail);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2856,7 +2912,7 @@ function exportSheet() {
 /* CSV export: one row per item, filtered by the Type column. */
 const CSV_COLUMNS = [
   'Type', 'Name', 'Qty', 'Weight (lb)', 'Total (lb)', 'Spell Level', 'Prepared', 'Attack Bonus', 'Magic', 'Damage',
-  'Proficient',
+  'Proficient', 'Attuned',
 ];
 
 function csvCell(value) {
@@ -2873,24 +2929,25 @@ function csvRows(sheet) {
   sheet.inventory.forEach((item) => {
     const qty = num(item.qty);
     rows.push([
-      'Inventory', item.name, qty, round2(num(item.weight)), round2(qty * num(item.weight)), '', '', '', '',
+      'Inventory', item.name, qty, round2(num(item.weight)), round2(qty * num(item.weight)),
+      '', '', '', '', '', '', item.attuned === true ? 'Yes' : '',
     ]);
   });
   sheet.attacks.forEach((attack) => {
     rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, num(attack.magic) || '', attack.damage,
-      attackProficient(attack) ? 'Yes' : 'No']);
+      attackProficient(attack) ? 'Yes' : 'No', '']);
   });
   sheet.spellcasting.spells.forEach((spell) => {
     rows.push([
-      'Spell', spell.name, '', '', '', num(spell.level), spell.prepared ? 'Yes' : 'No', '', '',
+      'Spell', spell.name, '', '', '', num(spell.level), spell.prepared ? 'Yes' : 'No', '', '', '', '',
     ]);
   });
   // Tools and languages are name-only lists, so only the Type and Name cells apply.
   (sheet.tools || []).forEach((tool) => {
-    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '', '']);
+    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '', '', '']);
   });
   (sheet.languages || []).forEach((language) => {
-    rows.push(['Language', language.name, '', '', '', '', '', '', '', '', '']);
+    rows.push(['Language', language.name, '', '', '', '', '', '', '', '', '', '']);
   });
   return rows;
 }
@@ -2990,6 +3047,7 @@ function applyCsv(sheet, rows) {
     magic: header.indexOf('magic'),
     damage: header.indexOf('damage'),
     proficient: header.indexOf('proficient'),
+    attuned: header.indexOf('attuned'),
   };
 
   const counts = { added: 0, updated: 0, skipped: 0 };
@@ -3044,6 +3102,12 @@ function applyCsv(sheet, rows) {
       target.weight = weight === '' || weight === undefined
         ? (existing ? Math.max(0, num(target.weight)) : 0)
         : Math.max(0, num(weight, 0));
+      // A blank Attuned cell keeps the tick, like Proficient and Magic.
+      const attuned = cell('attuned');
+      if (attuned !== undefined && attuned !== '') {
+        if (csvBool(attuned)) target.attuned = true;
+        else delete target.attuned;
+      }
     } else if (type === 'attack') {
       const bonus = cell('bonus');
       const magic = cell('magic');
@@ -5901,7 +5965,10 @@ function renderAttacks() {
             ${drift[index] ? `<button type="button" class="mini-btn attack-sync" data-action="sync-attack" data-id="${attack.id}"
               title="Your scores give ${esc(drift[index].bonus)} to hit and ${esc(drift[index].damage)} damage — click to use them">sync ${esc(drift[index].bonus)}</button>` : ''}
             <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack (${fmt(d20Modifier(attackTotal(attack)))})">d20 ${fmt(d20Modifier(attackTotal(attack)))}</button>
-            <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}" title="Roll damage">dmg</button>
+            <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}"
+              title="${attackCardIsCritical(attack.id) ? 'Roll damage — critical hit, dice doubled' : 'Roll damage'}">dmg</button>
+            <button type="button" class="mini-btn" data-action="roll-crit" data-id="${attack.id}"
+              title="Roll critical damage — weapon dice doubled, modifiers and magic added once">crit</button>
             <button type="button" class="icon-btn" data-action="remove-row" data-list="attacks" data-id="${attack.id}" aria-label="Remove attack">×</button>
           </div>
                   </div>`).join('') : '<p class="empty">No attacks yet.</p>'}
@@ -5994,6 +6061,8 @@ function renderInventory() {
   const weight = carriedWeight();
   const capacity = Math.max(0, num(state.abilities.str) * 15);
   const over = capacity > 0 && weight > capacity;
+  const attuned = attunedCount(state.inventory);
+  const tooManyAttuned = attuned > ATTUNEMENT_LIMIT;
 
   return `
     <section class="card" aria-label="Inventory">
@@ -6004,13 +6073,19 @@ function renderInventory() {
           <button type="button" class="mini-btn" data-action="open-srd" data-tab="gear" title="Add equipment from the SRD">SRD</button>
         </div>
       </div>
-      <div class="inv-summary ${over ? 'over' : ''}">
+      <div class="inv-summary ${over || tooManyAttuned ? 'over' : ''}">
         <span>Carried: <strong>${Number(weight.toFixed(1))} lb</strong> / capacity ${capacity} lb</span>
         <span>${over ? 'Encumbered' : 'Unencumbered'}</span>
+        <span class="${tooManyAttuned ? 'inv-over' : ''}">Attuned: <strong>${attuned}</strong> / ${ATTUNEMENT_LIMIT}${tooManyAttuned ? ' — over the limit' : ''}</span>
       </div>
       <div class="item-list">
         ${state.inventory.length ? state.inventory.map((item) => `
           <div class="item-row${item.srd ? ' is-srd' : ''}">
+            <input type="checkbox" class="check item-attuned" data-list="inventory" data-id="${item.id}"
+              data-field="attuned" data-focus-key="item-${item.id}-attuned"
+              ${item.attuned === true ? 'checked' : ''}
+              title="Attuned — one of the three magic items attunement allows"
+              aria-label="Attuned to ${esc(item.name || 'this item')}">
             <input type="text" data-list="inventory" data-id="${item.id}" data-field="name"
               data-focus-key="item-${item.id}-name" value="${esc(item.name)}" placeholder="Item" aria-label="Item name">
             <input type="number" min="0" data-list="inventory" data-id="${item.id}" data-field="qty"
@@ -6310,6 +6385,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'roll-damage':
       rollDamage(id);
+      break;
+    case 'roll-crit':
+      rollDamage(id, { critical: true });
       break;
     case 'sync-attack': {
       const attack = state.attacks.find((item) => item.id === id);

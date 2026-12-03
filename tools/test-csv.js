@@ -333,6 +333,29 @@ const roundTrip = (sheet, bom = false) => {
   eq('a file with no Proficient column still imports', plain.added, 1);
 }
 
+/* 11c. Attunement is a column too, and a blank cell keeps the tick. */
+{
+  const sheet = EMPTY();
+  sheet.inventory.push({ id: 'i1', name: 'Cloak of Elvenkind', qty: 1, weight: 1, attuned: true });
+  sheet.inventory.push({ id: 'i2', name: 'Rope', qty: 1, weight: 10 });
+  const rows = api.csvRows(sheet);
+  const at = rows[0].indexOf('Attuned');
+  ok('Attuned is an exported column', at !== -1, JSON.stringify(rows[0]));
+  eq('attunement exports as Yes/blank', [rows[1][at], rows[2][at]], ['Yes', '']);
+
+  const target = EMPTY();
+  target.inventory.push({ id: 'i3', name: 'Cloak of Elvenkind', qty: 1, weight: 1, attuned: true });
+  api.applyCsv(target, api.parseCsv('Type,Name,Attuned\r\nInventory,Cloak of Elvenkind,'));
+  eq('a blank Attuned cell keeps the tick', target.inventory[0].attuned, true);
+
+  api.applyCsv(target, api.parseCsv('Type,Name,Attuned\r\nInventory,Cloak of Elvenkind,No'));
+  eq('No clears the tick', 'attuned' in target.inventory[0], false);
+
+  const fresh = EMPTY();
+  api.applyCsv(fresh, api.parseCsv('Type,Name,Attuned\r\nInventory,Cloak of Elvenkind,Yes'));
+  eq('Yes ticks a new row', fresh.inventory[0].attuned, true);
+}
+
 /* 12. Parsing itself: quotes, embedded newlines, blank lines. */
 {
   const rows = api.parseCsv('A,B\r\n"x, y","he said ""hi"""\r\n\r\n"multi\nline",2\r\n');

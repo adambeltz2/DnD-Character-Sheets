@@ -893,7 +893,9 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .attack-bonus > input { flex: 1 1 auto; min-width: 0; }
 .magic-field { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; color: var(--muted); }
 .magic-field input { width: 38px; padding: 6px 2px; text-align: center; }
-.item-row { grid-template-columns: minmax(0, 1fr) 58px 74px auto; }
+.item-row { grid-template-columns: 18px minmax(0, 1fr) 58px 74px auto; }
+/* The tick stores attunement; three items is the most it can mean. */
+.item-row .item-attuned { justify-self: center; }
 .spell-row { grid-template-columns: 18px minmax(0, 1fr) 106px auto; }
 
 .row-actions { display: flex; align-items: center; gap: 4px; justify-content: flex-end; }
@@ -983,6 +985,7 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .inv-summary strong { color: var(--gold-soft); font-weight: 600; }
 .inv-summary.over { border-color: rgba(0, 0, 0, 0.35); }
 .inv-summary.over strong { color: #000000; }
+.inv-summary .inv-over { color: #000000; font-weight: 600; }
 
 .item-list { display: grid; gap: 3px; margin-bottom: 12px; }
 
@@ -1407,7 +1410,7 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .ability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .attack-row { grid-template-columns: 18px minmax(0, 1fr) 112px auto; }
   .attack-row .damage-input { grid-column: 2 / 4; }
-  .item-row { grid-template-columns: minmax(0, 1fr) 48px 62px auto; }
+  .item-row { grid-template-columns: 18px minmax(0, 1fr) 48px 62px auto; }
   .spell-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .spell-row select { grid-column: 2; }
   .slot-row { grid-template-columns: 24px 42px minmax(0, 1fr) 38px; gap: 7px; }

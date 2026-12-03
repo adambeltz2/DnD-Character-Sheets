@@ -76,7 +76,8 @@ function functionDeclaration(name) {
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
-  'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS'];
+  'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
+  'ATTUNEMENT_LIMIT'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -87,8 +88,9 @@ const functions = [
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
-  'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'builderMaxHp', 'armorClassValue',
+  'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
+  'attunedCount', 'attunementOver',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -112,12 +114,12 @@ const code = [
   '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
-  '  attackBonusNumber, attackTotal, withFlatBonus, builderMaxHp, armorClassValue,',
+    'attackBonusNumber, attackTotal, withFlatBonus, critFormula, builderMaxHp, armorClassValue,',
   '  weaponForAttack, attackProficient, attackDerivation, attackMatches, syncedAttacks, attackDrift,',
   '  armorClassParts, armorClassFor, weaponModFor, weaponDamageFor, builderAttackFor, classBuild, srdRaces,',
   '  srdBackgrounds, srdBackground,',
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
-  '  conditionAdvantage, conditionAutoFail,',
+    'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -784,6 +786,41 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('no magic leaves the formula alone', api.withFlatBonus('1d8+2', 0), '1d8+2');
   eq('a non-formula is left alone', api.withFlatBonus('No damage', 1), 'No damage');
   eq('multi-dice formulas keep their dice', api.withFlatBonus('2d6+3', 2), '2d6+5');
+
+  // A critical doubles the dice, never the modifier or the magic bonus.
+  eq('a crit doubles one die', api.critFormula('1d8+3'), '2d8+3');
+  eq('a crit doubles a pool', api.critFormula('2d6+3'), '4d6+3');
+  eq('a bare d8 counts as one die', api.critFormula('d8'), '2d8');
+  eq('a negative modifier survives a crit', api.critFormula('1d8-1'), '2d8-1');
+  eq('a crit leaves the rest of the text alone', api.critFormula('1d10+4 force'), '2d10+4 force');
+  eq('magic is added once after a crit', api.withFlatBonus(api.critFormula('1d8+3'), 1), '2d8+4');
+  eq('a +1 sword crits for two dice and the same modifier', api.withFlatBonus(api.critFormula('2d6+3'), 1), '4d6+4');
+  eq('text with no dice is unchanged', api.critFormula('No damage'), 'No damage');
+  eq('a flat number is unchanged', api.critFormula('3'), '3');
+  eq('an empty formula stays empty', api.critFormula(''), '');
+  // The oracle: dice double, the flat part does not.
+  for (const formula of ['1d4', '1d6+2', '2d8-1', '3d10+0', '4d12+5', '1d20']) {
+    const [, count, faces, mod] = formula.match(/^(\d*)d(\d+)([+-]\d+)?$/);
+    eq(`crit of ${formula}`, api.critFormula(formula),
+      `${(count === '' ? 1 : Number(count)) * 2}d${faces}${mod || ''}`);
+  }
+
+  // Attunement is three items; the sheet counts ticks, not rows.
+  eq('the attunement limit is three', api.ATTUNEMENT_LIMIT, 3);
+  eq('an empty pack has no attuned items', api.attunedCount([]), 0);
+  eq('a missing inventory is empty', api.attunedCount(null), 0);
+  eq('only a real true counts', api.attunedCount([{ attuned: true }, {}, { attuned: 'yes' }, { attuned: 1 }]), 1);
+  eq('two ticks are inside the limit', api.attunementOver([{ attuned: true }, { attuned: true }]), false);
+  eq('three ticks are exactly at the limit', api.attunementOver(
+    [{ attuned: true }, { attuned: true }, { attuned: true }]), false);
+  eq('four ticks are over it', api.attunementOver(
+    [{ attuned: true }, { attuned: true }, { attuned: true }, { attuned: true }]), true);
+  eq('an attuned item survives normalize', normalized((s) => {
+    s.inventory.push({ name: 'Cloak', qty: 1, weight: 1, attuned: true });
+  }).inventory[0].attuned, true);
+  eq('a truthy non-true flag is dropped', 'attuned' in normalized((s) => {
+    s.inventory.push({ name: 'Cloak', qty: 1, weight: 1, attuned: 'yes' });
+  }).inventory[0], false);
 
   eq('a d10 fighter at level 1 has 12 HP with +2 CON', api.builderMaxHp('d10', 2, 1), 12);
   eq('level 5 adds the average four times', api.builderMaxHp('d10', 2, 5), 44);
