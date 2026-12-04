@@ -78,7 +78,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
-  'CLASS_RESOURCES', 'RESOURCE_USES_MAX'];
+  'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -95,7 +95,7 @@ const functions = [
   'd20Test', 'attackRolls', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
-  'resourceRechargeLabel',
+  'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -129,7 +129,8 @@ const code = [
   '  d20Test, attackRolls, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
-  '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX,',
+  '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
+  '  conditionEffect, conditionCaveats, exhaustionText,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -1255,8 +1256,9 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('conditions keep the SRD order',
     api.CONDITIONS.map((condition) => condition.label).join(', '),
     'Blinded, Charmed, Deafened, Frightened, Grappled, Incapacitated, Invisible, Paralyzed, Petrified, Poisoned, Prone, Restrained, Stunned, Unconscious');
-  eq('every condition carries its rule',
-    api.CONDITIONS.every((condition) => condition.effect.length > 20), true);
+  eq('every condition carries its rule in both printings',
+    api.CONDITIONS.every((condition) => condition.effect['2014'].length > 20
+      && condition.effect['2024'].length > 20), true);
   eq('five conditions break concentration',
     api.CONDITIONS.filter((condition) => condition.incapacitating).map((condition) => condition.key).join(),
     'incapacitated,paralyzed,petrified,stunned,unconscious');
@@ -1373,6 +1375,74 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('an unticked sheet has no initiative modifiers under 2024',
     api.conditionAdvantage(undefined, 'initiative', '2024').length
       + api.conditionDisadvantage(undefined, 'initiative', undefined, '2024').length, 0);
+
+  // The printings word conditions differently, and a few of them actually differ.
+  const conditionByKey = (key) => api.CONDITIONS.find((condition) => condition.key === key);
+  const rule = (key, edition) => api.conditionEffect(conditionByKey(key), edition);
+  eq('the rule follows the ruleset', api.conditionEffect(conditionByKey('blinded'), '2024'),
+    conditionByKey('blinded').effect['2024']);
+  eq('an unknown ruleset reads as 2014', api.conditionEffect(conditionByKey('blinded'), '1999'),
+    conditionByKey('blinded').effect['2014']);
+  eq('a missing condition has no rule', api.conditionEffect(null, '2024'), '');
+  eq('a condition without effect text has no rule', api.conditionEffect({ label: 'X' }, '2024'), '');
+  eq('identical conditions read the same in both printings', rule('blinded', '2014'), rule('blinded', '2024'));
+  eq('Charmed is worded for each printing', rule('charmed', '2014') === rule('charmed', '2024'), false);
+  eq('2014 Grappled is speed only', /disadvantage on attacks/.test(rule('grappled', '2014')), false);
+  eq('2024 Grappled adds an attack penalty', /disadvantage on attacks/.test(rule('grappled', '2024')), true);
+  eq('2014 Incapacitated is actions and reactions',
+    /Can't take actions or reactions/.test(rule('incapacitated', '2014')), true);
+  eq('2024 Incapacitated names bonus actions', /bonus actions/.test(rule('incapacitated', '2024')), true);
+  eq('2024 Incapacitated costs initiative', /initiative/.test(rule('incapacitated', '2024')), true);
+  eq('2014 Incapacitated leaves initiative alone', /initiative/.test(rule('incapacitated', '2014')), false);
+  eq('2024 Invisible grants initiative advantage', /Advantage on initiative/.test(rule('invisible', '2024')), true);
+  eq('2014 Invisible says nothing about initiative', /initiative/.test(rule('invisible', '2014')), false);
+  eq('2014 Stunned stops movement', /can't move/.test(rule('stunned', '2014')), true);
+  eq('2024 Stunned does not', /can't move/.test(rule('stunned', '2024')), false);
+  eq('both printings cost the prone creature its attack rolls',
+    [/disadvantage/.test(rule('prone', '2014')), /disadvantage/.test(rule('prone', '2024'))].join(), 'true,true');
+  eq('both printings let it stand for half its speed',
+    [/half its speed/.test(rule('prone', '2014')), /half its speed/.test(rule('prone', '2024'))].join(), 'true,true');
+  eq('both printings give attacks against it advantage within 5 ft',
+    [/advantage within 5 ft/.test(rule('prone', '2014')), /advantage within 5 ft/.test(rule('prone', '2024'))].join(), 'true,true');
+  eq('2024 Petrified is immune to Poisoned', /Poisoned/.test(rule('petrified', '2024')), true);
+  eq('2014 Petrified is immune to poison and disease', /poison and disease/.test(rule('petrified', '2014')), true);
+  eq('both printings give attacks against Petrified advantage',
+    [/attacks against it have advantage/.test(rule('petrified', '2014')), /attacks against it have advantage/.test(rule('petrified', '2024'))].join(), 'true,true');
+  eq('2024 Unconscious drops what it holds', /drops what it holds/.test(rule('unconscious', '2024')), true);
+  eq('2014 Unconscious drops what it holds', /drops what it holds/.test(rule('unconscious', '2014')), true);
+  eq('2014 Unconscious cannot move or speak', /can't move or speak/.test(rule('unconscious', '2014')), true);
+  eq('both printings make Unconscious prone',
+    [/prone/.test(rule('unconscious', '2014')), /prone/.test(rule('unconscious', '2024'))].join(), 'true,true');
+
+  // A rule that depends on the target rides along with the roll instead of guessing it.
+  eq('a 2024 Grappled attack carries its caveat',
+    api.conditionCaveats(['grappled'], 'attack', '2024').join(),
+    'Disadvantage on attacks against anyone but the grappler');
+  eq('2014 Grappled carries no caveat', api.conditionCaveats(['grappled'], 'attack', '2014').length, 0);
+  eq('a Grappled check carries no caveat', api.conditionCaveats(['grappled'], 'check', '2024').length, 0);
+  eq('a Grappled save carries no caveat', api.conditionCaveats(['grappled'], 'save', '2024').length, 0);
+  eq('Charmed cannot attack the charmer in either printing',
+    [api.conditionCaveats(['charmed'], 'attack', '2014').join(), api.conditionCaveats(['charmed'], 'attack', '2024').join()].join('|'),
+    "Can't attack the charmer|Can't attack the charmer");
+  eq('caveats keep SRD order', api.conditionCaveats(['grappled', 'charmed'], 'attack', '2024').join(' / '),
+    "Can't attack the charmer / Disadvantage on attacks against anyone but the grappler");
+  eq('no conditions, no caveats', api.conditionCaveats(undefined, 'attack', '2024').length, 0);
+  eq('an unknown ruleset falls back to 2014 caveats',
+    api.conditionCaveats(['grappled'], 'attack', '1999').length, 0);
+
+  // Exhaustion is a condition in name only here: it has its own stepper and text.
+  api.setState({ meta: { ruleset: '2014' }, combat: { exhaustion: 0, speed: 30 } });
+  eq('no exhaustion is no penalty', api.exhaustionText(), 'No penalty');
+  api.setState({ meta: { ruleset: '2014' }, combat: { exhaustion: 2, speed: 30 } });
+  eq('2014 exhaustion lists its levels', api.exhaustionText(), 'ability check disadvantage · speed halved');
+  api.setState({ meta: { ruleset: '2024' }, combat: { exhaustion: 2, speed: 30 } });
+  eq('2024 exhaustion is −2 per level and −5 ft of speed', api.exhaustionText(), '−4 to d20 tests · speed 20 ft');
+  api.setState({ meta: { ruleset: '2024' }, combat: { exhaustion: 4, speed: 10 } });
+  eq('2024 exhaustion cannot push speed below zero', api.exhaustionText(), '−8 to d20 tests · speed 0 ft');
+  api.setState({ meta: { ruleset: '2024' }, combat: { exhaustion: 6, speed: 30 } });
+  eq('six levels of 2024 exhaustion is death', api.exhaustionText(), 'Death');
+  api.setState({ meta: { ruleset: '9999' }, combat: { exhaustion: 1, speed: 30 } });
+  eq('an unknown ruleset reads exhaustion as 2014', api.exhaustionText(), 'ability check disadvantage');
 
   // Paralyzed, Petrified, Stunned and Unconscious fail STR and DEX saves without a roll.
   eq('paralyzed fails Strength saves',
@@ -1666,7 +1736,8 @@ console.log('  point-buy costs and budget, standard-array validity, builder draf
 console.log('  magic weapon bonuses in attacks and damage, builder HP, AC and weapon maths');
 console.log('  drafted attacks rebuilt from the class, level and scores they were built with');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');
-console.log('  conditions by key, and concentration save DCs of 10 or half the damage taken');
+console.log('  conditions by key in both printings, the rules that differ, caveats that ride with a roll');
+console.log('  the exhaustion line under each edition, and concentration save DCs of 10 or half the damage taken');
 console.log('  attacks per action: one d20 each, a 1-8 clamp, and one attack unless the row says more');
 console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) and timed-effect rounds');
 console.log('  weapon properties, spell stat lines, and spending a consumable one at a time');

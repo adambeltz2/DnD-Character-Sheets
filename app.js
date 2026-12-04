@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.29.0';
+const APP_VERSION = '1.30.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -61,24 +61,156 @@ const COINS = ['cp', 'sp', 'ep', 'gp', 'pp'];
 
 /*
  * The conditions both SRD printings share, in the order they list them, with
- * the rule each one carries. Exhaustion is not here: it has its own stepper.
- * `incapacitating` marks the conditions that also end concentration.
+ * the rule each one carries in each edition. Exhaustion is not here: it has its
+ * own stepper.
+ *
+ * `incapacitating` marks the conditions that also end concentration. `rolls`
+ * holds what the sheet can apply to the d20 tests the player rolls. `caveats`
+ * holds a rule that depends on a target the sheet cannot see, so it travels
+ * with the roll instead of changing the die.
+ *
+ * The two printings differ in more than wording. In 2014 a grappled creature
+ * only loses speed, while in 2024 it also has disadvantage on attacks against
+ * anyone but the grappler. 2024 Incapacitated adds bonus actions, speech and
+ * initiative disadvantage; 2024 Invisible adds initiative advantage; 2024
+ * Stunned no longer stops movement. Both printings give the prone creature
+ * disadvantage on its own attacks as well as changing attacks against it.
  */
 const CONDITIONS = [
-  { key: 'blinded', label: 'Blinded', effect: "Can't see: attacks against it have advantage, its own have disadvantage.", rolls: { attacks: true } },
-  { key: 'charmed', label: 'Charmed', effect: "Can't attack the charmer, who has advantage on social checks with it." },
-  { key: 'deafened', label: 'Deafened', effect: "Can't hear, and fails ability checks that rely on hearing." },
-  { key: 'frightened', label: 'Frightened', effect: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer.", rolls: { checks: true, attacks: true } },
-  { key: 'grappled', label: 'Grappled', effect: 'Speed 0. Ends if the grappler is incapacitated or moves away.' },
-  { key: 'incapacitated', label: 'Incapacitated', effect: "Can't take actions or reactions. Concentration ends.", incapacitating: true },
-  { key: 'invisible', label: 'Invisible', effect: 'Attacks against it have disadvantage; its attacks have advantage.', rolls: { attacksAdvantage: true, initiativeAdvantage: true } },
-  { key: 'paralyzed', label: 'Paralyzed', effect: "Incapacitated, can't move or speak. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
-  { key: 'petrified', label: 'Petrified', effect: 'Incapacitated and unaware, turned to stone. STR and DEX saves fail; resistant to all damage.', incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
-  { key: 'poisoned', label: 'Poisoned', effect: 'Disadvantage on attack rolls and ability checks.', rolls: { checks: true, attacks: true } },
-  { key: 'prone', label: 'Prone', effect: 'Can only crawl. Attacks from within 5 ft have advantage, ranged attacks disadvantage.', rolls: { attacks: true } },
-  { key: 'restrained', label: 'Restrained', effect: 'Speed 0. Attacks against it have advantage; its attacks and DEX saves have disadvantage.', rolls: { attacks: true, saves: ['dex'] } },
-  { key: 'stunned', label: 'Stunned', effect: "Incapacitated, can't move. STR and DEX saves fail; attacks against it have advantage.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
-  { key: 'unconscious', label: 'Unconscious', effect: "Incapacitated, prone and unaware. STR and DEX saves fail; hits within 5 ft are critical.", incapacitating: true, rolls: { autoFailSaves: ['str', 'dex'] } },
+  {
+    key: 'blinded',
+    label: 'Blinded',
+    effect: {
+      2014: "Can't see and fails checks that need sight; its attacks have disadvantage and attacks against it have advantage.",
+      2024: "Can't see and fails checks that need sight; its attacks have disadvantage and attacks against it have advantage.",
+    },
+    rolls: { attacks: true },
+  },
+  {
+    key: 'charmed',
+    label: 'Charmed',
+    effect: {
+      2014: "Can't attack the charmer or target them with harmful effects; the charmer has advantage on social checks with it.",
+      2024: "Can't attack the charmer or target them with damaging effects; the charmer has advantage on social checks with it.",
+    },
+    caveats: {
+      2014: { attacks: "Can't attack the charmer" },
+      2024: { attacks: "Can't attack the charmer" },
+    },
+  },
+  {
+    key: 'deafened',
+    label: 'Deafened',
+    effect: {
+      2014: "Can't hear and fails checks that need hearing.",
+      2024: "Can't hear and fails checks that need hearing.",
+    },
+  },
+  {
+    key: 'frightened',
+    label: 'Frightened',
+    effect: {
+      2014: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer to it.",
+      2024: "Disadvantage on checks and attacks while the source of fear is in sight; can't move closer to it.",
+    },
+    rolls: { checks: true, attacks: true },
+  },
+  {
+    key: 'grappled',
+    label: 'Grappled',
+    effect: {
+      2014: 'Speed 0, with no bonus to speed; ends if the grappler is incapacitated or it is moved out of reach.',
+      2024: "Speed 0 and can't increase; disadvantage on attacks against anyone but the grappler; the grappler can drag or carry it.",
+    },
+    caveats: {
+      2024: { attacks: 'Disadvantage on attacks against anyone but the grappler' },
+    },
+  },
+  {
+    key: 'incapacitated',
+    label: 'Incapacitated',
+    effect: {
+      2014: "Can't take actions or reactions. Concentration ends.",
+      2024: "Can't take actions, bonus actions or reactions, and can't speak; concentration ends; disadvantage on initiative.",
+    },
+    incapacitating: true,
+  },
+  {
+    key: 'invisible',
+    label: 'Invisible',
+    effect: {
+      2014: 'Attacks against it have disadvantage, and its own attacks have advantage.',
+      2024: 'Advantage on initiative; attacks against it have disadvantage and its own attacks have advantage.',
+    },
+    rolls: { attacksAdvantage: true, initiativeAdvantage: true },
+  },
+  {
+    key: 'paralyzed',
+    label: 'Paralyzed',
+    effect: {
+      2014: "Incapacitated, can't move or speak; STR and DEX saves fail; attacks against it have advantage and hits within 5 ft are critical.",
+      2024: "Incapacitated, speed 0; STR and DEX saves fail; attacks against it have advantage and hits within 5 ft are critical.",
+    },
+    incapacitating: true,
+    rolls: { autoFailSaves: ['str', 'dex'] },
+  },
+  {
+    key: 'petrified',
+    label: 'Petrified',
+    effect: {
+      2014: "Incapacitated, can't move or speak, unaware, turned to stone; attacks against it have advantage; STR and DEX saves fail; resistance to all damage, immune to poison and disease.",
+      2024: 'Incapacitated, speed 0 and unaware, turned to stone; attacks against it have advantage; STR and DEX saves fail; resistance to all damage and immunity to the Poisoned condition.',
+    },
+    incapacitating: true,
+    rolls: { autoFailSaves: ['str', 'dex'] },
+  },
+  {
+    key: 'poisoned',
+    label: 'Poisoned',
+    effect: {
+      2014: 'Disadvantage on attack rolls and ability checks.',
+      2024: 'Disadvantage on attack rolls and ability checks.',
+    },
+    rolls: { checks: true, attacks: true },
+  },
+  {
+    key: 'prone',
+    label: 'Prone',
+    effect: {
+      2014: 'Can only crawl, or stand up by spending half its speed; its attacks have disadvantage, and attacks against it have advantage within 5 ft and disadvantage from further away.',
+      2024: 'Can only crawl, or spend half its speed to right itself; its attacks have disadvantage, and attacks against it have advantage within 5 ft and disadvantage from further away.',
+    },
+    rolls: { attacks: true },
+  },
+  {
+    key: 'restrained',
+    label: 'Restrained',
+    effect: {
+      2014: 'Speed 0; attacks against it have advantage, and its attacks and DEX saves have disadvantage.',
+      2024: 'Speed 0; attacks against it have advantage, and its attacks and DEX saves have disadvantage.',
+    },
+    rolls: { attacks: true, saves: ['dex'] },
+  },
+  {
+    key: 'stunned',
+    label: 'Stunned',
+    effect: {
+      2014: "Incapacitated, can't move and can speak only falteringly; STR and DEX saves fail; attacks against it have advantage.",
+      2024: "Incapacitated; STR and DEX saves fail; attacks against it have advantage.",
+    },
+    incapacitating: true,
+    rolls: { autoFailSaves: ['str', 'dex'] },
+  },
+  {
+    key: 'unconscious',
+    label: 'Unconscious',
+    effect: {
+      2014: "Incapacitated and prone, can't move or speak, unaware, and drops what it holds; attacks against it have advantage; STR and DEX saves fail; hits within 5 ft are critical.",
+      2024: "Incapacitated, prone, speed 0 and unaware, and drops what it holds; attacks against it have advantage; STR and DEX saves fail; hits within 5 ft are critical.",
+    },
+    incapacitating: true,
+    rolls: { autoFailSaves: ['str', 'dex'] },
+  },
 ];
 
 const RULESETS = {
@@ -2809,11 +2941,40 @@ function exhaustionDisadvantage(level, ruleset, kind) {
 }
 
 /**
+ * The rule a condition carries in the chosen printing. The two SRDs word
+ * several of them differently and a few actually differ, so the text follows
+ * the sheet ruleset rather than showing one description for both.
+ */
+function conditionEffect(condition, ruleset) {
+  if (!isObject(condition) || !isObject(condition.effect)) return '';
+  return String(condition.effect[ruleset] || condition.effect['2014'] || '');
+}
+
+/**
+ * Rules that change a roll only for a target the sheet cannot see, such as a
+ * grappled character attacking someone other than the grappler. They are shown
+ * beside the roll and left out of the die, because guessing the target would be
+ * worse than saying what the rule is.
+ */
+function conditionCaveats(keys, kind, ruleset) {
+  return conditionKeys(keys)
+    .map((key) => CONDITIONS.find((entry) => entry.key === key))
+    .map((condition) => {
+      if (!isObject(condition) || !isObject(condition.caveats)) return '';
+      const set = condition.caveats[ruleset] || condition.caveats['2014'] || {};
+      // Caveats are grouped like the roll hooks: `attacks`, `checks`, `saves`.
+      const field = kind === 'attack' ? 'attacks' : kind;
+      return isObject(set) ? String(set[field] || '') : '';
+    })
+    .filter(Boolean);
+}
+
+/**
  * The ticked conditions that put this d20 test at disadvantage, by label.
  * `kind` is 'check', 'save' or 'attack', and `ability` names a save's ability.
- * Poisoned and Frightened cost attack rolls and ability checks, Blinded,
- * Restrained and Prone only attacks, and Restrained also costs Dexterity
- * saves. Attacks made against the character are the DM's roll, so they are not
+ * Poisoned and Frightened cost attack rolls and ability checks, Blinded and
+ * Restrained and Prone only attacks, and Restrained also costs Dexterity saves.
+ * Attacks made against the character are the DM's roll, so they are not
  * reflected here. Initiative is its own case: under 2024 any incapacitated
  * creature has disadvantage on it, which `ruleset` gates.
  */
@@ -2962,6 +3123,7 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
     // was cancelled out by the other side is not a penalty or a bonus.
     conditions: mode === 'disadvantage' ? conditions : [],
     advantages: mode === 'advantage' ? boosts : [],
+    caveats: conditionCaveats(state.combat.conditionList, kind, ruleset),
     note: first.note,
   };
 
@@ -6333,7 +6495,7 @@ function toggleCondition(key) {
   commit();
   toast(
     on ? `${condition.label} removed` : `${condition.label} added`,
-    broke ? 'Concentration ends when you are incapacitated.' : condition.effect,
+    broke ? 'Concentration ends when you are incapacitated.' : conditionEffect(condition, rulesetKey()),
   );
 }
 
@@ -6500,14 +6662,14 @@ function renderCombat(pb) {
           ${CONDITIONS.map((condition) => {
             const on = activeConditions.includes(condition.key);
             return `<button type="button" class="condition-chip${on ? ' on' : ''}" data-action="toggle-condition"
-              data-key="${condition.key}" aria-pressed="${on}" title="${esc(condition.effect)}">${condition.label}</button>`;
+              data-key="${condition.key}" aria-pressed="${on}" title="${esc(conditionEffect(condition, rulesetKey()))}">${condition.label}</button>`;
           }).join('')}
         </div>
         ${activeConditions.length ? `
           <ul class="condition-active">
             ${activeConditions.map((key) => {
               const condition = CONDITIONS.find((entry) => entry.key === key);
-              return `<li><strong>${condition.label}</strong> ${esc(condition.effect)}</li>`;
+              return `<li><strong>${condition.label}</strong> ${esc(conditionEffect(condition, rulesetKey()))}</li>`;
             }).join('')}
           </ul>` : '<p class="hint condition-empty">None ticked.</p>'}
 
@@ -6927,7 +7089,7 @@ function view() {
 /** The pinned result of the last skill, save, attack or initiative roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
-  const { label, base, penalty, mode, conditions = [], advantages = [], autoFail = false } = lastRoll;
+  const { label, base, penalty, mode, conditions = [], advantages = [], caveats = [], autoFail = false } = lastRoll;
   // One result per attack: a row with Extra Attack rolls two d20s and holds both.
   const results = Array.isArray(lastRoll.results) && lastRoll.results.length
     ? lastRoll.results
@@ -6952,6 +7114,7 @@ function renderRollCard() {
         <span class="roll-card-total">${totalText}</span>
         <span class="roll-card-break">${parts.join(' · ')}</span>
         ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
+        ${caveats.length ? `<span class="roll-card-note">${esc(caveats.join(' · '))}</span>` : ''}
       </div>
       <button type="button" class="icon-btn" data-action="dismiss-roll"
         title="Dismiss" aria-label="Dismiss the roll result">×</button>
