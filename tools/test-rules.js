@@ -1157,8 +1157,16 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     school: 'Abjuration', time: '1 minute', range: '30 feet', comp: 'VSM', duration: '8 hours', ritual: true,
   }), 'Abjuration · 1 minute · 30 feet · V, S, M · 8 hours · ritual');
   eq('components expand to initials', api.spellStatLine({ comp: 'VS' }), 'V, S');
+  eq('a comma-separated component list reads the same', api.spellStatLine({ comp: 'V, S' }), 'V, S');
   eq('a spell with no components leaves them out', api.spellStatLine({ school: 'Divination', comp: '' }), 'Divination');
   eq('any other component letter is dropped', api.spellStatLine({ comp: 'VSMX' }), 'V, S, M');
+  // No SRD spell carries material text today, but a regenerated dataset could.
+  eq('material text after the initials is not read as components',
+    api.spellStatLine({ comp: 'SM (a pinch of sand)' }), 'S, M');
+  eq('a material description full of S and M letters is still ignored',
+    api.spellStatLine({ comp: 'VSM (a small piece of string)' }), 'V, S, M');
+  eq('a spell with only material text has no component initials',
+    api.spellStatLine({ school: 'Abjuration', comp: '(a bit of fleece)' }), 'Abjuration');
   eq('a missing spell has no line', api.spellStatLine(null), '');
 
   eq('spending one takes one off', api.changeQty(20, -1), 19);

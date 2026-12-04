@@ -10,6 +10,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Offline install
+        run: node tools/test-offline.js
       - name: Rules maths
         run: node tools/test-rules.js
       - name: CSV round trip

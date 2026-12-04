@@ -246,6 +246,12 @@ function checkSpells(edition, spells) {
     if (typeof spell.concentration !== 'boolean') fail(where, 'concentration must be boolean');
     if (typeof spell.ritual !== 'boolean') fail(where, 'ritual must be boolean');
     for (const field of ['name', 'school', 'time', 'range', 'comp', 'duration', 'desc']) checkText(where, spell[field]);
+    // The sheet prints components from their initials, so a material component's
+    // words must not share this field: a stray "S" in "a small piece" would read
+    // as a somatic component the spell does not have.
+    if (!/^[VSM](?:[,\s]*[VSM])*$/.test(spell.comp)) {
+      fail(where, `component string is not plain V, S, M: ${JSON.stringify(spell.comp)}`);
+    }
     // `dice` is usually NdM+mod, but a few spells (Guardian of Faith) deal flat damage.
     if (spell.dice !== undefined && !/^(\d+d\d+|\d+)/.test(String(spell.dice))) fail(where, `unreadable dice ${JSON.stringify(spell.dice)}`);
   });

@@ -19,6 +19,11 @@ Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** —
 | `tools/test-rules.js` | Rules-maths test. `node tools/test-rules.js`. |
 | `tools/test-csv.js` | CSV round-trip test. `node tools/test-csv.js`. |
 | `tools/test-homebrew.js` | Homebrew pack import test. `node tools/test-homebrew.js`. |
+| `tools/test-offline.js` | Offline install test: worker, cache, manifest, icons. `node tools/test-offline.js`. |
+| `sw.js` | Service worker: network-first caching, so the sheet opens with no connection. |
+| `manifest.webmanifest` | Web app manifest: name, icons and standalone display for installing. |
+| `icons/` | The two app icons, drawn by `tools/make-icons.js`. |
+| `tools/make-icons.js` | Icon generator. `node tools/make-icons.js`, no dependencies. |
 | `samples/homebrew-sample.json` | Worked example pack, one entry of each type. **Load sample** imports it. |
 | `samples/homebrew-sample.csv` | The same sample pack as a spreadsheet. |
 | `DnD-Character-Sheets.bundle` | Git bundle preserving the original commit `6f024c0` and its history on `main`. |
@@ -36,6 +41,17 @@ python3 -m http.server 8000
 ```
 
 Then open http://localhost:8000.
+
+## Offline use and install
+
+Nothing about the sheet needs a server, so the hosted copy can also be installed and used with no connection:
+
+- On the first visit `sw.js` caches the page and its files — `index.html`, `styles.css`, `app.js`, both editions of the SRD data, the manifest and the two icons. With a connection, requests go to the network first and the cache is refreshed as they pass; the cached copy is served only when the network fails. A deploy is therefore never hidden behind an old cache while you are online.
+- **Install** uses `manifest.webmanifest`: name, icons and a standalone window, so Chrome and Edge offer it from the address bar and Safari's Add to Home Screen opens it on its own with the die mark. The service worker is what makes the installed copy work with the radio off.
+- Your character, homebrew library and history already live in this browser's localStorage, so the offline copy has exactly the same data as the online one. Nothing is uploaded either way.
+- The two web fonts (Cinzel and Inter) are the only files that come from another origin. They are cached the first time they load and then served from that cache; before the first online visit the sheet falls back to the system font stack.
+- A downloaded copy opened from `file://` has no service worker, so it works but cannot install or update itself. Use the hosted copy for that.
+- Updating an installed copy is the same as updating the site: the service worker is fetched on each visit, and a hard refresh (Ctrl/Cmd+Shift+R) is still the way to get past a browser holding an old page.
 
 ## Using it
 
@@ -74,7 +90,7 @@ Then open http://localhost:8000.
 - **Background** is a picker of the backgrounds the SRD carries for the chosen edition — Acolyte in 5.1; Acolyte, Criminal, Sage and Soldier in 5.2.1 — and keeps any value an older sheet carried as an option rather than renaming it. Choosing one marks its two skills proficient and adds its tool proficiency; the note under the identity block names any language it leaves you to choose. **— none —** clears it, **Other…** takes a free-text background. A new sheet starts with **— none —**, so no background is named until you pick one the chosen edition carries.
 - **Tools & Languages** sit under Skills as two editable lists. A background's tool arrives already recorded; type over a name, add another, or remove one. A tool or language the background added is removed when you switch background, but one you added or renamed yourself is never taken away. Languages have no proficiency ranks — knowing one is the whole mark.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.27.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
+- The footer shows the app version (`v1.28.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -271,6 +287,14 @@ node tools/test-homebrew.js
 
 Round-trips a pack of all seven types through JSON and CSV, checks header aliasing and column-order independence, the per-row validation reasons (including a subclass's required class and an unknown skill), the type + name merge, the level and AC clamps, the homebrew rows the builder gains, the species/subclass skill, tool and language grants and their removal rules, and that a sheet export carries only the entries its rows and identity use. Exits non-zero, needs Node but no packages.
 
+### Verifying the offline install
+
+```
+node tools/test-offline.js
+```
+
+Checks that `sw.js` parses, that its cache name carries the current app version (so a release rotates the cache instead of serving its first contents forever), that every precached file still exists, that `index.html` links the manifest and registers the worker, and that each icon in the manifest is a real PNG at exactly the size it claims. Exits non-zero, needs Node but no packages.
+
 ## Licensing
 
 The SRD 5.1 and SRD 5.2.1 text is © Wizards of the Coast LLC, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Attribution appears in the app footer and in the header of each data file. The application code in this repository has no separate license file.
@@ -282,7 +306,7 @@ The SRD 5.1 and SRD 5.2.1 text is © Wizards of the Coast LLC, licensed under [C
 
 Every push to `main` republishes the site within a minute or two. Pages caches `app.js` and `styles.css` for several minutes, so if a change seems to be missing, hard-refresh with Ctrl/Cmd+Shift+R. Nothing needs building — the committed files are the site.
 
-Every push also runs the four checks — `tools/test-rules.js`, `tools/test-csv.js`, `tools/test-homebrew.js` and `tools/verify-srd.js` — in GitHub Actions (`.github/workflows/tests.yml`), so a broken sheet cannot quietly reach the published site.
+Every push also runs the five checks — `tools/test-rules.js`, `tools/test-csv.js`, `tools/test-homebrew.js`, `tools/verify-srd.js` and `tools/test-offline.js` — in GitHub Actions (`.github/workflows/tests.yml`), so a broken sheet cannot quietly reach the published site.
 
 `DnD-Character-Sheets.bundle` holds the original commit `6f024c0`, which predates the current history. To read that history:
 

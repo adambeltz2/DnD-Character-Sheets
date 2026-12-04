@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.27.0';
+const APP_VERSION = '1.28.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -2425,11 +2425,11 @@ function weaponPropertyLine(weapon) {
  */
 function spellStatLine(spell) {
   if (!isObject(spell)) return '';
-  const components = String(spell.comp || '')
-    .toUpperCase()
-    .split('')
-    .filter((letter) => 'VSM'.includes(letter))
-    .join(', ');
+  // Components print as initials, and a material component can carry its
+  // description in brackets ("SM (a pinch of sand)"). Only the initials before
+  // that description are components, or its letters would be read as more.
+  const initials = String(spell.comp || '').toUpperCase().match(/^[VSM](?:[,\s]*[VSM])*/);
+  const components = initials ? initials[0].replace(/[^VSM]/g, '').split('').join(', ') : '';
   const duration = String(spell.duration || '').trim();
   return [
     String(spell.school || '').trim(),
