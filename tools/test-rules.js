@@ -92,6 +92,7 @@ const functions = [
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
   'd20Test', 'attackRolls', 'effectRounds', 'effectExpired', 'tickEffects',
+  'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -123,6 +124,7 @@ const code = [
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, effectRounds, effectExpired, tickEffects,',
+  '  weaponPropertyLine, spellStatLine, changeQty,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -1123,6 +1125,51 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   }).effects.length, api.EFFECTS_LIMIT);
 }
 
+/* 9d. What a row shows about the weapon or spell it names              */
+{
+  const longsword = {
+    name: 'Longsword', category: 'Martial Melee', dmg: '1d8', dtype: 'Slashing',
+    props: ['Versatile'], versatile: '1d10', rangeNormal: 5,
+  };
+  const longbow = {
+    name: 'Longbow', props: ['Ammunition', 'Heavy', 'Two-Handed'], rangeNormal: 150, rangeLong: 600,
+  };
+  const dagger = { name: 'Dagger', props: ['Finesse', 'Light', 'Thrown', 'Monk'], throw: '20/60' };
+
+  eq('a versatile weapon names its bigger die', api.weaponPropertyLine(longsword), 'Versatile (1d10)');
+  eq('an ammunition weapon carries its range', api.weaponPropertyLine(longbow),
+    'Ammunition (150/600 ft) · Heavy · Two-Handed');
+  eq('a thrown weapon carries its range and drops the dataset-only Monk tag',
+    api.weaponPropertyLine(dagger), 'Finesse · Light · Thrown (20/60 ft)');
+  eq('a mastery is named last', api.weaponPropertyLine({ props: ['Light'], mastery: 'Nick' }), 'Light · Nick mastery');
+  eq('a weapon with no properties has no line', api.weaponPropertyLine({ name: 'Net', props: [] }), '');
+  eq('an empty property is skipped', api.weaponPropertyLine({ props: ['', 'Finesse'] }), 'Finesse');
+  eq('a missing weapon has no line', api.weaponPropertyLine(null), '');
+  eq('a property list of the wrong shape is ignored', api.weaponPropertyLine({ props: 'Versatile' }), '');
+
+  const bless = {
+    name: 'Bless', level: 1, school: 'Enchantment', time: '1 action', range: '30 feet', comp: 'VSM',
+    duration: 'Up to 1 minute', concentration: true, ritual: false,
+  };
+  eq('a spell line reads like the stat block', api.spellStatLine(bless),
+    'Enchantment · 1 action · 30 feet · V, S, M · Up to 1 minute (concentration)');
+  eq('a ritual is called out', api.spellStatLine({
+    school: 'Abjuration', time: '1 minute', range: '30 feet', comp: 'VSM', duration: '8 hours', ritual: true,
+  }), 'Abjuration · 1 minute · 30 feet · V, S, M · 8 hours · ritual');
+  eq('components expand to initials', api.spellStatLine({ comp: 'VS' }), 'V, S');
+  eq('a spell with no components leaves them out', api.spellStatLine({ school: 'Divination', comp: '' }), 'Divination');
+  eq('any other component letter is dropped', api.spellStatLine({ comp: 'VSMX' }), 'V, S, M');
+  eq('a missing spell has no line', api.spellStatLine(null), '');
+
+  eq('spending one takes one off', api.changeQty(20, -1), 19);
+  eq('a quantity never goes below zero', api.changeQty(0, -1), 0);
+  eq('a quantity can be handed back', api.changeQty(1, 1), 2);
+  eq('a fractional quantity is kept', api.changeQty(2.5, 1), 3.5);
+  eq('a text quantity parses', api.changeQty('3', '-1'), 2);
+  eq('an unreadable step is no change', api.changeQty(4, 'soon'), 4);
+  eq('an empty quantity counts as none', api.changeQty('', -1), 0);
+}
+
 /* 10. Death saves and the 0 HP state                                */
 /* ---------------------------------------------------------------- */
 
@@ -1365,3 +1412,4 @@ console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is ide
 console.log('  conditions by key, and concentration save DCs of 10 or half the damage taken');
 console.log('  attacks per action: one d20 each, a 1-8 clamp, and one attack unless the row says more');
 console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) and timed-effect rounds');
+console.log('  weapon properties, spell stat lines, and spending a consumable one at a time');

@@ -919,6 +919,12 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .is-srd { border-left: 2px solid rgba(0, 0, 0, 0.55); padding-left: 8px; }
 
 .attack-row input, .item-row input { padding: 7px 9px; font-size: 13.5px; }
+/* A weapon's properties and a spell's statistics sit under the row, indented to
+   line up with the name rather than the tick. */
+.attack-detail,
+.spell-detail { margin: -1px 0 3px 26px; font-size: 11px; line-height: 1.35; color: var(--muted); }
+.attack-entry + .attack-entry,
+.spell-entry + .spell-entry { margin-top: 2px; }
 /* The × box is how many attacks the row makes with one Attack action. */
 .attack-count { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; color: var(--muted); }
 .attack-count input { width: 30px; padding: 6px 2px; text-align: center; }
@@ -1889,6 +1895,9 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
   /* Proficiency is a control; the printed bonus already leaves it out. */
   .attack-prof { display: none !important; }
+  /* With the tick gone, the property and spell lines start at the name. */
+  .attack-detail,
+  .spell-detail { margin: 0 0 3pt; font-size: 7.5pt; color: var(--muted); }
   .attack-row { grid-template-columns: minmax(0, 1.35fr) 128px 44px minmax(0, 1.25fr) auto; }
   /* Paper only reserves the × column when some row carries a count, so a sheet
      of single attacks prints exactly as it always did. */

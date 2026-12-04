@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.26.0';
+const APP_VERSION = '1.27.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -776,6 +776,18 @@ const srdWeaponsFailed = new Set();
 
 function srdData() {
   return (window.SRD && window.SRD[rulesetKey()]) || null;
+}
+
+/**
+ * The SRD spell a row was added from, so its statistics can sit under the name.
+ * Only a row still carrying its SRD tag gets them: once a row is edited it is
+ * the character's own spell, and the sheet must not put words in its mouth.
+ */
+function spellForRow(entry) {
+  const data = srdData();
+  if (!data || !Array.isArray(data.spells) || !entry || !entry.srd) return null;
+  const name = String(entry.srd).trim().toLowerCase();
+  return data.spells.find((spell) => String(spell.name || '').trim().toLowerCase() === name) || null;
 }
 
 /** The bundled data files are only fetched the first time the library opens. */
@@ -2382,6 +2394,62 @@ function formatCost(cost) {
   return cost && cost.quantity ? `${cost.quantity} ${cost.unit}` : '—';
 }
 
+/**
+ * The rulebook's own shorthand for a weapon's properties: finesse, a thrown or
+ * ammunition range, the versatile die, and its 2024 mastery. The dataset tags a
+ * dagger with "Monk", which no printed stat block shows, so it is left out.
+ */
+function weaponPropertyLine(weapon) {
+  if (!isObject(weapon)) return '';
+  const parts = [];
+  (Array.isArray(weapon.props) ? weapon.props : []).forEach((prop) => {
+    const name = String(prop || '').trim();
+    if (!name || name === 'Monk') return;
+    if (name === 'Ammunition') {
+      parts.push(weapon.rangeLong ? `Ammunition (${weapon.rangeNormal}/${weapon.rangeLong} ft)` : 'Ammunition');
+    } else if (name === 'Thrown') {
+      parts.push(weapon.throw ? `Thrown (${weapon.throw} ft)` : 'Thrown');
+    } else if (name === 'Versatile') {
+      parts.push(weapon.versatile ? `Versatile (${weapon.versatile})` : 'Versatile');
+    } else {
+      parts.push(name);
+    }
+  });
+  if (weapon.mastery) parts.push(`${weapon.mastery} mastery`);
+  return parts.join(' · ');
+}
+
+/**
+ * One line of a spell's statistics as the SRD prints them, with concentration
+ * and ritual called out because they are what a table forgets mid-fight.
+ */
+function spellStatLine(spell) {
+  if (!isObject(spell)) return '';
+  const components = String(spell.comp || '')
+    .toUpperCase()
+    .split('')
+    .filter((letter) => 'VSM'.includes(letter))
+    .join(', ');
+  const duration = String(spell.duration || '').trim();
+  return [
+    String(spell.school || '').trim(),
+    String(spell.time || '').trim(),
+    String(spell.range || '').trim(),
+    components,
+    duration ? `${duration}${spell.concentration ? ' (concentration)' : ''}` : '',
+    spell.ritual ? 'ritual' : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/**
+ * A quantity step for spending one of something: an arrow, a potion, a charge.
+ * It stops at zero and keeps any fraction the row already had.
+ */
+function changeQty(qty, delta) {
+  const next = num(qty) + num(delta);
+  return Math.max(0, Number(next.toFixed(2)));
+}
+
 /* ------------------------------------------------------------------ */
 /* Rolls                                                              */
 /* ------------------------------------------------------------------ */
@@ -2783,6 +2851,19 @@ function spendRound() {
 }
 
 /** The −1 beside a single effect spends a round on that effect alone. */
+/** The −1 on an inventory row spends one of it and leaves the row in place. */
+function stepItemQty(id, delta) {
+  const item = state.inventory.find((entry) => entry.id === id);
+  if (!item) return;
+  const before = num(item.qty);
+  item.qty = changeQty(item.qty, delta);
+  if (item.qty === before) return;
+  commit();
+  const left = item.qty === 1 ? '1 left' : `${item.qty} left`;
+  toast(`${item.name || 'Item'}: ${item.qty === 0 ? 'none left' : left}`,
+    delta > 0 ? 'One handed back.' : 'One used.');
+}
+
 function stepEffectRound(id) {
   const effect = state.effects.find((item) => item.id === id);
   if (!effect || effectExpired(effect)) return;
@@ -6137,7 +6218,11 @@ function renderAttacks() {
           <button type="button" class="btn small" data-action="add-row" data-list="attacks">+ Add attack</button>
         </div>
       </div>
-      ${state.attacks.length ? state.attacks.map((attack, index) => `
+      ${state.attacks.length ? state.attacks.map((attack, index) => {
+        const weapon = weaponForAttack(attack, weapons);
+        const properties = weapon ? weaponPropertyLine(weapon) : '';
+        return `
+        <div class="attack-entry">
         <div class="attack-row${attack.srd ? ' is-srd' : ''}">
           <input type="checkbox" class="check attack-prof" data-list="attacks" data-id="${attack.id}"
             data-field="proficient" data-focus-key="attack-${attack.id}-proficient"
@@ -6176,7 +6261,10 @@ function renderAttacks() {
               title="Roll critical damage — weapon dice doubled, modifiers and magic added once">crit</button>
             <button type="button" class="icon-btn" data-action="remove-row" data-list="attacks" data-id="${attack.id}" aria-label="Remove attack">×</button>
           </div>
-                  </div>`).join('') : '<p class="empty">No attacks yet.</p>'}
+        </div>
+        ${properties ? `<p class="attack-detail">${esc(properties)}</p>` : ''}
+        </div>`;
+      }).join('') : '<p class="empty">No attacks yet.</p>'}
     </section>`;
 }
 
@@ -6242,7 +6330,11 @@ function renderSpells() {
       </div>
 
       <div class="spell-list">
-        ${casting.spells.length ? casting.spells.map((entry) => `
+        ${casting.spells.length ? casting.spells.map((entry) => {
+          const known = spellForRow(entry);
+          const stat = known ? spellStatLine(known) : '';
+          return `
+          <div class="spell-entry">
           <div class="spell-row${entry.srd ? ' is-srd' : ''}">
             <input type="checkbox" class="check" data-list="spells" data-id="${entry.id}" data-field="prepared"
               data-focus-key="spell-${entry.id}-prepared" ${entry.prepared ? 'checked' : ''} aria-label="Prepared">
@@ -6256,7 +6348,10 @@ function renderSpells() {
               `).join('')}
             </select>
             <button type="button" class="icon-btn" data-action="remove-row" data-list="spells" data-id="${entry.id}" aria-label="Remove spell">×</button>
-          </div>`).join('') : '<p class="empty">No spells yet.</p>'}
+          </div>
+          ${stat ? `<p class="spell-detail" title="${esc(known.desc || '')}">${esc(stat)}</p>` : ''}
+          </div>`;
+        }).join('') : '<p class="empty">No spells yet.</p>'}
       </div>
       <button type="button" class="btn small" data-action="add-row" data-list="spells">+ Add spell</button>
     </section>`;
@@ -6298,6 +6393,8 @@ function renderInventory() {
             <input type="number" min="0" step="0.1" data-list="inventory" data-id="${item.id}" data-field="weight"
               data-focus-key="item-${item.id}-weight" value="${esc(item.weight)}" aria-label="Weight each in pounds">
             <div class="row-actions">
+              <button type="button" class="mini-btn" data-action="item-qty" data-id="${item.id}" data-delta="-1"
+                ${num(item.qty) > 0 ? '' : 'disabled'} title="Use one — an arrow, a potion, a charge">−1</button>
               <button type="button" class="icon-btn" data-action="remove-row" data-list="inventory" data-id="${item.id}" aria-label="Remove item">×</button>
             </div>
           </div>`).join('') : '<p class="empty">Your pack is empty.</p>'}
@@ -6637,6 +6734,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'spend-effect-round':
       stepEffectRound(id);
+      break;
+    case 'item-qty':
+      stepItemQty(id, num(trigger.dataset.delta));
       break;
     case 'clear-expired':
       clearExpiredEffects();
