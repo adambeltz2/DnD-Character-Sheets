@@ -77,7 +77,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
-  'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX'];
+  'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -91,6 +91,7 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
+  'd20Test', 'attackRolls', 'effectRounds', 'effectExpired', 'tickEffects',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -120,7 +121,8 @@ const code = [
   '  srdBackgrounds, srdBackground,',
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
-  '  ATTACKS_PER_ACTION_MAX, attackCount,',
+  '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
+  '  d20Test, attackRolls, effectRounds, effectExpired, tickEffects,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -1018,6 +1020,109 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
 }
 
 /* ---------------------------------------------------------------- */
+/* 9b. One d20 test, and one result per attack                      */
+{
+  /** A roll function that hands back a fixed sequence of dice. */
+  const seq = (...rolls) => {
+    let at = 0;
+    return () => rolls[at++];
+  };
+
+  const normal = api.d20Test(4, 0, 'normal', seq(11), 'check');
+  eq('a normal test rolls one die', normal.dice.join(), '11');
+  eq('a normal test keeps the only die', normal.kept, 0);
+  eq('the total adds the modifier', normal.total, 15);
+  eq('an ordinary roll has no note', normal.note, '');
+  eq('a natural 20 is noted on a check', api.d20Test(4, 0, 'normal', seq(20), 'check').note, 'natural 20');
+  eq('a natural 20 on an attack is a critical hit',
+    api.d20Test(4, 0, 'normal', seq(20), 'attack').note, 'natural 20 — critical hit');
+  eq('a natural 1 is noted', api.d20Test(4, 0, 'normal', seq(1), 'attack').note, 'natural 1');
+  eq('exhaustion comes off the total', api.d20Test(4, -4, 'normal', seq(11), 'attack').total, 11);
+  eq('a natural 20 still takes the exhaustion penalty',
+    api.d20Test(4, -4, 'normal', seq(20), 'attack').total, 20);
+
+  const advantage = api.d20Test(4, 0, 'advantage', seq(7, 15), 'check');
+  eq('advantage rolls two dice', advantage.dice.join(), '7,15');
+  eq('advantage keeps the higher die', advantage.dice[advantage.kept], 15);
+  eq('advantage totals the kept die', advantage.total, 19);
+  const disadvantage = api.d20Test(4, 0, 'disadvantage', seq(7, 15), 'check');
+  eq('disadvantage keeps the lower die', disadvantage.dice[disadvantage.kept], 7);
+  eq('disadvantage totals the kept die', disadvantage.total, 11);
+  eq('a kept natural 20 crits with advantage',
+    api.d20Test(4, 0, 'advantage', seq(20, 3), 'attack').note, 'natural 20 — critical hit');
+  eq('the discarded die never decides the crit',
+    api.d20Test(4, 0, 'disadvantage', seq(3, 20), 'attack').note, '');
+
+  // The dice are asked for exactly as often as they are needed.
+  let calls = 0;
+  api.d20Test(0, 0, 'normal', () => { calls += 1; return 10; }, 'check');
+  eq('a normal test rolls once', calls, 1);
+  calls = 0;
+  api.d20Test(0, 0, 'advantage', () => { calls += 1; return 10; }, 'check');
+  eq('an advantage test rolls twice', calls, 2);
+
+  // Extra Attack is one d20 test per attack, not one bigger roll.
+  const two = api.attackRolls(2, 4, 0, 'normal', seq(20, 3));
+  eq('two attacks give two results', two.length, 2);
+  eq('each attack totals its own die', two.map((result) => result.total).join(), '24,7');
+  eq('each attack carries its own crit note',
+    two.map((result) => result.note).join('|'), 'natural 20 — critical hit|');
+  eq('a single attack is the default', api.attackRolls(1, 4, 0, 'normal', seq(10)).length, 1);
+  eq('a count of zero is still one attack', api.attackRolls(0, 4, 0, 'normal', seq(10)).length, 1);
+  eq('a count above the maximum is clamped',
+    api.attackRolls(99, 4, 0, 'normal', seq(10)).length, api.ATTACKS_PER_ACTION_MAX);
+  eq('a fractional count rounds', api.attackRolls(2.6, 4, 0, 'normal', seq(10)).length, 3);
+  let pairs = 0;
+  api.attackRolls(2, 4, 0, 'advantage', () => { pairs += 1; return 10; });
+  eq('two attacks with advantage roll four dice', pairs, 4);
+  const mixed = api.attackRolls(2, 4, -2, 'disadvantage', seq(7, 15, 20, 3));
+  eq('every attack takes the exhaustion penalty', mixed.map((result) => result.total).join(), '9,5');
+  eq('every attack keeps the worse die', mixed.map((result) => result.dice[result.kept]).join(), '7,3');
+}
+
+/* 9c. Timed effects count their rounds down                        */
+{
+  eq('rounds are kept as written', api.effectRounds(3), 3);
+  eq('zero rounds is a legal, expired value', api.effectRounds(0), 0);
+  eq('negatives clamp to expired', api.effectRounds(-4), 0);
+  eq('a fraction rounds', api.effectRounds(2.6), 3);
+  eq('a missing count falls back to a minute', api.effectRounds(undefined), api.EFFECT_ROUNDS_DEFAULT);
+  eq('an empty count falls back to a minute', api.effectRounds(''), api.EFFECT_ROUNDS_DEFAULT);
+  eq('a count written as text parses', api.effectRounds('12'), 12);
+  eq('an unreadable count falls back to a minute', api.effectRounds('soon'), api.EFFECT_ROUNDS_DEFAULT);
+  eq('a huge count clamps', api.effectRounds(5000), api.EFFECT_ROUNDS_MAX);
+
+  eq('a fresh effect is running', api.effectExpired({ rounds: 1 }), false);
+  eq('an effect at zero has expired', api.effectExpired({ rounds: 0 }), true);
+  eq('an effect with no count reads as a minute', api.effectExpired({}), false);
+  eq('a missing effect is not expired', api.effectExpired(null), false);
+
+  const before = [{ id: 'a', name: 'Bless', rounds: 3 }, { id: 'b', name: 'Rage', rounds: 0 }];
+  const after = api.tickEffects(before);
+  eq('a round takes one off each running effect', after.map((effect) => effect.rounds).join(), '2,0');
+  eq('the list it was handed is left alone', before.map((effect) => effect.rounds).join(), '3,0');
+  eq('effects keep their identity and name', `${after[0].id} ${after[0].name}`, 'a Bless');
+  eq('expired effects stop at zero', api.tickEffects([{ rounds: 0 }])[0].rounds, 0);
+  eq('an effect with no count starts from a minute',
+    api.tickEffects([{}])[0].rounds, api.EFFECT_ROUNDS_DEFAULT - 1);
+  eq('an empty list ticks to nothing', api.tickEffects([]).length, 0);
+  eq('a missing list ticks to nothing', api.tickEffects(null).length, 0);
+
+  // normalize keeps the rows a save can hold and clamps the rest.
+  eq('effects default to an empty list', JSON.stringify(normalized(() => {}).effects), '[]');
+  const kept = normalized((s) => {
+    s.effects = [{ name: ' Bless ', rounds: 4 }, { name: '' }, { name: 'Rage', rounds: -2 }, 'Bardic Inspiration'];
+  });
+  eq('named effects survive, trimmed',
+    kept.effects.map((effect) => effect.name).join(), 'Bless,Rage,Bardic Inspiration');
+  eq('rounds are clamped on load', kept.effects.map((effect) => effect.rounds).join(), '4,0,10');
+  ok('an effect without an id gets one',
+    kept.effects.every((effect) => typeof effect.id === 'string' && effect.id.length > 0));
+  eq('the list is capped', normalized((s) => {
+    s.effects = Array.from({ length: api.EFFECTS_LIMIT + 5 }, (_, index) => ({ name: `Effect ${index}`, rounds: 2 }));
+  }).effects.length, api.EFFECTS_LIMIT);
+}
+
 /* 10. Death saves and the 0 HP state                                */
 /* ---------------------------------------------------------------- */
 
@@ -1259,3 +1364,4 @@ console.log('  drafted attacks rebuilt from the class, level and scores they wer
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');
 console.log('  conditions by key, and concentration save DCs of 10 or half the damage taken');
 console.log('  attacks per action: one d20 each, a 1-8 clamp, and one attack unless the row says more');
+console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) and timed-effect rounds');

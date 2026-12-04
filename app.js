@@ -11,13 +11,18 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.25.0';
+const APP_VERSION = '1.26.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
 /* Most attacks one Attack action can give a single row: Extra Attack tops out
    at four, and a light weapon's bonus-action swing adds one more. */
 const ATTACKS_PER_ACTION_MAX = 8;
+/* Timed effects count rounds, and a round is six seconds: a minute is ten
+   rounds, which is also where a new effect starts. */
+const EFFECT_ROUNDS_DEFAULT = 10;
+const EFFECT_ROUNDS_MAX = 999;
+const EFFECTS_LIMIT = 20;
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -223,6 +228,7 @@ function defaultState() {
     ],
     tools: [],
     languages: [],
+    effects: [],
     notes: '',
   };
 }
@@ -297,6 +303,18 @@ function normalize(sheet) {
   };
   sheet.tools = nameRows(sheet.tools);
   sheet.languages = nameRows(sheet.languages);
+  // A timed effect is a name and the rounds it has left. An emptied name is
+  // dropped and the count is clamped, so a hand-edited save cannot start a
+  // countdown from a number the sheet could never write.
+  sheet.effects = (Array.isArray(sheet.effects) ? sheet.effects : [])
+    .map((effect) => {
+      const row = isObject(effect) ? effect : { name: effect };
+      const name = String(row.name || '').trim().slice(0, 60);
+      if (!name) return null;
+      return { id: row.id ? String(row.id) : uid(), name, rounds: effectRounds(row.rounds) };
+    })
+    .filter(Boolean)
+    .slice(0, EFFECTS_LIMIT);
   ABILITIES.forEach((ability) => {
     sheet.abilities[ability.key] = clamp(Math.round(num(sheet.abilities[ability.key], 10)), 1, 30);
   });
@@ -2114,7 +2132,8 @@ function setPath(object, path, value) {
 function resolveListItem(list, id) {
   if (list === 'slots') return state.spellcasting.slots[num(id)];
   if (list === 'spells') return state.spellcasting.spells.find((item) => item.id === id);
-  if (list === 'attacks' || list === 'inventory' || list === 'features' || list === 'tools' || list === 'languages') {
+  if (list === 'attacks' || list === 'inventory' || list === 'features'
+    || list === 'tools' || list === 'languages' || list === 'effects') {
     return state[list].find((item) => item.id === id);
   }
   return null;
@@ -2181,6 +2200,8 @@ function handleField(target) {
       if (count > 1) item.count = count;
       else delete item.count;
     }
+    // Rounds left on an effect are whole, never negative and never fractional.
+    if (list === 'effects' && field === 'rounds') item.rounds = effectRounds(item.rounds);
     if (before && attackMatches(item, before)) {
       const after = attackDerivation(item, state.abilities, state.meta.level, sheetWeapons());
       if (after) {
@@ -2241,6 +2262,30 @@ function attunementOver(inventory) {
  */
 function attackCount(attack) {
   return clamp(Math.round(num(attack && attack.count, 1)), 1, ATTACKS_PER_ACTION_MAX);
+}
+
+/**
+ * Rounds left on a timed effect, clamped like every other number a save or an
+ * import can carry. Zero means the effect has run out.
+ */
+function effectRounds(value) {
+  return clamp(Math.round(num(value, EFFECT_ROUNDS_DEFAULT)), 0, EFFECT_ROUNDS_MAX);
+}
+
+/** True once an effect has spent its last round and is only waiting to be cleared. */
+function effectExpired(effect) {
+  return effectRounds(effect && effect.rounds) === 0;
+}
+
+/**
+ * Spend one round: every effect still running loses a round and stops at zero.
+ * A spent effect stays on the sheet, so the table can see what just ended
+ * instead of watching the row disappear mid-fight.
+ */
+function tickEffects(effects) {
+  return (effects || []).map((effect) => (
+    isObject(effect) ? { ...effect, rounds: Math.max(0, effectRounds(effect.rounds) - 1) } : effect
+  ));
 }
 
 function attackBonusNumber(bonus) {
@@ -2456,6 +2501,38 @@ function pickKept(dice, mode) {
 }
 
 /**
+ * One d20 test: the die or dice this mode rolls, the one kept, and the total
+ * after the modifier, exhaustion and the other penalties are added. `roll`
+ * supplies a 1-20, so the helper is pure and a test can hand it a fixed
+ * sequence instead of chance.
+ */
+function d20Test(base, penalty, mode, roll, kind) {
+  const dice = mode === 'normal' ? [roll()] : [roll(), roll()];
+  const kept = pickKept(dice, mode);
+  const die = dice[kept];
+  return {
+    dice,
+    kept,
+    total: die + base + penalty,
+    // A natural 20 on an attack is a critical hit, so the card says so and the
+    // damage button for that row knows to double its dice.
+    note: die === 20
+      ? (kind === 'attack' ? 'natural 20 — critical hit' : 'natural 20')
+      : die === 1 ? 'natural 1' : '',
+  };
+}
+
+/**
+ * One result per attack the row makes with its action. Extra Attack and a light
+ * weapon's second swing are separate d20 tests — each can crit on its own —
+ * rather than one roll with a bigger total.
+ */
+function attackRolls(count, base, penalty, mode, roll) {
+  const attacks = clamp(Math.round(num(count, 1)), 1, ATTACKS_PER_ACTION_MAX);
+  return Array.from({ length: attacks }, () => d20Test(base, penalty, mode, roll, 'attack'));
+}
+
+/**
  * Roll one d20 against a modifier and pin the result on screen.
  * The card stays until dismissed, so it can be read out at the table.
  * `kind` is 'check', 'save', 'attack' or 'initiative', which 2014 exhaustion
@@ -2473,27 +2550,12 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
   const disadvantage = (opts.mode || rollMode) === 'disadvantage' || Boolean(opts.disadvantage)
     || exhaustionDisadvantage(level, ruleset, kind) || conditions.length > 0;
   const mode = resolveRollMode(advantage, disadvantage);
-  // Only an attack row carries a count: every other d20 test is a single roll.
-  const count = kind === 'attack' ? clamp(Math.round(num(opts.count, 1)), 1, ATTACKS_PER_ACTION_MAX) : 1;
   const rollDie = () => 1 + Math.floor(Math.random() * 20);
-  const rollOne = () => {
-    const dice = mode === 'normal' ? [rollDie()] : [rollDie(), rollDie()];
-    const kept = pickKept(dice, mode);
-    const die = dice[kept];
-    return {
-      dice,
-      kept,
-      total: die + base + penalty,
-      // A natural 20 on an attack is a critical hit, so the card says so and the
-      // damage button for that row knows to double its dice.
-      note: die === 20
-        ? (kind === 'attack' ? 'natural 20 — critical hit' : 'natural 20')
-        : die === 1 ? 'natural 1' : '',
-    };
-  };
-  // Extra Attack and a light weapon's second swing are separate d20 tests, so
-  // the row rolls one die per attack instead of one roll with a bigger total.
-  const results = Array.from({ length: count }, () => rollOne());
+  // Only an attack row carries a count: every other d20 test is a single roll.
+  const results = kind === 'attack'
+    ? attackRolls(opts.count, base, penalty, mode, rollDie)
+    : [d20Test(base, penalty, mode, rollDie, kind)];
+  const count = results.length;
   const first = results[0];
 
   lastRoll = {
@@ -2623,10 +2685,12 @@ const ADD_ROW_FACTORIES = {
   features: () => ({ id: uid(), name: 'New feature', notes: '' }),
   tools: () => ({ id: uid(), name: '' }),
   languages: () => ({ id: uid(), name: '' }),
+  effects: () => ({ id: uid(), name: 'New effect', rounds: EFFECT_ROUNDS_DEFAULT }),
 };
 
 const FOCUS_PREFIX = {
   attacks: 'attack', spells: 'spell', inventory: 'item', features: 'feature', tools: 'tool', languages: 'lang',
+  effects: 'effect',
 };
 
 function addRow(list) {
@@ -2696,6 +2760,44 @@ function removeFeatureUses(id) {
   if (!feature || !isObject(feature.uses)) return;
   delete feature.uses;
   commit();
+}
+
+/**
+ * End of round: one round off every timed effect. An effect that runs out stays
+ * on the sheet as expired, so what just ended can be read and then cleared.
+ */
+function spendRound() {
+  if (!state.effects.length) {
+    toast('No timed effects', 'Add an effect to count its rounds down.');
+    return;
+  }
+  const before = state.effects.map((effect) => effectExpired(effect));
+  state.effects = tickEffects(state.effects);
+  const justExpired = state.effects.filter((effect, index) => !before[index] && effectExpired(effect));
+  const left = state.effects.filter((effect) => !effectExpired(effect)).length;
+  commit();
+  toast('Round spent', [
+    left ? `${left} effect${left === 1 ? '' : 's'} still running` : 'nothing still running',
+    justExpired.length ? `${justExpired.map((effect) => effect.name).join(', ')} expired` : '',
+  ].filter(Boolean).join(' · '));
+}
+
+/** The −1 beside a single effect spends a round on that effect alone. */
+function stepEffectRound(id) {
+  const effect = state.effects.find((item) => item.id === id);
+  if (!effect || effectExpired(effect)) return;
+  effect.rounds = effectRounds(effect.rounds) - 1;
+  commit();
+}
+
+/** Clears everything that has run out, leaving the effects still going. */
+function clearExpiredEffects() {
+  const before = state.effects.length;
+  state.effects = state.effects.filter((effect) => !effectExpired(effect));
+  const removed = before - state.effects.length;
+  if (!removed) return;
+  commit();
+  toast('Expired effects cleared', `${removed} removed`);
 }
 
 /** The ± beside a counter marks a use spent or handed back. */
@@ -5881,6 +5983,8 @@ function renderCombat(pb) {
   const hpClass = pct <= 25 ? 'critical' : pct <= 50 ? 'low' : '';
   const initiative = d20Modifier(abilityMod(state.abilities.dex));
   const activeConditions = conditionKeys(combat.conditionList);
+  const effects = state.effects || [];
+  const expiredEffects = effects.filter((effect) => effectExpired(effect)).length;
 
   return `
     <section class="card" aria-label="Combat">
@@ -5975,6 +6079,42 @@ function renderCombat(pb) {
           <textarea rows="2" data-path="combat.conditions" data-focus-key="combat.conditions"
             placeholder="Anything the list misses…" aria-label="Other conditions and notes">${esc(combat.conditions)}</textarea>
         </label>
+      </div>
+
+      <div class="effect-block">
+        <div class="effect-head">
+          <span class="label">Timed effects</span>
+          <div class="effect-head-actions">
+            ${expiredEffects ? `<button type="button" class="mini-btn" data-action="clear-expired"
+              title="Remove the effects that have run out">Clear expired</button>` : ''}
+            ${effects.length ? `<button type="button" class="mini-btn" data-action="spend-round"
+              title="End of round — one round off every effect">Spend a round</button>` : ''}
+            <button type="button" class="mini-btn" data-action="add-row" data-list="effects"
+              title="Track a spell or effect that lasts a number of rounds">+ Effect</button>
+          </div>
+        </div>
+        ${effects.length ? `<p class="hint effect-hint">A round is 6 seconds, so a minute is 10 rounds.</p>
+          ${effects.map((effect) => {
+            const rounds = effectRounds(effect.rounds);
+            const expired = rounds === 0;
+            return `
+            <div class="effect-row${expired ? ' is-expired' : ''}">
+              <input type="text" data-list="effects" data-id="${effect.id}" data-field="name"
+                data-focus-key="effect-${effect.id}-name" value="${esc(effect.name)}"
+                placeholder="Bless, Rage…" aria-label="Effect name">
+              <label class="effect-rounds">
+                <input type="number" min="0" max="${EFFECT_ROUNDS_MAX}" step="1"
+                  data-list="effects" data-id="${effect.id}" data-field="rounds"
+                  data-focus-key="effect-${effect.id}-rounds" value="${rounds}"
+                  aria-label="Rounds left on ${esc(effect.name || 'this effect')}">
+                <span>${expired ? 'expired' : 'rounds'}</span>
+              </label>
+              <button type="button" class="mini-btn" data-action="spend-effect-round" data-id="${effect.id}"
+                ${expired ? 'disabled' : ''} title="Spend one round of this effect">−1</button>
+              <button type="button" class="icon-btn" data-action="remove-row" data-list="effects" data-id="${effect.id}"
+                aria-label="Remove effect">×</button>
+            </div>`;
+          }).join('')}` : '<p class="hint effect-empty">Nothing timed. An effect added here counts down a round at a time.</p>'}
       </div>
 
       <div class="combat-rest">
@@ -6491,6 +6631,15 @@ app.addEventListener('click', (event) => {
       break;
     case 'long-rest':
       longRest();
+      break;
+    case 'spend-round':
+      spendRound();
+      break;
+    case 'spend-effect-round':
+      stepEffectRound(id);
+      break;
+    case 'clear-expired':
+      clearExpiredEffects();
       break;
     case 'short-rest':
       shortRestOpen = !shortRestOpen;

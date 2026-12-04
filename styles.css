@@ -874,6 +874,21 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
 .condition-empty { margin-top: 8px; }
 
+/* ----------------------------- timed effects ----------------------------- */
+
+.effect-block { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
+.effect-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.effect-head-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.effect-hint { margin: 4px 0 2px; }
+.effect-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto 24px; align-items: center; gap: 6px; padding: 3px 0; }
+.effect-rounds { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.effect-rounds input { width: 46px; padding: 5px 4px; text-align: center; font-size: 12.5px; }
+/* A spent effect keeps its name and count so it can still be read; only the
+   counter and the −1 stop carrying weight. */
+.effect-row.is-expired { color: var(--muted); }
+.effect-row.is-expired .effect-rounds span { color: var(--text); font-weight: 600; }
+.effect-empty { margin: 6px 0 0; }
+
 /* ----------------------------- rows (attacks / inventory / spells) ----------------------------- */
 
 .attack-row,
@@ -1727,6 +1742,8 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
   /* A pinned roll is a table-side aid, not part of the sheet. */
   .roll-card { display: none; }
+  /* A countdown nobody can tick on paper would only go stale. */
+  .effect-block { display: none !important; }
   .identity-actions { display: none; }
 
   :root {
