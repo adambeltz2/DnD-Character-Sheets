@@ -77,7 +77,8 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
-  'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT'];
+  'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
+  'CLASS_RESOURCES', 'RESOURCE_USES_MAX'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -93,6 +94,8 @@ const functions = [
   'attunedCount', 'attunementOver', 'attackCount',
   'd20Test', 'attackRolls', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
+  'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
+  'resourceRechargeLabel',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -125,6 +128,8 @@ const code = [
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
+  '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
+  '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -1397,6 +1402,250 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
 }
 
 /* ---------------------------------------------------------------- */
+/* Class resources                                                   */
+/* ---------------------------------------------------------------- */
+
+/*
+ * Every number below is the table the SRD prints, not a guess: 5.1 Rages
+ * 2/3/4/5/6 at 1st/3rd/6th/12th/17th and unlimited at 20th; ki, focus and
+ * sorcery points equal class level from 2nd; Second Wind 1 in 5.1 and 2/3/4 in
+ * 5.5e at 1/4/10; Action Surge 1 then 2 at 17th; Indomitable 1/2/3 at
+ * 9/13/17; cleric Channel Divinity 1/2/3 at 2/6/18 in 5.1 and 2/3/4 in 5.5e;
+ * paladin 1 from 3rd in 5.1 and 2/3 at 3/11 in 5.5e; Wild Shape 2 then
+ * unlimited at 20th in 5.1 and 2/3/4 at 2/6/17 in 5.5e; Bardic Inspiration CHA
+ * (minimum 1) with the die stepping at 5/10/15; Stroke of Luck at 20th.
+ */
+
+const RESOURCE_CLASSES = ['Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk',
+  'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard'];
+const resource = (className, level, edition = '2014', cha = 16) =>
+  api.classResourceList(className, level, { cha }, edition);
+const named = (list, name) => list.find((item) => item.name === name);
+
+// Every class at every level produces counters the sheet can render.
+for (const edition of ['2014', '2024']) {
+  for (const className of RESOURCE_CLASSES) {
+    for (let level = 1; level <= 20; level += 1) {
+      const list = resource(className, level, edition);
+      const keys = list.map((item) => item.key);
+      eq(`${edition} ${className} ${level}: one counter per key`, keys.length, new Set(keys).size);
+      list.forEach((item) => {
+        ok(`${edition} ${className} ${level} ${item.key}: a whole maximum or unlimited`,
+          item.max === null || (Number.isInteger(item.max) && item.max >= 0));
+        ok(`${edition} ${className} ${level} ${item.key}: recharges on a rest`,
+          item.recharge === 'short' || item.recharge === 'long');
+        ok(`${edition} ${className} ${level} ${item.key}: a short rest gives all or a count`,
+          item.shortGain === 'all' || (Number.isInteger(item.shortGain) && item.shortGain >= 1));
+        ok(`${edition} ${className} ${level} ${item.key}: the key names its class`,
+          item.key.startsWith(`${className.toLowerCase()}-`));
+        ok(`${edition} ${className} ${level} ${item.key}: has a printed name`,
+          typeof item.name === 'string' && item.name.length > 0);
+      });
+    }
+  }
+}
+
+// Barbarian rage, both printings.
+const rage = (level, edition = '2014') => named(resource('Barbarian', level, edition), 'Rage');
+eq('2014 rage: two at 1st', rage(1).max, 2);
+eq('2014 rage: three at 3rd', rage(3).max, 3);
+eq('2014 rage: four at 6th', rage(6).max, 4);
+eq('2014 rage: five at 12th', rage(12).max, 5);
+eq('2014 rage: six at 17th', rage(17).max, 6);
+eq('2014 rage: unlimited at 20th', rage(20).max, null);
+eq('2014 rage returns only on a long rest', rage(5).recharge, 'long');
+eq('2024 rage: three at 3rd', rage(3, '2024').max, 3);
+eq('2024 rage: six at 17th', rage(17, '2024').max, 6);
+eq('2024 rage: still six at 20th, never unlimited', rage(20, '2024').max, 6);
+eq('2024 rage returns one use on a short rest', rage(5, '2024').shortGain, 1);
+eq('2014 rage damage at 8th', rage(8).note, '+2 damage');
+eq('2014 rage damage at 9th', rage(9).note, '+3 damage');
+eq('2014 rage damage at 16th', rage(16).note, '+4 damage');
+eq('2024 rage damage at 1st', rage(1, '2024').note, '+2 damage');
+
+// Monk ki in 5.1, monk focus in 5.5e: one point per level.
+eq('2014 monk has no ki at 1st', resource('Monk', 1).length, 0);
+eq('2014 ki at 2nd', named(resource('Monk', 2), 'Ki points').max, 2);
+eq('2014 ki at 9th', named(resource('Monk', 9), 'Ki points').max, 9);
+eq('2014 ki at 20th', named(resource('Monk', 20), 'Ki points').max, 20);
+eq('2014 ki returns on a short rest', named(resource('Monk', 5), 'Ki points').shortGain, 'all');
+eq('2024 focus points at 2nd', named(resource('Monk', 2, '2024'), 'Focus points').max, 2);
+eq('2024 focus points at 20th', named(resource('Monk', 20, '2024'), 'Focus points').max, 20);
+eq('2024 focus points have no ki entry', Boolean(named(resource('Monk', 5, '2024'), 'Ki points')), false);
+
+// Fighter.
+const fighter = (level, edition = '2014') => resource('Fighter', level, edition);
+eq('2014 second wind at 1st', named(fighter(1), 'Second Wind').max, 1);
+eq('2014 second wind never grows', named(fighter(20), 'Second Wind').max, 1);
+eq('2014 no action surge at 1st', Boolean(named(fighter(1), 'Action Surge')), false);
+eq('2014 action surge at 2nd', named(fighter(2), 'Action Surge').max, 1);
+eq('2014 action surge at 17th', named(fighter(17), 'Action Surge').max, 2);
+eq('2014 no indomitable at 8th', Boolean(named(fighter(8), 'Indomitable')), false);
+eq('2014 indomitable at 9th', named(fighter(9), 'Indomitable').max, 1);
+eq('2014 indomitable at 13th', named(fighter(13), 'Indomitable').max, 2);
+eq('2014 indomitable at 17th', named(fighter(17), 'Indomitable').max, 3);
+eq('indomitable waits for a long rest', named(fighter(9), 'Indomitable').recharge, 'long');
+eq('2024 second wind at 1st', named(fighter(1, '2024'), 'Second Wind').max, 2);
+eq('2024 second wind at 4th', named(fighter(4, '2024'), 'Second Wind').max, 3);
+eq('2024 second wind at 9th', named(fighter(9, '2024'), 'Second Wind').max, 3);
+eq('2024 second wind at 10th', named(fighter(10, '2024'), 'Second Wind').max, 4);
+eq('2024 second wind gives one back on a short rest', named(fighter(10, '2024'), 'Second Wind').shortGain, 1);
+eq('2024 action surge at 17th', named(fighter(17, '2024'), 'Action Surge').max, 2);
+eq('2024 indomitable at 17th', named(fighter(17, '2024'), 'Indomitable').max, 3);
+eq('the SRD has no superiority dice to count',
+  resource('Fighter', 20).concat(resource('Fighter', 20, '2024'))
+    .some((item) => /superiority|battle master/i.test(item.name)), false);
+
+// Cleric and paladin channel divinity differ sharply between the printings.
+eq('2014 cleric has no channel divinity at 1st', resource('Cleric', 1).length, 0);
+eq('2014 channel divinity at 2nd', named(resource('Cleric', 2), 'Channel Divinity').max, 1);
+eq('2014 channel divinity at 6th', named(resource('Cleric', 6), 'Channel Divinity').max, 2);
+eq('2014 channel divinity at 17th', named(resource('Cleric', 17), 'Channel Divinity').max, 2);
+eq('2014 channel divinity at 18th', named(resource('Cleric', 18), 'Channel Divinity').max, 3);
+eq('2014 channel divinity comes back whole', named(resource('Cleric', 6), 'Channel Divinity').shortGain, 'all');
+eq('2024 channel divinity at 2nd', named(resource('Cleric', 2, '2024'), 'Channel Divinity').max, 2);
+eq('2024 channel divinity at 6th', named(resource('Cleric', 6, '2024'), 'Channel Divinity').max, 3);
+eq('2024 channel divinity at 18th', named(resource('Cleric', 18, '2024'), 'Channel Divinity').max, 4);
+eq('2024 channel divinity gives one back', named(resource('Cleric', 6, '2024'), 'Channel Divinity').shortGain, 1);
+
+eq('2014 divine sense is 1 + CHA', named(resource('Paladin', 1), 'Divine Sense').max, 4);
+eq('2014 divine sense with CHA 8 has none to spend', named(resource('Paladin', 1, '2014', 8), 'Divine Sense').max, 0);
+eq('2014 divine sense with CHA 18 has five', named(resource('Paladin', 1, '2014', 18), 'Divine Sense').max, 5);
+eq('2014 divine sense waits for a long rest', named(resource('Paladin', 1), 'Divine Sense').recharge, 'long');
+eq('2014 paladin has no channel divinity at 2nd', Boolean(named(resource('Paladin', 2), 'Channel Divinity')), false);
+eq('2014 paladin channel divinity at 3rd', named(resource('Paladin', 3), 'Channel Divinity').max, 1);
+eq('2014 paladin channel divinity stays at one', named(resource('Paladin', 20), 'Channel Divinity').max, 1);
+eq('2024 paladin has nothing at 2nd', resource('Paladin', 2, '2024').length, 0);
+eq('2024 paladin channel divinity at 3rd', named(resource('Paladin', 3, '2024'), 'Channel Divinity').max, 2);
+eq('2024 paladin channel divinity at 10th', named(resource('Paladin', 10, '2024'), 'Channel Divinity').max, 2);
+eq('2024 paladin channel divinity at 11th', named(resource('Paladin', 11, '2024'), 'Channel Divinity').max, 3);
+eq('2024 divine sense is a channel divinity option, not its own counter',
+  Boolean(named(resource('Paladin', 20, '2024'), 'Divine Sense')), false);
+
+// Druid wild shape.
+eq('2014 wild shape at 2nd', named(resource('Druid', 2), 'Wild Shape').max, 2);
+eq('2014 wild shape at 19th', named(resource('Druid', 19), 'Wild Shape').max, 2);
+eq('2014 wild shape is unlimited at 20th', named(resource('Druid', 20), 'Wild Shape').max, null);
+eq('2024 wild shape at 2nd', named(resource('Druid', 2, '2024'), 'Wild Shape').max, 2);
+eq('2024 wild shape at 6th', named(resource('Druid', 6, '2024'), 'Wild Shape').max, 3);
+eq('2024 wild shape at 16th', named(resource('Druid', 16, '2024'), 'Wild Shape').max, 3);
+eq('2024 wild shape at 17th', named(resource('Druid', 17, '2024'), 'Wild Shape').max, 4);
+eq('2024 wild shape gives one back', named(resource('Druid', 6, '2024'), 'Wild Shape').shortGain, 1);
+
+// Bardic inspiration is the one counter that follows an ability score.
+const bard = (level, cha, edition = '2014') => named(resource('Bard', level, edition, cha), 'Bardic Inspiration');
+eq('bardic inspiration is the CHA modifier', bard(1, 18).max, 4);
+eq('bardic inspiration is at least one', bard(1, 6).max, 1);
+eq('bardic inspiration at CHA 16', bard(1, 16).max, 3);
+eq('bardic inspiration waits for a long rest at 1st', bard(1, 16).recharge, 'long');
+eq('bardic inspiration comes back on a short rest from 5th', bard(5, 16).recharge, 'short');
+eq('bardic inspiration die at 1st', bard(1, 16).die, 'd6');
+eq('bardic inspiration die at 5th', bard(5, 16).die, 'd8');
+eq('bardic inspiration die at 10th', bard(10, 16).die, 'd10');
+eq('bardic inspiration die at 15th', bard(15, 16).die, 'd12');
+eq('2024 bardic inspiration die at 15th', bard(15, 16, '2024').die, 'd12');
+
+// The pools that simply equal a level, and the one-use features.
+eq('2014 sorcerer has nothing at 1st', resource('Sorcerer', 1).length, 0);
+eq('sorcery points equal level at 2nd', named(resource('Sorcerer', 2), 'Sorcery points').max, 2);
+eq('sorcery points at 13th', named(resource('Sorcerer', 13), 'Sorcery points').max, 13);
+eq('sorcery points at 20th', named(resource('Sorcerer', 20), 'Sorcery points').max, 20);
+eq('sorcery points wait for a long rest', named(resource('Sorcerer', 5), 'Sorcery points').recharge, 'long');
+eq('2024 sorcery points equal level', named(resource('Sorcerer', 9, '2024'), 'Sorcery points').max, 9);
+eq('arcane recovery at 1st', named(resource('Wizard', 1), 'Arcane Recovery').max, 1);
+eq('arcane recovery at 20th', named(resource('Wizard', 20), 'Arcane Recovery').max, 1);
+eq('arcane recovery prints its pool at 5th', named(resource('Wizard', 5), 'Arcane Recovery').note, '3 slot levels');
+eq('arcane recovery prints a single level at 1st', named(resource('Wizard', 1), 'Arcane Recovery').note, '1 slot level');
+eq('2024 arcane recovery at 20th', named(resource('Wizard', 20, '2024'), 'Arcane Recovery').note, '10 slot levels');
+eq('stroke of luck is absent at 19th', resource('Rogue', 19).length, 0);
+eq('stroke of luck at 20th', named(resource('Rogue', 20), 'Stroke of Luck').max, 1);
+eq('2024 stroke of luck at 20th', named(resource('Rogue', 20, '2024'), 'Stroke of Luck').max, 1);
+eq('the ranger has no class resource', resource('Ranger', 20).length, 0);
+eq('pact magic is counted as slots, not as a class resource', resource('Warlock', 20).length, 0);
+eq('a homebrew class has no counters', resource('Gunslinger', 5).length, 0);
+eq('an unset class has none', resource('', 5).length, 0);
+eq('the class name can be typed in any case', named(resource('fighter', 5), 'Action Surge').max, 1);
+eq('the level is clamped before the table is read', named(resource('Monk', 99), 'Ki points').max, 20);
+eq('an unknown ruleset falls back to 2014', named(resource('Barbarian', 20, '1999'), 'Rage').max, null);
+
+// Spending, reading back, and refilling.
+const rageCounter = named(resource('Barbarian', 5), 'Rage');
+eq('a spend is read back', api.resourceUsed({ resources: { 'barbarian-rage': { used: 2 } } }, rageCounter), 2);
+eq('a spend above the maximum clamps', api.resourceUsed({ resources: { 'barbarian-rage': { used: 99 } } }, rageCounter), 3);
+eq('a negative spend reads as none', api.resourceUsed({ resources: { 'barbarian-rage': { used: -4 } } }, rageCounter), 0);
+eq('a sheet with no spend has none', api.resourceUsed({}, rageCounter), 0);
+eq('a resource that is unlimited tracks nothing',
+  api.resourceUsed({ resources: { 'barbarian-rage': { used: 9 } } }, named(resource('Barbarian', 20), 'Rage')), 0);
+const spendTarget = {};
+eq('setting a spend writes it', api.setResourceUsed(spendTarget, 'barbarian-rage', 2), 2);
+eq('the spend is stored by key', spendTarget.resources['barbarian-rage'].used, 2);
+eq('setting a spend above the cap stores the cap', api.setResourceUsed(spendTarget, 'barbarian-rage', 500), 99);
+eq('setting a negative spend stores none', api.setResourceUsed(spendTarget, 'barbarian-rage', -3), 0);
+
+eq('a long-rest resource comes back whole', api.rechargedUses(3, 6, 'all'), 0);
+eq('a 5.5e short rest returns one use', api.rechargedUses(3, 6, 1), 2);
+eq('a resource with nothing spent stays full', api.rechargedUses(0, 6, 1), 0);
+eq('an over-spent counter returns one from the cap', api.rechargedUses(9, 6, 1), 5);
+eq('a resource with nothing to return is unchanged', api.rechargedUses(0, 0, 1), 0);
+eq('the short-rest label names the rule', api.resourceRechargeLabel({ recharge: 'short', shortGain: 'all' }), 'short rest');
+eq('the partial short-rest label says so', api.resourceRechargeLabel({ recharge: 'short', shortGain: 1 }), '1 back on a short rest');
+eq('the long-rest label names the rule', api.resourceRechargeLabel({ recharge: 'long' }), 'long rest');
+eq('a missing resource has no label', api.resourceRechargeLabel(null), '');
+
+// A short rest touches only what it says it does.
+const restBarbarian = () => ({
+  meta: { className: 'Barbarian', level: 5, ruleset: '2024' },
+  abilities: { con: 14 },
+  combat: { maxHp: 50, curHp: 20, hitDie: 'd12', hitDiceTotal: 5, hitDiceUsed: 0 },
+  features: [],
+  spellcasting: { slots: [], pact: { total: 0, used: 0 } },
+  resources: { 'barbarian-rage': { used: 3 } },
+});
+const barb = restBarbarian();
+const barbRest = api.shortRest(barb, 0);
+eq('2024 rage gives one use back on a short rest', barb.resources['barbarian-rage'].used, 2);
+eq('the summary names the resource it recharged', barbRest.resources.join(','), 'Rage');
+const freshBarbarian = restBarbarian();
+freshBarbarian.resources = { 'barbarian-rage': { used: 0 } };
+eq('a resource with nothing spent is not named', api.shortRest(freshBarbarian, 0).resources.length, 0);
+
+const restCleric = () => ({
+  meta: { className: 'Cleric', level: 6, ruleset: '2014' },
+  abilities: { con: 14 },
+  combat: { maxHp: 40, curHp: 20, hitDie: 'd8', hitDiceTotal: 6, hitDiceUsed: 0 },
+  features: [{ name: 'Channel Divinity', uses: { max: 2, used: 2, recharge: 'short' } }],
+  spellcasting: { slots: [], pact: { total: 0, used: 0 } },
+  resources: { 'cleric-channel-divinity': { used: 2 } },
+});
+const cleric = restCleric();
+const clericRest = api.shortRest(cleric, 0);
+eq('2014 channel divinity comes back whole on a short rest', cleric.resources['cleric-channel-divinity'].used, 0);
+eq('both the feature and the resource are named', clericRest.recharged.concat(clericRest.resources).sort().join(','), 'Channel Divinity,Channel Divinity');
+
+const restFighter = () => ({
+  meta: { className: 'Fighter', level: 13, ruleset: '2014' },
+  abilities: { con: 14 },
+  combat: { maxHp: 100, curHp: 90, hitDie: 'd10', hitDiceTotal: 13, hitDiceUsed: 0 },
+  features: [],
+  spellcasting: { slots: [], pact: { total: 0, used: 0 } },
+  resources: { 'fighter-second-wind': { used: 1 }, 'fighter-action-surge': { used: 1 }, 'fighter-indomitable': { used: 1 } },
+});
+const restedFighter = restFighter();
+const fighterRest = api.shortRest(restedFighter, 0);
+eq('second wind recharges on a short rest', restedFighter.resources['fighter-second-wind'].used, 0);
+eq('action surge recharges on a short rest', restedFighter.resources['fighter-action-surge'].used, 0);
+eq('indomitable waits for a long rest', restedFighter.resources['fighter-indomitable'].used, 1);
+eq('only short-rest resources are named', fighterRest.resources.sort().join(','), 'Action Surge,Second Wind');
+
+// Normalise: only whole spends on keys the sheet can write survive a load.
+eq('a saved spend survives normalize', normalized((s) => { s.resources = { 'barbarian-rage': { used: 2 } }; }).resources['barbarian-rage'].used, 2);
+eq('a saved spend above the cap is clamped', normalized((s) => { s.resources = { 'barbarian-rage': { used: 500 } }; }).resources['barbarian-rage'].used, 99);
+eq('a negative saved spend becomes none', normalized((s) => { s.resources = { 'barbarian-rage': { used: -2 } }; }).resources['barbarian-rage'].used, 0);
+eq('a key the sheet could not write is dropped', Object.keys(normalized((s) => { s.resources = { 'not a key!': { used: 1 } }; }).resources).length, 0);
+eq('a sheet with no resources gets an empty object', Object.keys(normalized((s) => { delete s.resources; }).resources).length, 0);
+eq('a bare number is read as a spend', normalized((s) => { s.resources = { 'barbarian-rage': 2 }; }).resources['barbarian-rage'].used, 2);
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -1421,3 +1670,5 @@ console.log('  conditions by key, and concentration save DCs of 10 or half the d
 console.log('  attacks per action: one d20 each, a 1-8 clamp, and one attack unless the row says more');
 console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) and timed-effect rounds');
 console.log('  weapon properties, spell stat lines, and spending a consumable one at a time');
+  console.log('  class resources: Rage, Ki/Focus, Channel Divinity, Wild Shape, Second Wind, Action Surge, Indomitable,');
+  console.log('  Bardic Inspiration, Sorcery points, Arcane Recovery and Stroke of Luck at every level of both SRDs');

@@ -1062,6 +1062,51 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .feature-uses select { padding: 5px 6px; font-size: 12.5px; }
 .feature-uses-sep { color: var(--muted); font-size: 12px; }
 
+/* ----------------------------- class resources ----------------------------- */
+
+.resource-block {
+  margin: 0 0 12px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.resource-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 7px;
+}
+.resource-head .label { margin: 0; }
+.resource-list { display: grid; gap: 7px; }
+.resource-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'name pips count';
+  align-items: center;
+  gap: 10px;
+}
+.resource-name { grid-area: name; display: grid; gap: 2px; min-width: 0; }
+.resource-pips { grid-area: pips; }
+.resource-name strong { font-size: 13px; font-weight: 600; }
+.resource-name small { font-size: 11px; color: var(--muted); }
+.resource-count {
+  grid-area: count;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A narrow card keeps the name and its count together and puts the pips under
+   them, rather than letting a rule line push the count onto a third row. */
+@media (max-width: 520px) {
+  .resource-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name count' 'pips pips';
+  }
+}
+
 .pact-row { margin-top: 2px; }
 
 .notes-area { min-height: 150px; }
@@ -1920,6 +1965,15 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .condition-notes { margin-top: 4pt; }
   /* An empty box is for writing in, so its hint must not print as content. */
   .condition-notes textarea::placeholder { color: transparent !important; }
+
+  /* A pip is not something paper can spend, so the count carries the resource. */
+  .resource-block { margin: 0 0 5pt; padding-bottom: 3pt; }
+  .resource-head { margin-bottom: 3pt; }
+  .resource-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name count'; }
+  .resource-name strong { font-size: 9.5pt; }
+  .resource-name small { font-size: 7.5pt; color: var(--muted); }
+  .resource-pips { display: none !important; }
+  .resource-count { font-size: 8.5pt; color: #000000; }
 
   .empty { font-size: 9pt; margin: 3pt 0 5pt; }
 

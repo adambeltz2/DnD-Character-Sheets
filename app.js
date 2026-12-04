@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.28.0';
+const APP_VERSION = '1.29.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -23,6 +23,8 @@ const ATTACKS_PER_ACTION_MAX = 8;
 const EFFECT_ROUNDS_DEFAULT = 10;
 const EFFECT_ROUNDS_MAX = 999;
 const EFFECTS_LIMIT = 20;
+/* The most a stored class-resource spend can hold before it is clamped. */
+const RESOURCE_USES_MAX = 99;
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -91,6 +93,252 @@ const RULESETS = {
     short: '5.5e',
     file: 'srd-2024.js',
     note: 'Exhaustion is −2 per level to d20 tests and −5 ft speed, and a long rest restores all Hit Dice.',
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Class resources                                                    */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The counters a class hands out by level, exactly as the two SRDs print them:
+ * Rage uses, Ki (Focus) points, Channel Divinity, Second Wind, Action Surge,
+ * Indomitable, Bardic Inspiration, Wild Shape, Sorcery points, Arcane Recovery,
+ * Divine Sense and Stroke of Luck.
+ *
+ * `max` is null where the class stops counting (Rage and Wild Shape are
+ * unlimited at 20th in 2014). `shortGain` is what a short rest gives back:
+ * 'all' where the SRD says every expended use returns, or the number where 5.5e
+ * returns only one. `die` and `note` are printed beside the counter.
+ *
+ * Only what the SRDs define is here. Neither printing carries a Battle Master —
+ * the only fighter subclass in both is the Champion — so superiority dice are
+ * not a class resource this sheet may invent a maximum for; a feature row with
+ * a counter tracks them instead.
+ *
+ * 5.1: Rages 2/3/4/5/6 at 1/3/6/12/17; ki points equal monk level from 2nd;
+ * Action Surge 1 then 2 at 17; Indomitable 1/2/3 at 9/13/17 (long rest only);
+ * Second Wind always 1; Cleric Channel Divinity 1/2/3 at 2/6/18; Paladin
+ * Channel Divinity 1 from 3rd and Divine Sense 1 + CHA; Wild Shape twice from
+ * 2nd and unlimited at 20th; sorcery points equal sorcerer level from 2nd;
+ * Bardic Inspiration CHA (minimum 1, short rest from 5th); Stroke of Luck at
+ * 20th.
+ *
+ * 5.2.1: Rage never becomes unlimited (6 at 17th) and a short rest returns one;
+ * Second Wind 2/3/4 at 1/4/10 with one back on a short rest; Channel Divinity
+ * 2/3/4 for clerics at 2/6/18 and 2/3 for paladins at 3/11, one back on a short
+ * rest; Wild Shape 2/3/4 at 2/6/17 with one back; Focus points equal monk
+ * level; sorcery points equal sorcerer level.
+ */
+
+/** The value a banded table gives at `level`: the last step at or below it. */
+function levelStep(level, steps) {
+  let value = steps[0][1];
+  for (const [from, stepValue] of steps) {
+    if (level >= from) value = stepValue;
+  }
+  return value;
+}
+
+/** Rage Damage: +2 to 8th, +3 to 15th, +4 from 16th, in both printings. */
+function rageDamage(level) {
+  return levelStep(level, [[1, 2], [9, 3], [16, 4]]);
+}
+
+const CLASS_RESOURCES = {
+  2014: {
+    Barbarian: (level) => [{
+      key: 'barbarian-rage',
+      name: 'Rage',
+      max: level >= 20 ? null : levelStep(level, [[1, 2], [3, 3], [6, 4], [12, 5], [17, 6]]),
+      recharge: 'long',
+      shortGain: 'all',
+      note: `+${rageDamage(level)} damage`,
+    }],
+    Bard: (level, mods) => [{
+      key: 'bard-bardic-inspiration',
+      name: 'Bardic Inspiration',
+      max: Math.max(1, mods.cha),
+      recharge: level >= 5 ? 'short' : 'long',
+      shortGain: 'all',
+      die: levelStep(level, [[1, 'd6'], [5, 'd8'], [10, 'd10'], [15, 'd12']]),
+    }],
+    Cleric: (level) => (level < 2 ? [] : [{
+      key: 'cleric-channel-divinity',
+      name: 'Channel Divinity',
+      max: levelStep(level, [[2, 1], [6, 2], [18, 3]]),
+      recharge: 'short',
+      shortGain: 'all',
+    }]),
+    Druid: (level) => (level < 2 ? [] : [{
+      key: 'druid-wild-shape',
+      name: 'Wild Shape',
+      max: level >= 20 ? null : 2,
+      recharge: 'short',
+      shortGain: 'all',
+    }]),
+    Fighter: (level) => [
+      { key: 'fighter-second-wind', name: 'Second Wind', max: 1, recharge: 'short', shortGain: 'all' },
+      ...(level < 2 ? [] : [{
+        key: 'fighter-action-surge',
+        name: 'Action Surge',
+        max: levelStep(level, [[2, 1], [17, 2]]),
+        recharge: 'short',
+        shortGain: 'all',
+      }]),
+      ...(level < 9 ? [] : [{
+        key: 'fighter-indomitable',
+        name: 'Indomitable',
+        max: levelStep(level, [[9, 1], [13, 2], [17, 3]]),
+        recharge: 'long',
+        shortGain: 'all',
+      }]),
+    ],
+    Monk: (level) => (level < 2 ? [] : [{
+      key: 'monk-ki',
+      name: 'Ki points',
+      max: level,
+      recharge: 'short',
+      shortGain: 'all',
+    }]),
+    Paladin: (level, mods) => [
+      {
+        key: 'paladin-divine-sense',
+        name: 'Divine Sense',
+        // 1 + CHA with no minimum: a paladin whose CHA is 8 has none to spend.
+        max: Math.max(0, 1 + mods.cha),
+        recharge: 'long',
+        shortGain: 'all',
+        note: '1 + CHA',
+      },
+      // Channel Divinity from the Sacred Oath is one use between rests in 5.1,
+      // with no column of its own to scale from.
+      ...(level < 3 ? [] : [{
+        key: 'paladin-channel-divinity',
+        name: 'Channel Divinity',
+        max: 1,
+        recharge: 'short',
+        shortGain: 'all',
+      }]),
+    ],
+    Ranger: () => [],
+    Rogue: (level) => (level < 20 ? [] : [{
+      key: 'rogue-stroke-of-luck',
+      name: 'Stroke of Luck',
+      max: 1,
+      recharge: 'short',
+      shortGain: 'all',
+    }]),
+    Sorcerer: (level) => (level < 2 ? [] : [{
+      key: 'sorcerer-sorcery-points',
+      name: 'Sorcery points',
+      max: level,
+      recharge: 'long',
+      shortGain: 'all',
+    }]),
+    Warlock: () => [],
+    Wizard: (level) => [{
+      key: 'wizard-arcane-recovery',
+      name: 'Arcane Recovery',
+      max: 1,
+      recharge: 'long',
+      shortGain: 'all',
+      note: `${Math.ceil(level / 2)} slot level${Math.ceil(level / 2) === 1 ? '' : 's'}`,
+    }],
+  },
+  2024: {
+    Barbarian: (level) => [{
+      key: 'barbarian-rage',
+      name: 'Rage',
+      // 5.5e never stops counting: 6 uses from 17th, and one comes back on a short rest.
+      max: levelStep(level, [[1, 2], [3, 3], [6, 4], [12, 5], [17, 6]]),
+      recharge: 'short',
+      shortGain: 1,
+      note: `+${rageDamage(level)} damage`,
+    }],
+    Bard: (level, mods) => [{
+      key: 'bard-bardic-inspiration',
+      name: 'Bardic Inspiration',
+      max: Math.max(1, mods.cha),
+      recharge: level >= 5 ? 'short' : 'long',
+      shortGain: 'all',
+      die: levelStep(level, [[1, 'd6'], [5, 'd8'], [10, 'd10'], [15, 'd12']]),
+    }],
+    Cleric: (level) => (level < 2 ? [] : [{
+      key: 'cleric-channel-divinity',
+      name: 'Channel Divinity',
+      max: levelStep(level, [[2, 2], [6, 3], [18, 4]]),
+      recharge: 'short',
+      shortGain: 1,
+    }]),
+    Druid: (level) => (level < 2 ? [] : [{
+      key: 'druid-wild-shape',
+      name: 'Wild Shape',
+      max: levelStep(level, [[2, 2], [6, 3], [17, 4]]),
+      recharge: 'short',
+      shortGain: 1,
+    }]),
+    Fighter: (level) => [
+      {
+        key: 'fighter-second-wind',
+        name: 'Second Wind',
+        max: levelStep(level, [[1, 2], [4, 3], [10, 4]]),
+        recharge: 'short',
+        shortGain: 1,
+      },
+      ...(level < 2 ? [] : [{
+        key: 'fighter-action-surge',
+        name: 'Action Surge',
+        max: levelStep(level, [[2, 1], [17, 2]]),
+        recharge: 'short',
+        shortGain: 'all',
+      }]),
+      ...(level < 9 ? [] : [{
+        key: 'fighter-indomitable',
+        name: 'Indomitable',
+        max: levelStep(level, [[9, 1], [13, 2], [17, 3]]),
+        recharge: 'long',
+        shortGain: 'all',
+      }]),
+    ],
+    Monk: (level) => (level < 2 ? [] : [{
+      key: 'monk-focus',
+      name: 'Focus points',
+      max: level,
+      recharge: 'short',
+      shortGain: 'all',
+    }]),
+    Paladin: (level) => (level < 3 ? [] : [{
+      key: 'paladin-channel-divinity',
+      name: 'Channel Divinity',
+      max: levelStep(level, [[3, 2], [11, 3]]),
+      recharge: 'short',
+      shortGain: 1,
+    }]),
+    Ranger: () => [],
+    Rogue: (level) => (level < 20 ? [] : [{
+      key: 'rogue-stroke-of-luck',
+      name: 'Stroke of Luck',
+      max: 1,
+      recharge: 'short',
+      shortGain: 'all',
+    }]),
+    Sorcerer: (level) => (level < 2 ? [] : [{
+      key: 'sorcerer-sorcery-points',
+      name: 'Sorcery points',
+      max: level,
+      recharge: 'long',
+      shortGain: 'all',
+    }]),
+    Warlock: () => [],
+    Wizard: (level) => [{
+      key: 'wizard-arcane-recovery',
+      name: 'Arcane Recovery',
+      max: 1,
+      recharge: 'long',
+      shortGain: 'all',
+      note: `${Math.ceil(level / 2)} slot level${Math.ceil(level / 2) === 1 ? '' : 's'}`,
+    }],
   },
 };
 
@@ -222,12 +470,15 @@ function defaultState() {
       {
         id: uid(),
         name: 'Second Wind',
+        // Its uses are a class resource now, so the row carries the rule and
+        // the counter in the features card does the counting.
         notes: 'Bonus action: regain 1d10 + fighter level hit points. Once per short or long rest.',
-        uses: { max: 1, used: 0, recharge: 'short' },
       },
     ],
     tools: [],
     languages: [],
+    // Class resources are derived from class and level; only the spend is stored.
+    resources: {},
     effects: [],
     notes: '',
   };
@@ -315,6 +566,17 @@ function normalize(sheet) {
     })
     .filter(Boolean)
     .slice(0, EFFECTS_LIMIT);
+  // Only whole spends on keys the sheet could itself write are kept. A spend
+  // above the maximum of a resource is left for render to clamp, so levelling down
+  // and back up does not silently forget what was used.
+  const storedResources = isObject(sheet.resources) ? sheet.resources : {};
+  sheet.resources = {};
+  Object.keys(storedResources).forEach((key) => {
+    if (!/^[a-z]+-[a-z-]{3,40}$/.test(key)) return;
+    const row = storedResources[key];
+    const used = Math.round(num(isObject(row) ? row.used : row));
+    sheet.resources[key] = { used: clamp(Number.isFinite(used) ? used : 0, 0, RESOURCE_USES_MAX) };
+  });
   ABILITIES.forEach((ability) => {
     sheet.abilities[ability.key] = clamp(Math.round(num(sheet.abilities[ability.key], 10)), 1, 30);
   });
@@ -2300,6 +2562,64 @@ function tickEffects(effects) {
   ));
 }
 
+/**
+ * The class resources this class, level and ruleset grant, in the order the
+ * class hands them out. A homebrew or unset class grants none: the sheet will
+ * not guess at a table it does not have.
+ */
+function classResourceList(className, level, abilities, ruleset) {
+  const table = CLASS_RESOURCES[ruleset] || CLASS_RESOURCES[2014];
+  const wanted = String(className || '').trim().toLowerCase();
+  const name = Object.keys(table).find((key) => key.toLowerCase() === wanted);
+  if (!name) return [];
+  const mods = { cha: abilityMod(isObject(abilities) ? abilities.cha : 10) };
+  return table[name](clamp(Math.round(num(level, 1)), 1, 20), mods);
+}
+
+/**
+ * Uses spent on a resource, clamped to what the class grants. An unlimited
+ * resource has no spend to track, and a level that dropped below the stored
+ * spend only hides it: the count comes back if the level does.
+ */
+function resourceUsed(sheet, resource) {
+  if (!isObject(resource)) return 0;
+  const limit = resource.max === null ? 0 : Math.max(0, Math.round(num(resource.max)));
+  const stored = isObject(sheet) && isObject(sheet.resources) && isObject(sheet.resources[resource.key])
+    ? num(sheet.resources[resource.key].used)
+    : 0;
+  return clamp(Math.round(stored), 0, limit);
+}
+
+function setResourceUsed(sheet, key, used) {
+  const target = isObject(sheet) ? sheet : state;
+  if (!isObject(target.resources)) target.resources = {};
+  const value = clamp(Math.round(num(used)), 0, RESOURCE_USES_MAX);
+  if (!isObject(target.resources[key])) target.resources[key] = { used: value };
+  else target.resources[key].used = value;
+  return value;
+}
+
+/**
+ * What a rest leaves spent. 'all' clears the count; a number returns only that
+ * many uses, which is what 5.5e does for Rage, Second Wind, Channel Divinity
+ * and Wild Shape on a short rest.
+ */
+function rechargedUses(used, max, gain) {
+  const limit = Math.max(0, Math.round(num(max)));
+  const spent = clamp(Math.round(num(used)), 0, limit);
+  if (gain === 'all') return 0;
+  return Math.max(0, spent - clamp(Math.round(num(gain)), 0, limit));
+}
+
+/** How the counter refills, in the words the sheet prints under it. */
+function resourceRechargeLabel(resource) {
+  if (!isObject(resource)) return '';
+  if (resource.recharge === 'short') {
+    return resource.shortGain === 'all' ? 'short rest' : '1 back on a short rest';
+  }
+  return 'long rest';
+}
+
 function attackBonusNumber(bonus) {
   const match = String(bonus || '').match(/[+-]?\d+/);
   return match ? Number(match[0]) : 0;
@@ -2881,6 +3201,21 @@ function clearExpiredEffects() {
   toast('Expired effects cleared', `${removed} removed`);
 }
 
+/**
+ * A class-resource pip spends down to itself, or hands uses back up to itself,
+ * the way a spell-slot pip does. The maximum comes from the class, never typed.
+ */
+function clickResourcePip(key, index) {
+  const resource = classResourceList(state.meta.className, state.meta.level, state.abilities, rulesetKey())
+    .find((item) => item.key === key);
+  if (!resource || resource.max === null) return;
+  const used = resourceUsed(state, resource);
+  const next = index < used ? index : clamp(index + 1, 0, Math.max(0, Math.round(resource.max)));
+  if (next === used) return;
+  setResourceUsed(state, key, next);
+  commit();
+}
+
 /** The ± beside a counter marks a use spent or handed back. */
 function stepFeatureUse(id, delta) {
   const feature = state.features.find((item) => item.id === id);
@@ -2985,7 +3320,19 @@ function shortRest(sheet, diceCount, rollDie = (faces) => 1 + Math.floor(Math.ra
   const pact = sheet.spellcasting && sheet.spellcasting.pact;
   const pactRestored = isObject(pact) ? Math.max(0, num(pact.used)) : 0;
   if (pactRestored) pact.used = 0;
-  return { spent, dice, healed: combat.curHp - before, recharged, pactRestored };
+  // Class resources that come back on a short rest: all of them in 5.1, and
+  // exactly one use of Rage, Second Wind, Channel Divinity and Wild Shape in 5.5e.
+  const meta = isObject(sheet.meta) ? sheet.meta : {};
+  const resources = [];
+  classResourceList(meta.className, meta.level, sheet.abilities, meta.ruleset).forEach((resource) => {
+    if (resource.recharge !== 'short' || resource.max === null) return;
+    const used = resourceUsed(sheet, resource);
+    const after = rechargedUses(used, resource.max, resource.shortGain);
+    if (after === used) return;
+    setResourceUsed(sheet, resource.key, after);
+    resources.push(resource.name);
+  });
+  return { spent, dice, healed: combat.curHp - before, recharged, pactRestored, resources };
 }
 
 /** The Short rest form's confirm step: apply its Hit Dice, then report. */
@@ -3010,7 +3357,9 @@ function takeShortRest() {
     summary.spent
       ? `${summary.spent} Hit ${summary.spent === 1 ? 'Die' : 'Dice'} spent, ${summary.healed} HP regained`
       : 'No Hit Dice spent',
-    summary.recharged.length ? `recharged ${summary.recharged.join(', ')}` : '',
+    [...summary.recharged, ...summary.resources].length
+      ? `recharged ${[...summary.recharged, ...summary.resources].join(', ')}`
+      : '',
     summary.pactRestored ? `${summary.pactRestored} Pact ${summary.pactRestored === 1 ? 'slot' : 'slots'} restored` : '',
   ].filter(Boolean).join(' · '));
 }
@@ -3036,6 +3385,13 @@ function longRest() {
     if (isObject(feature.uses) && feature.uses.recharge !== 'none') feature.uses.used = 0;
   });
   if (isObject(state.spellcasting.pact)) state.spellcasting.pact.used = 0;
+  // Every class resource refills on a long rest, whether or not it also refills
+  // on a short one.
+  classResourceList(state.meta.className, state.meta.level, state.abilities, rulesetKey())
+    .forEach((resource) => {
+      if (resource.max === null) return;
+      if (resourceUsed(state, resource) > 0) setResourceUsed(state, resource.key, 0);
+    });
   commit();
   toast(
     'Long rest complete',
@@ -6411,6 +6767,46 @@ function renderInventory() {
     </section>`;
 }
 
+/**
+ * The class resources the sheet's class and level grant. Their maximum is the
+ * class's, so only the spend is a control; a resource the SRD leaves unlimited
+ * prints as such instead of offering pips.
+ */
+function renderClassResources() {
+  const resources = classResourceList(state.meta.className, state.meta.level, state.abilities, rulesetKey());
+  if (!resources.length) return '';
+  return `
+      <div class="resource-block">
+        <div class="resource-head">
+          <span class="label">Class resources</span>
+          <span class="hint">${esc(String(state.meta.className || '').trim())} ${num(state.meta.level)} · ${esc(RULESETS[rulesetKey()].short)}</span>
+        </div>
+        <div class="resource-list">
+          ${resources.map((resource) => {
+            const used = resourceUsed(state, resource);
+            const unlimited = resource.max === null;
+            const max = unlimited ? 0 : Math.max(0, Math.round(resource.max));
+            const details = [resource.die || '', resource.note || '', resourceRechargeLabel(resource)]
+              .filter(Boolean).join(' · ');
+            const pips = unlimited ? '' : Array.from({ length: Math.min(max, 20) }, (_, pipIndex) => `
+              <button type="button" class="pip ${pipIndex < used ? 'filled' : ''}"
+                data-action="resource-pip" data-resource="${esc(resource.key)}" data-index="${pipIndex}"
+                aria-label="${esc(resource.name)} use ${pipIndex + 1}${pipIndex < used ? ', spent' : ', available'}"
+                aria-pressed="${pipIndex < used}"></button>`).join('');
+            return `
+            <div class="resource-row">
+              <div class="resource-name">
+                <strong>${esc(resource.name)}</strong>
+                <small>${esc(details)}</small>
+              </div>
+              <div class="pips resource-pips">${pips || '<span class="muted small">—</span>'}</div>
+              <span class="resource-count">${unlimited ? 'Unlimited' : max === 0 ? 'none' : `${Math.max(0, max - used)} of ${max} left`}</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+}
+
 function renderFeatures() {
   return `
     <section class="card" aria-label="Features and traits">
@@ -6421,6 +6817,7 @@ function renderFeatures() {
           <button type="button" class="btn small" data-action="add-row" data-list="features">+ Add feature</button>
         </div>
       </div>
+      ${renderClassResources()}
       <div class="feature-list">
         ${state.features.length ? state.features.map((feature) => {
           // A counter is opt-in, so a feature without one renders as it always did.
@@ -6650,7 +7047,7 @@ app.addEventListener('change', (event) => {
 app.addEventListener('click', (event) => {
   const trigger = event.target.closest('[data-action]');
   if (!trigger) return;
-  const { action, list, id, ability, skill, level, index, expr } = trigger.dataset;
+  const { action, list, id, ability, skill, level, index, expr, resource } = trigger.dataset;
 
   switch (action) {
     case 'toggle-save':
@@ -6774,6 +7171,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'feature-use':
       stepFeatureUse(id, num(trigger.dataset.delta));
+      break;
+    case 'resource-pip':
+      clickResourcePip(String(resource || ''), num(index));
       break;
     case 'clear-rolls':
       rolls = [];
