@@ -77,7 +77,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
-  'ATTUNEMENT_LIMIT'];
+  'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -90,7 +90,7 @@ const functions = [
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
-  'attunedCount', 'attunementOver',
+  'attunedCount', 'attunementOver', 'attackCount',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
@@ -120,6 +120,7 @@ const code = [
   '  srdBackgrounds, srdBackground,',
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
+  '  ATTACKS_PER_ACTION_MAX, attackCount,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -950,6 +951,39 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('an attack that is not a weapon never shows a sync chip',
     api.attackDrift({ name: 'Eldritch Blast', bonus: '+7', damage: '1d10 force' }, scores, 1, weapons), null);
 
+  // Attacks per action: Extra Attack and a light weapon's second swing make
+  // the row roll one d20 per attack instead of one big one.
+  eq('a row with no count makes one attack', api.attackCount({ name: 'Longsword' }), 1);
+  eq('a Fighter with Extra Attack makes two', api.attackCount({ count: 2 }), 2);
+  eq('a 20th-level Fighter can make four', api.attackCount({ count: 4 }), 4);
+  eq('a two-weapon row can count its bonus-action swing', api.attackCount({ count: 2 }), 2);
+  eq('count 0 falls back to one attack', api.attackCount({ count: 0 }), 1);
+  eq('a negative count falls back to one', api.attackCount({ count: -3 }), 1);
+  eq('a count climbs no higher than the maximum',
+    api.attackCount({ count: 99 }), api.ATTACKS_PER_ACTION_MAX);
+  eq('a fractional count rounds', api.attackCount({ count: 2.6 }), 3);
+  eq('a count typed as text parses', api.attackCount({ count: '2' }), 2);
+  eq('an unreadable count is one attack', api.attackCount({ count: 'two' }), 1);
+  eq('no row at all is one attack', api.attackCount(null), 1);
+  eq('a count never reads as a fraction of an attack', api.attackCount({ count: 0.4 }), 1);
+
+  // normalize stores a real count, drops the default, and clamps the rest.
+  eq('normalize drops the default count',
+    'count' in normalized((s) => { s.attacks = [{ name: 'Longsword', count: 1 }]; }).attacks[0], false);
+  eq('normalize keeps a count above one',
+    normalized((s) => { s.attacks = [{ name: 'Longsword', count: 3 }]; }).attacks[0].count, 3);
+  eq('normalize clamps a huge count',
+    normalized((s) => { s.attacks = [{ name: 'Longsword', count: 40 }]; }).attacks[0].count,
+    api.ATTACKS_PER_ACTION_MAX);
+  eq('normalize turns a zero count into one attack',
+    'count' in normalized((s) => { s.attacks = [{ name: 'Longsword', count: 0 }]; }).attacks[0], false);
+  eq('normalize rounds a fractional count',
+    normalized((s) => { s.attacks = [{ name: 'Longsword', count: 2.6 }]; }).attacks[0].count, 3);
+  eq('a stored count leaves the rest of the row alone',
+    normalized((s) => {
+      s.attacks = [{ name: 'Longsword', bonus: '+5', magic: 1, damage: '1d8+3 slashing', count: 2, proficient: false }];
+    }).attacks[0].damage, '1d8+3 slashing');
+
   eq('the wizard is a d6 with INT and WIS saves', `${api.classBuild('Wizard').die} ${api.classBuild('Wizard').saves.join(',')}`, 'd6 int,wis');
   eq('the rogue picks four skills', api.classBuild('Rogue').choose, 4);
   eq('the bard can pick any skill', api.classBuild('Bard').skills.length, api.SKILLS.length);
@@ -1224,3 +1258,4 @@ console.log('  magic weapon bonuses in attacks and damage, builder HP, AC and we
 console.log('  drafted attacks rebuilt from the class, level and scores they were built with');
 console.log('  normalize() clamps levels 1-20, scores 1-30, ranks 0-2 and is idempotent');
 console.log('  conditions by key, and concentration save DCs of 10 or half the damage taken');
+console.log('  attacks per action: one d20 each, a 1-8 clamp, and one attack unless the row says more');

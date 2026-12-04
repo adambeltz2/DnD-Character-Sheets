@@ -885,14 +885,14 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   padding: 5px 0;
 }
 
-.attack-row { grid-template-columns: 18px minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
+.attack-row { grid-template-columns: 18px minmax(0, 1.45fr) 108px 44px minmax(0, 1.2fr) auto; }
 /* The tick beside an attack records proficiency; it is not a roll button. */
 .attack-row .attack-prof { justify-self: center; }
 
 .attack-bonus { display: flex; align-items: center; gap: 4px; }
 .attack-bonus > input { flex: 1 1 auto; min-width: 0; }
 .magic-field { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; color: var(--muted); }
-.magic-field input { width: 38px; padding: 6px 2px; text-align: center; }
+.magic-field input { width: 34px; padding: 6px 2px; text-align: center; }
 .item-row { grid-template-columns: 18px minmax(0, 1fr) 58px 74px auto; }
 /* The tick stores attunement; three items is the most it can mean. */
 .item-row .item-attuned { justify-self: center; }
@@ -904,6 +904,9 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .is-srd { border-left: 2px solid rgba(0, 0, 0, 0.55); padding-left: 8px; }
 
 .attack-row input, .item-row input { padding: 7px 9px; font-size: 13.5px; }
+/* The × box is how many attacks the row makes with one Attack action. */
+.attack-count { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; color: var(--muted); }
+.attack-count input { width: 30px; padding: 6px 2px; text-align: center; }
 
 /* ----------------------------- spellcasting ----------------------------- */
 
@@ -1408,8 +1411,10 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .card { padding: 14px; }
   .quick-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .attack-row { grid-template-columns: 18px minmax(0, 1fr) 112px auto; }
-  .attack-row .damage-input { grid-column: 2 / 4; }
+  .attack-row { grid-template-columns: 18px minmax(0, 1fr) 112px 58px; }
+  .attack-row .damage-input { grid-column: 2 / 5; }
+  /* The roll buttons take their own line rather than squeezing the name. */
+  .attack-row .row-actions { grid-column: 1 / 5; }
   .item-row { grid-template-columns: 18px minmax(0, 1fr) 48px 62px auto; }
   .spell-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
   .spell-row select { grid-column: 2; }
@@ -1867,7 +1872,12 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
   /* Proficiency is a control; the printed bonus already leaves it out. */
   .attack-prof { display: none !important; }
-  .attack-row { grid-template-columns: minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
+  .attack-row { grid-template-columns: minmax(0, 1.35fr) 128px 44px minmax(0, 1.25fr) auto; }
+  /* Paper only reserves the × column when some row carries a count, so a sheet
+     of single attacks prints exactly as it always did. */
+  .attacks-card:not([data-multi="true"]) .attack-row { grid-template-columns: minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
+  .attack-count { display: none !important; }
+  .attacks-card[data-multi="true"] .attack-row .attack-count[data-multi="true"] { display: inline-flex !important; }
 
   /* The paper carries the held spell and the ticked conditions, not the
      chips, save box or anything else that only works on screen. */

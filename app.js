@@ -11,10 +11,13 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.25.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
+/* Most attacks one Attack action can give a single row: Extra Attack tops out
+   at four, and a light weapon's bonus-action swing adds one more. */
+const ATTACKS_PER_ACTION_MAX = 8;
 
 const ABILITIES = [
   { key: 'str', label: 'Strength', short: 'STR' },
@@ -345,6 +348,11 @@ function normalize(sheet) {
   sheet.attacks.forEach((attack) => {
     if (!attack || typeof attack !== 'object') return;
     attack.magic = clamp(Math.round(num(attack.magic)), 0, 10);
+    // A row makes one attack unless it says otherwise, so the default is not
+    // stored and every sheet written before this reads as a single attack.
+    const count = attackCount(attack);
+    if (count > 1) attack.count = count;
+    else delete attack.count;
     // A row is proficient unless it says otherwise, so only a real false is
     // worth storing; the flag is absent on every sheet written before it.
     if (attack.proficient !== false) delete attack.proficient;
@@ -2166,6 +2174,13 @@ function handleField(target) {
       : null;
     // Row fields take dotted paths too, so a counter can edit uses.max.
     setPath(item, field, value);
+    // Attacks per action is a whole number from 1 to the maximum, so it is
+    // clamped as it is typed rather than left for the next load to correct.
+    if (list === 'attacks' && field === 'count') {
+      const count = attackCount(item);
+      if (count > 1) item.count = count;
+      else delete item.count;
+    }
     if (before && attackMatches(item, before)) {
       const after = attackDerivation(item, state.abilities, state.meta.level, sheetWeapons());
       if (after) {
@@ -2177,7 +2192,7 @@ function handleField(target) {
     // except marking a use spent or a weapon's proficiency, neither of which
     // changes the feature or weapon itself.
     if (item.srd && field !== 'prepared' && field !== 'proficient' && field !== 'attuned'
-      && !field.startsWith('uses.')) delete item.srd;
+      && field !== 'count' && !field.startsWith('uses.')) delete item.srd;
   }
   commit();
   if (path === 'meta.ruleset') {
@@ -2216,6 +2231,16 @@ function attunedCount(inventory) {
 /** True when more items are ticked than attunement allows. */
 function attunementOver(inventory) {
   return attunedCount(inventory) > ATTUNEMENT_LIMIT;
+}
+
+/**
+ * How many attack rolls this row makes with one Attack action: 2 for a Fighter
+ * with Extra Attack, or for a light weapon swung again with two-weapon
+ * fighting. One is the default, and the count is clamped like every other
+ * number an import can carry.
+ */
+function attackCount(attack) {
+  return clamp(Math.round(num(attack && attack.count, 1)), 1, ATTACKS_PER_ACTION_MAX);
 }
 
 function attackBonusNumber(bonus) {
@@ -2448,42 +2473,60 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
   const disadvantage = (opts.mode || rollMode) === 'disadvantage' || Boolean(opts.disadvantage)
     || exhaustionDisadvantage(level, ruleset, kind) || conditions.length > 0;
   const mode = resolveRollMode(advantage, disadvantage);
+  // Only an attack row carries a count: every other d20 test is a single roll.
+  const count = kind === 'attack' ? clamp(Math.round(num(opts.count, 1)), 1, ATTACKS_PER_ACTION_MAX) : 1;
   const rollDie = () => 1 + Math.floor(Math.random() * 20);
-  const dice = mode === 'normal' ? [rollDie()] : [rollDie(), rollDie()];
-  const kept = pickKept(dice, mode);
-  const die = dice[kept];
-  const total = die + base + penalty;
+  const rollOne = () => {
+    const dice = mode === 'normal' ? [rollDie()] : [rollDie(), rollDie()];
+    const kept = pickKept(dice, mode);
+    const die = dice[kept];
+    return {
+      dice,
+      kept,
+      total: die + base + penalty,
+      // A natural 20 on an attack is a critical hit, so the card says so and the
+      // damage button for that row knows to double its dice.
+      note: die === 20
+        ? (kind === 'attack' ? 'natural 20 — critical hit' : 'natural 20')
+        : die === 1 ? 'natural 1' : '',
+    };
+  };
+  // Extra Attack and a light weapon's second swing are separate d20 tests, so
+  // the row rolls one die per attack instead of one roll with a bigger total.
+  const results = Array.from({ length: count }, () => rollOne());
+  const first = results[0];
 
   lastRoll = {
-    label,
-    dice,
-    kept,
+    label: count > 1 ? `${label} ×${count}` : label,
+    dice: first.dice,
+    kept: first.kept,
     base,
     penalty,
-    total,
+    total: first.total,
     mode,
     kind,
     attackId: opts.attackId || '',
+    count,
+    results,
     // Only name the condition that actually moved the roll: one whose effect
     // was cancelled out by the other side is not a penalty or a bonus.
     conditions: mode === 'disadvantage' ? conditions : [],
     advantages: mode === 'advantage' ? boosts : [],
-    // A natural 20 on an attack is a critical hit, so the card says so and the
-    // damage button for that row knows to double its dice.
-    note: die === 20
-      ? (kind === 'attack' ? 'natural 20 — critical hit' : 'natural 20')
-      : die === 1 ? 'natural 1' : '',
+    note: first.note,
   };
 
-  const shown = dice.map((value, index) => (index === kept ? `${value}` : `(${value})`)).join('/');
-  rolls.unshift({
-    id: uid(),
-    label,
-    expr: `${mode === 'advantage' ? 'adv ' : mode === 'disadvantage' ? 'dis ' : ''}1d20${fmt(base)}`,
-    total,
-    detail: `d20 ${shown}${base ? ` ${fmt(base)}` : ''}${penalty ? ` ${fmt(penalty)} exhaustion` : ''}`,
+  const prefix = mode === 'advantage' ? 'adv ' : mode === 'disadvantage' ? 'dis ' : '';
+  const entries = results.map((result, index) => {
+    const shown = result.dice.map((value, at) => (at === result.kept ? `${value}` : `(${value})`)).join('/');
+    return {
+      id: uid(),
+      label: count > 1 ? `${label} ${index + 1}` : label,
+      expr: `${prefix}1d20${fmt(base)}`,
+      total: result.total,
+      detail: `d20 ${shown}${base ? ` ${fmt(base)}` : ''}${penalty ? ` ${fmt(penalty)} exhaustion` : ''}`,
+    };
   });
-  rolls = rolls.slice(0, 8);
+  rolls = [...entries, ...rolls].slice(0, 8);
   if (focusKey) pendingFocus = focusKey;
   render();
 }
@@ -2533,16 +2576,20 @@ function rollAttack(id) {
   const attack = state.attacks.find((item) => item.id === id);
   if (!attack) return;
   rollCheck(`${attack.name || 'Attack'} attack`, attackTotal(attack), null,
-    { kind: 'attack', mode: 'normal', attackId: id });
+    { kind: 'attack', mode: 'normal', attackId: id, count: attackCount(attack) });
 }
 
 /**
  * True when the pinned card is a natural 20 on this row's own attack roll, so
- * the damage button can double its dice without a second click on crit.
+ * the damage button can double its dice without a second click on crit. A card
+ * holding several attacks cannot say which blow a damage roll is for, so it
+ * marks its own crits and leaves the doubling to the crit button.
  */
 function attackCardIsCritical(id) {
-  return Boolean(lastRoll && lastRoll.kind === 'attack' && lastRoll.attackId === id
-    && lastRoll.dice[lastRoll.kept] === 20);
+  if (!lastRoll || lastRoll.kind !== 'attack' || lastRoll.attackId !== id) return false;
+  const results = Array.isArray(lastRoll.results) && lastRoll.results.length
+    ? lastRoll.results : [lastRoll];
+  return results.length === 1 && results[0].dice[results[0].kept] === 20;
 }
 
 function rollDamage(id, opts = {}) {
@@ -2912,7 +2959,7 @@ function exportSheet() {
 /* CSV export: one row per item, filtered by the Type column. */
 const CSV_COLUMNS = [
   'Type', 'Name', 'Qty', 'Weight (lb)', 'Total (lb)', 'Spell Level', 'Prepared', 'Attack Bonus', 'Magic', 'Damage',
-  'Proficient', 'Attuned',
+  'Proficient', 'Attuned', 'Attacks',
 ];
 
 function csvCell(value) {
@@ -2930,24 +2977,25 @@ function csvRows(sheet) {
     const qty = num(item.qty);
     rows.push([
       'Inventory', item.name, qty, round2(num(item.weight)), round2(qty * num(item.weight)),
-      '', '', '', '', '', '', item.attuned === true ? 'Yes' : '',
+      '', '', '', '', '', '', item.attuned === true ? 'Yes' : '', '',
     ]);
   });
   sheet.attacks.forEach((attack) => {
+    const count = attackCount(attack);
     rows.push(['Attack', attack.name, '', '', '', '', '', attack.bonus, num(attack.magic) || '', attack.damage,
-      attackProficient(attack) ? 'Yes' : 'No', '']);
+      attackProficient(attack) ? 'Yes' : 'No', '', count > 1 ? count : '']);
   });
   sheet.spellcasting.spells.forEach((spell) => {
     rows.push([
-      'Spell', spell.name, '', '', '', num(spell.level), spell.prepared ? 'Yes' : 'No', '', '', '', '',
+      'Spell', spell.name, '', '', '', num(spell.level), spell.prepared ? 'Yes' : 'No', '', '', '', '', '',
     ]);
   });
   // Tools and languages are name-only lists, so only the Type and Name cells apply.
   (sheet.tools || []).forEach((tool) => {
-    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '', '', '']);
+    rows.push(['Tool', tool.name, '', '', '', '', '', '', '', '', '', '', '']);
   });
   (sheet.languages || []).forEach((language) => {
-    rows.push(['Language', language.name, '', '', '', '', '', '', '', '', '', '']);
+    rows.push(['Language', language.name, '', '', '', '', '', '', '', '', '', '', '']);
   });
   return rows;
 }
@@ -3048,6 +3096,7 @@ function applyCsv(sheet, rows) {
     damage: header.indexOf('damage'),
     proficient: header.indexOf('proficient'),
     attuned: header.indexOf('attuned'),
+    attacks: header.indexOf('attacks'),
   };
 
   const counts = { added: 0, updated: 0, skipped: 0 };
@@ -3123,6 +3172,13 @@ function applyCsv(sheet, rows) {
       if (proficient !== undefined && proficient !== '') {
         if (csvBool(proficient)) delete target.proficient;
         else target.proficient = false;
+      }
+      // Attacks per action is a count, so one is the default and stored nowhere.
+      const attacks = cell('attacks');
+      if (attacks !== undefined && attacks !== '') {
+        const count = clamp(Math.round(num(attacks, 1)), 1, ATTACKS_PER_ACTION_MAX);
+        if (count > 1) target.count = count;
+        else delete target.count;
       }
     } else {
       const level = cell('level');
@@ -5933,7 +5989,7 @@ function renderAttacks() {
   const weapons = sheetWeapons();
   const drift = state.attacks.map((attack) => attackDrift(attack, state.abilities, state.meta.level, weapons));
   return `
-    <section class="card" aria-label="Attacks">
+    <section class="card attacks-card" data-multi="${state.attacks.some((attack) => attackCount(attack) > 1)}" aria-label="Attacks">
       <div class="card-head">
         <h2>Attacks</h2>
         <div class="head-actions">
@@ -5959,12 +6015,21 @@ function renderAttacks() {
                 data-focus-key="attack-${attack.id}-magic" value="${num(attack.magic)}" aria-label="Magic bonus for ${esc(attack.name || 'attack')}">
             </label>
           </div>
+          <label class="attack-count"${attackCount(attack) > 1 ? ' data-multi="true"' : ''}
+            title="Attacks with one Attack action — 2 for Extra Attack, or a light weapon swung again with two-weapon fighting">
+            <span aria-hidden="true">×</span>
+            <input type="number" min="1" max="${ATTACKS_PER_ACTION_MAX}" step="1"
+              data-list="attacks" data-id="${attack.id}" data-field="count"
+              data-focus-key="attack-${attack.id}-count" value="${attackCount(attack)}"
+              aria-label="Attacks per action for ${esc(attack.name || 'this attack')}">
+          </label>
           <input type="text" class="damage-input" data-list="attacks" data-id="${attack.id}" data-field="damage"
             data-focus-key="attack-${attack.id}-damage" value="${esc(attack.damage)}" placeholder="1d8+2 slashing" aria-label="Damage">
           <div class="row-actions">
             ${drift[index] ? `<button type="button" class="mini-btn attack-sync" data-action="sync-attack" data-id="${attack.id}"
               title="Your scores give ${esc(drift[index].bonus)} to hit and ${esc(drift[index].damage)} damage — click to use them">sync ${esc(drift[index].bonus)}</button>` : ''}
-            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}" title="Roll attack (${fmt(d20Modifier(attackTotal(attack)))})">d20 ${fmt(d20Modifier(attackTotal(attack)))}</button>
+            <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}"
+              title="Roll ${attackCount(attack) > 1 ? `${attackCount(attack)} attacks` : 'attack'} (${fmt(d20Modifier(attackTotal(attack)))}) — one d20 per attack">d20 ${fmt(d20Modifier(attackTotal(attack)))}${attackCount(attack) > 1 ? ` ×${attackCount(attack)}` : ''}</button>
             <button type="button" class="mini-btn" data-action="roll-damage" data-id="${attack.id}"
               title="${attackCardIsCritical(attack.id) ? 'Roll damage — critical hit, dice doubled' : 'Roll damage'}">dmg</button>
             <button type="button" class="mini-btn" data-action="roll-crit" data-id="${attack.id}"
@@ -6228,17 +6293,26 @@ function view() {
 /** The pinned result of the last skill, save, attack or initiative roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
-  const { label, dice, kept, base, penalty, total, mode, note, conditions = [], advantages = [], autoFail = false } = lastRoll;
-  const diceText = dice.map((value, index) => (index === kept ? `<strong>${value}</strong>` : `<s>${value}</s>`)).join(' ');
-  const parts = [autoFail ? 'no roll' : `d20 ${diceText}`];
+  const { label, base, penalty, mode, conditions = [], advantages = [], autoFail = false } = lastRoll;
+  // One result per attack: a row with Extra Attack rolls two d20s and holds both.
+  const results = Array.isArray(lastRoll.results) && lastRoll.results.length
+    ? lastRoll.results
+    : [{ dice: lastRoll.dice, kept: lastRoll.kept, total: lastRoll.total, note: lastRoll.note }];
+  const many = results.length > 1;
+  const diceText = (result) => result.dice
+    .map((value, index) => (index === result.kept ? `<strong>${value}</strong>` : `<s>${value}</s>`)).join(' ');
+  const parts = [autoFail ? 'no roll' : results
+    .map((result, index) => `${many ? `${index + 1}. ` : ''}d20 ${diceText(result)}`).join(' / ')];
   if (base) parts.push(fmt(base));
   if (penalty) parts.push(`<span class="roll-penalty">${fmt(penalty)} exhaustion</span>`);
   if (conditions.length) parts.push(`<span class="roll-penalty">${esc(conditions.join(', '))}</span>`);
   if (advantages.length) parts.push(`<span class="roll-advantage">${esc(advantages.join(', '))}</span>`);
-  const totalText = autoFail ? 'Fail' : `${total}`;
-  const notes = [mode === 'normal' ? '' : mode, note].filter(Boolean).join(' · ');
+  const totalText = autoFail ? 'Fail' : results.map((result) => `${result.total}`).join(' · ');
+  const notes = [mode === 'normal' ? '' : mode,
+    ...results.map((result, index) => (result.note ? `${many ? `${index + 1}: ` : ''}${result.note}` : ''))]
+    .filter(Boolean).join(' · ');
   return `
-    <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${autoFail ? 'failed' : total}">
+    <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${autoFail ? 'failed' : results.map((result) => result.total).join(' / ')}">
       <div class="roll-card-text">
         <span class="roll-card-label">${esc(label)}</span>
         <span class="roll-card-total">${totalText}</span>

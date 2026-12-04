@@ -86,6 +86,7 @@ const api = eval([
   constDeclaration('uid'),
   constDeclaration('round2'),
   constDeclaration('CSV_COLUMNS'),
+  constDeclaration('ATTACKS_PER_ACTION_MAX'),
   constDeclaration('csvBool'),
   constDeclaration('CSV_TYPE_ALIASES'),
   functionDeclaration('csvCell'),
@@ -93,15 +94,16 @@ const api = eval([
   functionDeclaration('parseCsv'),
   functionDeclaration('csvValue'),
   functionDeclaration('attackProficient'),
+  functionDeclaration('attackCount'),
   functionDeclaration('applyCsv'),
   'const api = {',
   '  num, clamp, uid, round2, CSV_COLUMNS, csvBool, CSV_TYPE_ALIASES,',
-  '  csvCell, csvRows, parseCsv, csvValue, attackProficient, applyCsv,',
+  '  csvCell, csvRows, parseCsv, csvValue, attackProficient, ATTACKS_PER_ACTION_MAX, attackCount, applyCsv,',
   '};',
   'api;',
 ].join('\n'));
 
-for (const name of ['num', 'clamp', 'uid', 'round2', 'csvCell', 'csvRows', 'parseCsv', 'csvValue', 'csvBool', 'CSV_COLUMNS', 'attackProficient', 'applyCsv']) {
+for (const name of ['num', 'clamp', 'uid', 'round2', 'csvCell', 'csvRows', 'parseCsv', 'csvValue', 'csvBool', 'CSV_COLUMNS', 'attackProficient', 'ATTACKS_PER_ACTION_MAX', 'attackCount', 'applyCsv']) {
   if (typeof api[name] === 'undefined') throw new Error(`extraction returned no value for ${name}`);
 }
 
@@ -356,6 +358,42 @@ const roundTrip = (sheet, bom = false) => {
   eq('Yes ticks a new row', fresh.inventory[0].attuned, true);
 }
 
+/* 11d. Attacks per action travel as their own column. */
+{
+  const sheet = EMPTY();
+  sheet.attacks.push({ id: 'a1', name: 'Longsword', bonus: '+5', magic: 0, damage: '1d8+3 slashing', count: 2 });
+  sheet.attacks.push({ id: 'a2', name: 'Dagger', bonus: '+5', magic: 0, damage: '1d4+3 piercing' });
+  const rows = api.csvRows(sheet);
+  const at = rows[0].indexOf('Attacks');
+  ok('Attacks is an exported column', at !== -1, JSON.stringify(rows[0]));
+  eq('a row with one attack leaves the cell blank', rows[2][at], '');
+  eq('a row with two attacks exports the count', rows[1][at], 2);
+
+  const target = EMPTY();
+  target.attacks.push({ id: 'b1', name: 'Longsword', bonus: '+5', damage: '1d8+3 slashing', count: 2 });
+  api.applyCsv(target, api.parseCsv('Type,Name,Attacks\r\nAttack,Longsword,'));
+  eq('a blank Attacks cell keeps the count', target.attacks[0].count, 2);
+
+  api.applyCsv(target, api.parseCsv('Type,Name,Attacks\r\nAttack,Longsword,3'));
+  eq('a count imports as a number', target.attacks[0].count, 3);
+
+  api.applyCsv(target, api.parseCsv('Type,Name,Attacks\r\nAttack,Longsword,1'));
+  eq('a count of one is the default and stored nowhere', 'count' in target.attacks[0], false);
+
+  api.applyCsv(target, api.parseCsv('Type,Name,Attacks\r\nAttack,Longsword,0'));
+  eq('a count of zero is one attack, not a stored zero', 'count' in target.attacks[0], false);
+
+  api.applyCsv(target, api.parseCsv('Type,Name,Attacks\r\nAttack,Longsword,99'));
+  eq('a count imports clamped', target.attacks[0].count, api.ATTACKS_PER_ACTION_MAX);
+
+  const fresh = EMPTY();
+  api.applyCsv(fresh, api.parseCsv('Type,Name,Attacks\r\nAttack,Longsword,2'));
+  eq('a new row can arrive with a count', fresh.attacks[0].count, 2);
+
+  const plain = api.applyCsv(EMPTY(), api.parseCsv('Type,Name\r\nAttack,Longsword'));
+  eq('a file with no Attacks column still imports', plain.added, 1);
+}
+
 /* 12. Parsing itself: quotes, embedded newlines, blank lines. */
 {
   const rows = api.parseCsv('A,B\r\n"x, y","he said ""hi"""\r\n\r\n"multi\nline",2\r\n');
@@ -406,3 +444,4 @@ if (failures.length) {
 console.log(`PASS — ${checks} checks`);
 console.log('  export -> parse -> import round trip for inventory, attacks, spells, tools and languages');
 console.log('  quoting, BOM, CRLF, formula guard, header order, duplicate and unmatched rows');
+console.log('  magic, proficiency, attunement and attacks-per-action as their own columns');

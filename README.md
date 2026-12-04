@@ -61,6 +61,7 @@ Then open http://localhost:8000.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
 - **Build character** beside **Level up** is a five-step SRD wizard — class, level, alignment, abilities, skills, kit and review — that writes a playable sheet in one go. See [Building a whole character](#building-a-whole-character).
 - **Magic weapons** are a first-class field: a +1 sword is `magic 1` on its attack row, and its attack and damage rolls include it. See [Homebrew and magic items](#homebrew-and-magic-items).
+- **Attacks per action** are counted on the row: the `×` box says how many times it attacks with one Attack action, and `d20` then rolls one die per attack — Extra Attack and a light weapon's second swing land in one press. See [Homebrew and magic items](#homebrew-and-magic-items).
 - **Build scores** on the Ability Scores card is the stat builder on its own: point buy (27 points, 8–15), standard array (15, 14, 13, 12, 10, 8) or manual entry — see [Building ability scores](#building-ability-scores).
 - **Level up** sits under the identity block and does the paperwork for you: proficiency change, hit points to add, hit dice reconciled with your level, the SRD features your class gains at the new level, and a catch-up list of features you never recorded from earlier levels — see [Levelling up](#levelling-up). Features the SRD renamed between printings (Action Surge, Indomitable, Mystic Arcanum) are matched by their base name, so a sheet saved before the rename is not offered them a second time.
 - **Class** is a picker with all twelve SRD classes (Barbarian through Wizard), not a free-text box that happened to say Fighter. **Other…** names a homebrew class, and an imported class the list doesn't know is kept as an option rather than dropped.
@@ -69,7 +70,7 @@ Then open http://localhost:8000.
 - **Background** is a picker of the backgrounds the SRD carries for the chosen edition — Acolyte in 5.1; Acolyte, Criminal, Sage and Soldier in 5.2.1 — and keeps any value an older sheet carried as an option rather than renaming it. Choosing one marks its two skills proficient and adds its tool proficiency; the note under the identity block names any language it leaves you to choose. **— none —** clears it, **Other…** takes a free-text background. A new sheet starts with **— none —**, so no background is named until you pick one the chosen edition carries.
 - **Tools & Languages** sit under Skills as two editable lists. A background's tool arrives already recorded; type over a name, add another, or remove one. A tool or language the background added is removed when you switch background, but one you added or renamed yourself is never taken away. Languages have no proficiency ranks — knowing one is the whole mark.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.24.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
+- The footer shows the app version (`v1.25.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -90,6 +91,8 @@ What the wizard deliberately leaves out: the bundled data holds no racial traits
 Every attack row has a small `+` box beside its bonus. That is the magic bonus: a +1 longsword is bonus `+4` and magic `1`, the row's roll button reads `d20 +5`, and the damage roll adds the same bonus to its modifier (`1d8+3` becomes `1d8+4`). SRD and imported weapons start at 0. The bonus is clamped to 0–10 on load and import, and travels through CSV as its own `Magic` column.
 
 **A critical hit doubles the dice, not the modifier.** The `crit` button beside `dmg` rolls the row's damage with its dice doubled and everything else added once: a longsword's `1d8+3` becomes `2d8+3`, `2d6+3` becomes `4d6+3`, and a +1 sword's magic bonus is added to the total once, not twice. A natural 20 on the row's own attack roll is called out on the pinned card (`natural 20 — critical hit`), and the damage button then rolls the critical formula by itself, so the doubling happens where the 20 did. The `crit` button is there for every other way a crit arrives — a spell attack row, a readied action, a DM's ruling — and the dice log labels the result `(critical)`.
+
+**A row can make more than one attack.** The `×` box beside the magic bonus is how many attack rolls that row makes with one Attack action: `2` for a Fighter's Extra Attack at 5th level, `2` on the off-hand weapon of a two-weapon fighter, `4` on a 20th-level Fighter's longsword. The `d20` button then rolls one die per attack, each with the row's own bonus and whatever a ticked condition or exhaustion does to attacks, and the pinned card lists every result in order (`24 · 12`) while the Dice log carries one line per attack. Each die is its own d20 test, so each can be a natural 20: `crit` doubles the weapon dice for the blow that was one, and `dmg` still rolls a single damage total, because Extra Attack is several hits and therefore several damage rolls at the table. On a row with a single attack nothing changes — a natural 20 on the card makes `dmg` double its dice by itself — while a card holding several attacks marks its own crits and leaves the doubling to `crit`. The count is `1` unless you raise it, is clamped to 1–8 on load and import, travels in CSV's `Attacks` column, and prints as a small `×2` on the paper sheet while a single attack prints nothing.
 
 **Weapon rows follow your scores.** A row still carrying the numbers your ability scores and level produce is rebuilt when either changes: raise Strength after a level-up and the longsword above goes from `+4` / `1d8+2` to `+5` / `1d8+3`, and proficiency rising at 5th, 9th, 13th and 17th moves every weapon row with it. A row you typed over is never rewritten — it grows a dashed **sync +N** chip naming the bonus your scores now give, and clicking it adopts those numbers for that row. Attacks whose names aren't an SRD or homebrew weapon, such as a spell attack, are left alone.
 
@@ -177,20 +180,21 @@ What it deliberately doesn't do: **spells known and prepared counts aren't compu
 **Export CSV** downloads `<character>-sheet-YYYY-MM-DD.csv`: one row per entry, with a `Type` column so Excel, Numbers or Google Sheets can filter the five lists apart. It opens as a single sheet with the same column order every time, and the same file comes back in through **Import**:
 
 ```csv
-Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Magic,Damage,Proficient,Attuned
-Inventory,Explorer’s pack,1,59,59,,,,,,,
-Inventory,"Rope, 50 ft",2,10.4,20.8,,,,,,,
-Attack,Eldritch Blast,,,,,,'+7,,1d10+4 force,Yes,
-Spell,Hex,,,,1,Yes,,,,,
-Spell,Eldritch Blast,,,,0,No,,,,,
-Tool,Thieves’ tools,,,,,,,,,,
-Language,Elvish,,,,,,,,,,
+Type,Name,Qty,Weight (lb),Total (lb),Spell Level,Prepared,Attack Bonus,Magic,Damage,Proficient,Attuned,Attacks
+Inventory,Explorer’s pack,1,59,59,,,,,,,,
+Inventory,"Rope, 50 ft",2,10.4,20.8,,,,,,,,
+Attack,Eldritch Blast,,,,,,'+7,,1d10+4 force,Yes,,2
+Spell,Hex,,,,1,Yes,,,,,,
+Spell,Eldritch Blast,,,,0,No,,,,,,
+Tool,Thieves’ tools,,,,,,,,,,,
+Language,Elvish,,,,,,,,,,,
 ```
 
 - `Total (lb)` is `Qty` × `Weight (lb)`, rounded to two decimals, matching the carried-weight maths on the sheet. `SUM` it for a total load.
 - `Spell Level` is numeric, `0` meaning cantrip, so it sorts and filters properly.
 - `Prepared` is `Yes`/`No` for spells and blank everywhere else.
 - `Attuned` is `Yes` on an attuned inventory row and blank everywhere else.
+- `Attacks` is how many attacks that row makes with one Attack action — `2` for a Fighter with Extra Attack, or for a light weapon swung a second time with two-weapon fighting. It is blank for a single attack, and blank on the other four row types.
 - Fields are quoted RFC 4180 style when they contain a comma, quote or newline, and the file starts with a UTF-8 BOM so Excel on Windows reads `’` and accented names correctly. Line endings are CRLF.
 - A cell starting with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet keeps it as text instead of running it as a formula. Excel and Sheets hide the apostrophe; it is visible if you open the file in a text editor.
 
@@ -205,6 +209,7 @@ Language,Elvish,,,,,,,,,,
 - `Magic` is the weapon's magic bonus (1 for a +1 sword), so a spreadsheet edit does not lose it.
 - `Proficient` is `Yes`/`No` on attack rows and blank everywhere else. `No` records a weapon the character is not trained with, so the sheet's derived attack bonus and its sync chip leave the proficiency bonus out; a blank cell keeps whatever the row says, like `Magic`.
 - `Attuned` is `Yes`/blank on inventory rows. `No` clears the tick, so a spreadsheet can unattune an item; the three-item cap is a warning on the sheet rather than an import error, so a file never fails to load over it.
+- `Attacks` is a count on attack rows: a blank cell keeps the count the row already has, `2` or more sets it, and `1` or `0` clears it back to a single attack. A count outside 1–8 is clamped like every other number.
 - `Type` understands `Inventory`, `Attack`, `Spell`, `Tool` and `Language` in any casing (and `Item` / `Items` / `Attacks` / `Spells` / `Tools` / `Languages`); any other type is skipped and counted in the result.
 - A `Tool` or `Language` row uses `Name` alone — the other columns are ignored — because those two lists hold a name and nothing else. A name already on the sheet is matched ignoring case, so a row can fix its spelling without adding a duplicate; names the file leaves out stay on the sheet.
 - Column order does not matter and extra columns are ignored, so adding your own notes column in the spreadsheet is fine.
