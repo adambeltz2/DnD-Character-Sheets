@@ -78,7 +78,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
-  'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014'];
+  'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -86,7 +86,7 @@ const functions = [
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'featureUsesShort', 'shortRest',
   'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
-  'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal',
+  'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
@@ -116,7 +116,7 @@ const code = [
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  featureUsesShort, shortRest,',
   '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
-  '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal,',
+  '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, SPELL_CANTRIPS, SPELL_LIMITS,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
     'attackBonusNumber, attackTotal, withFlatBonus, critFormula, builderMaxHp, armorClassValue,',
@@ -1716,6 +1716,111 @@ eq('a sheet with no resources gets an empty object', Object.keys(normalized((s) 
 eq('a bare number is read as a spend', normalized((s) => { s.resources = { 'barbarian-rage': 2 }; }).resources['barbarian-rage'].used, 2);
 
 /* ---------------------------------------------------------------- */
+/* Spells known and prepared                                         */
+/* ---------------------------------------------------------------- */
+
+const limit = (className, level, edition, modifier = 0) => api.spellLimit(className, level, edition, modifier);
+
+// 2014: four classes know a fixed list taken from their class table.
+const known2014 = {
+  Bard: { 1: 4, 9: 12, 20: 22 },
+  Ranger: { 1: 0, 2: 2, 20: 11 },
+  Sorcerer: { 1: 2, 20: 15 },
+  Warlock: { 1: 2, 10: 10, 20: 15 },
+};
+for (const [className, rows] of Object.entries(known2014)) {
+  for (const [level, expected] of Object.entries(rows)) {
+    eq(`2014 ${className} knows ${expected} spells at level ${level}`, limit(className, level, '2014').max, expected);
+  }
+  eq(`2014 ${className} uses the known-spell rule`, limit(className, 1, '2014').kind, 'known');
+}
+
+// 2014: four classes prepare a number the SRD writes as a formula.
+eq('2014 cleric prepares WIS modifier + level', limit('Cleric', 5, '2014', 3).max, 8);
+eq('2014 cleric prepares at least one with no bonus', limit('Cleric', 1, '2014', 0).max, 1);
+eq('2014 cleric at 20th with WIS +5', limit('Cleric', 20, '2014', 5).max, 25);
+eq('2014 druid prepares WIS modifier + level', limit('Druid', 7, '2014', 2).max, 9);
+eq('2014 wizard prepares INT modifier + level', limit('Wizard', 3, '2014', 4).max, 7);
+eq('2014 paladin prepares CHA modifier + whole level', limit('Paladin', 4, '2014', 3).max, 5);
+eq('2014 paladin adds half its level, rounded down', limit('Paladin', 7, '2014', 0).max, 3);
+eq('2014 paladin still prepares one with a penalty', limit('Paladin', 1, '2014', -2).max, 1);
+eq('2014 paladin at 20th with CHA +5', limit('Paladin', 20, '2014', 5).max, 15);
+eq('2014 ranger knows its spells rather than preparing them', limit('Ranger', 9, '2014').kind, 'known');
+eq('2014 ranger has no cantrip allowance', limit('Ranger', 9, '2014').cantrips, 0);
+eq('2014 paladin has no cantrip allowance', limit('Paladin', 9, '2014').cantrips, 0);
+eq('2014 bard knows two cantrips at 1st', limit('Bard', 1, '2014').cantrips, 2);
+eq('2014 wizard knows five cantrips at 10th', limit('Wizard', 10, '2014').cantrips, 5);
+
+// 2024: every caster prepares the count printed in its class table.
+const prepared2024 = {
+  Bard: [4, 9, 15, 18, 22],
+  Cleric: [4, 9, 15, 18, 22],
+  Druid: [4, 9, 15, 18, 22],
+  Paladin: [2, 6, 9, 12, 15],
+  Ranger: [2, 6, 9, 12, 15],
+  Sorcerer: [2, 9, 15, 18, 22],
+  Warlock: [2, 6, 10, 13, 15],
+  Wizard: [4, 9, 15, 19, 25],
+};
+const limitLevels = [1, 5, 10, 15, 20];
+for (const [className, counts] of Object.entries(prepared2024)) {
+  counts.forEach((expected, index) => {
+    eq(`2024 ${className} prepares ${expected} spells at level ${limitLevels[index]}`, limit(className, limitLevels[index], '2024').max, expected);
+  });
+  eq(`2024 ${className} uses the prepared-spell rule`, limit(className, 1, '2024').kind, 'prepared');
+}
+const cantrips2024 = {
+  Bard: [2, 3, 4, 4, 4],
+  Cleric: [3, 4, 5, 5, 5],
+  Druid: [2, 3, 4, 4, 4],
+  Paladin: [0, 0, 0, 0, 0],
+  Ranger: [0, 0, 0, 0, 0],
+  Sorcerer: [4, 5, 6, 6, 6],
+  Warlock: [2, 3, 4, 4, 4],
+  Wizard: [3, 4, 5, 5, 5],
+};
+for (const [className, counts] of Object.entries(cantrips2024)) {
+  counts.forEach((expected, index) => {
+    eq(`2024 ${className} knows ${expected} cantrips at level ${limitLevels[index]}`, limit(className, limitLevels[index], '2024').cantrips, expected);
+  });
+}
+eq('2024 prepared counts ignore the ability score', limit('Cleric', 5, '2024', 5).max, 9);
+eq('2024 a penalty does not lower the prepared count', limit('Paladin', 1, '2024', -3).max, 2);
+
+// The table itself: a row per level, never shrinking as the character levels.
+for (const edition of ['2014', '2024']) {
+  for (const className of Object.keys(api.SPELL_LIMITS[edition])) {
+    let growing = true;
+    for (let level = 2; level <= 20; level += 1) {
+      if (limit(className, level, edition).max < limit(className, level - 1, edition).max) growing = false;
+    }
+    eq(`${edition} ${className} never loses spells as it levels`, growing, true);
+    eq(`${edition} ${className} clamps a level past 20`, limit(className, 99, edition).max, limit(className, 20, edition).max);
+    eq(`${edition} ${className} clamps a level below 1`, limit(className, 0, edition).max, limit(className, 1, edition).max);
+  }
+}
+eq('the class name is matched in any case', limit('cleric', 5, '2014', 3).max, 8);
+eq('a homebrew class has no spell allowance', limit('Gunslinger', 5, '2024'), null);
+eq('an unset class has no spell allowance', limit('', 5, '2014'), null);
+eq('an unknown edition falls back to 2014', limit('Bard', 1, '1999').kind, 'known');
+
+// Counting a list: cantrips apart, and only ticks on a prepared list.
+const spellList = [
+  { name: 'Fire Bolt', level: 0 },
+  { name: 'Light', level: 0 },
+  { name: 'Burning Hands', level: 1, prepared: true },
+  { name: 'Shield', level: 1, prepared: true },
+  { name: 'Magic Missile', level: 1, prepared: false },
+  { name: 'Misty Step', level: 2 },
+];
+eq('cantrips are counted on their own', api.spellCount(spellList, 'prepared').cantrips, 2);
+eq('only ticked spells count against a prepared limit', api.spellCount(spellList, 'prepared').chosen, 2);
+eq('a known list counts every level 1+ spell', api.spellCount(spellList, 'known').chosen, 4);
+eq('a spell with no prepared flag is not prepared', api.spellCount([{ level: 1 }], 'prepared').chosen, 0);
+eq('a missing spell list counts nothing', api.spellCount(null, 'prepared').chosen, 0);
+eq('a malformed spell row is ignored', api.spellCount([null, { level: 1, prepared: true }], 'prepared').chosen, 1);
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -1743,3 +1848,5 @@ console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) a
 console.log('  weapon properties, spell stat lines, and spending a consumable one at a time');
   console.log('  class resources: Rage, Ki/Focus, Channel Divinity, Wild Shape, Second Wind, Action Surge, Indomitable,');
   console.log('  Bardic Inspiration, Sorcery points, Arcane Recovery and Stroke of Luck at every level of both SRDs');
+  console.log('  spells known and prepared: all eight casters at 1st, 5th, 10th, 15th and 20th of both SRDs, with');
+  console.log('  the 2014 ability-modifier formulas, cantrip allowances and how a spell list is counted');

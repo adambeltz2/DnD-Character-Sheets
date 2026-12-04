@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.30.0';
+const APP_VERSION = '1.31.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -4322,6 +4322,85 @@ function slotSummary(slots) {
   return totals.join(' / ');
 }
 
+/*
+ * Spells known and prepared: how many the class table allows at each character
+ * level. In 2014 four classes know a fixed list (Bard, Ranger, Sorcerer,
+ * Warlock) and four prepare a number the text gives as a formula — Cleric,
+ * Druid and Wizard take the spellcasting modifier plus the whole level, Paladin
+ * takes it plus half the level, rounded down, and all four prepare at least one.
+ * In 2024 every caster prepares a count printed in its class table, so no
+ * ability modifier enters the sum. Cantrips are a separate allowance in both
+ * printings, and share the same progression, which is why one map serves both.
+ */
+const SPELL_CANTRIPS = {
+  Bard: [2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+  Cleric: [3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
+  Druid: [2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+  Sorcerer: [4, 4, 4, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6],
+  Warlock: [2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+  Wizard: [3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5],
+};
+
+const SPELL_LIMITS = {
+  '2014': {
+    Bard: { kind: 'known', list: [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 15, 16, 18, 19, 19, 20, 22, 22, 22], cantrips: SPELL_CANTRIPS.Bard },
+    Cleric: { kind: 'prepared', formula: 'level', cantrips: SPELL_CANTRIPS.Cleric },
+    Druid: { kind: 'prepared', formula: 'level', cantrips: SPELL_CANTRIPS.Druid },
+    Paladin: { kind: 'prepared', formula: 'half' },
+    Ranger: { kind: 'known', list: [0, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11] },
+    Sorcerer: { kind: 'known', list: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 15, 15], cantrips: SPELL_CANTRIPS.Sorcerer },
+    Warlock: { kind: 'known', list: [2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15], cantrips: SPELL_CANTRIPS.Warlock },
+    Wizard: { kind: 'prepared', formula: 'level', cantrips: SPELL_CANTRIPS.Wizard },
+  },
+  '2024': {
+    Bard: { kind: 'prepared', list: [4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22], cantrips: SPELL_CANTRIPS.Bard },
+    Cleric: { kind: 'prepared', list: [4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22], cantrips: SPELL_CANTRIPS.Cleric },
+    Druid: { kind: 'prepared', list: [4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22], cantrips: SPELL_CANTRIPS.Druid },
+    Paladin: { kind: 'prepared', list: [2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15] },
+    Ranger: { kind: 'prepared', list: [2, 3, 4, 5, 6, 6, 7, 7, 9, 9, 10, 10, 11, 11, 12, 12, 14, 14, 15, 15] },
+    Sorcerer: { kind: 'prepared', list: [2, 4, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 22], cantrips: SPELL_CANTRIPS.Sorcerer },
+    Warlock: { kind: 'prepared', list: [2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15], cantrips: SPELL_CANTRIPS.Warlock },
+    Wizard: { kind: 'prepared', list: [4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 16, 16, 17, 18, 19, 21, 22, 23, 24, 25], cantrips: SPELL_CANTRIPS.Wizard },
+  },
+};
+
+/**
+ * How many level 1+ spells and cantrips a class and level allow, or null when
+ * the class is not one the SRD gives a spell list. `abilityModifier` only
+ * matters in 2014, where four classes read their allowance from it.
+ */
+function spellLimit(className, level, ruleset, abilityModifier) {
+  const edition = String(ruleset) === '2024' ? '2024' : '2014';
+  const table = SPELL_LIMITS[edition];
+  const wanted = String(className || '').trim().toLowerCase();
+  const found = wanted && Object.keys(table).find((name) => name.toLowerCase() === wanted);
+  if (!found) return null;
+  const row = table[found];
+  const levelIndex = clamp(Math.round(num(level, 1)), 1, 20) - 1;
+  const cantrips = row.cantrips ? Math.max(0, num(row.cantrips[levelIndex])) : 0;
+  let max;
+  if (row.list) {
+    max = Math.max(0, num(row.list[levelIndex]));
+  } else {
+    const base = row.formula === 'half' ? Math.floor((levelIndex + 1) / 2) : levelIndex + 1;
+    max = Math.max(1, base + Math.round(num(abilityModifier)));
+  }
+  return { kind: row.kind, max, cantrips };
+}
+
+/**
+ * The two tallies the limit is compared against. Cantrips never count towards
+ * a prepared or known total; a known list counts every spell on it, while a
+ * prepared list counts the ticks, because an unticked spell is one not ready.
+ */
+function spellCount(spells, kind) {
+  const list = (Array.isArray(spells) ? spells : []).filter((entry) => isObject(entry));
+  return {
+    cantrips: list.filter((entry) => num(entry.level) === 0).length,
+    chosen: list.filter((entry) => num(entry.level) > 0 && (kind === 'known' || entry.prepared === true)).length,
+  };
+}
+
 /**
  * What a slot proposal would leave on the sheet, without writing anything.
  * `spellcasting.proposed` records what the app last wrote, so "edited" means "no
@@ -6792,6 +6871,10 @@ function renderSpells() {
   const pactSource = isObject(casting.pact) ? casting.pact : { total: 0, used: 0 };
   const pactTotal = clamp(Math.round(num(pactSource.total)), 0, 12);
   const pact = { total: pactTotal, used: clamp(Math.round(num(pactSource.used)), 0, pactTotal) };
+  const limit = spellLimit(state.meta.className, state.meta.level, rulesetKey(), abilityMod(state.abilities[casting.ability || 'int']));
+  const counted = limit ? spellCount(casting.spells, limit.kind) : null;
+  const spellsOver = Boolean(limit && counted.chosen > limit.max);
+  const cantripsOver = Boolean(limit && limit.cantrips > 0 && counted.cantrips > limit.cantrips);
 
   return `
     <section class="card" aria-label="Spellcasting">
@@ -6810,6 +6893,11 @@ function renderSpells() {
         <div><span class="label">Save DC</span><strong>${spell.dc}</strong></div>
         <div><span class="label">Attack Bonus</span><strong>${fmt(spell.attack)}</strong></div>
       </div>
+      ${limit ? `
+        <div class="spell-limit${spellsOver || cantripsOver ? ' over' : ''}">
+          <span>${limit.kind === 'known' ? 'Known' : 'Prepared'}: <strong>${counted.chosen}</strong> / ${limit.max}${spellsOver ? ' — over the limit' : ''}</span>
+          ${limit.cantrips ? `<span>Cantrips: <strong>${counted.cantrips}</strong> / ${limit.cantrips}${cantripsOver ? ' — over the limit' : ''}</span>` : ''}
+        </div>` : ''}
 
       <div class="slots">
         ${casting.slots.map((slot, index) => {

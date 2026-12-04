@@ -77,6 +77,7 @@ Nothing about the sheet needs a server, so the hosted copy can also be installed
 - **Pact Magic** has its own row under the spell slots — **+ Pact Magic slots** when there are none — with its own pips, because a Warlock's slots return on a short rest rather than a long one.
 - **Spell slots follow the class table.** Building a character or levelling up proposes the slots and Pact Magic its class, level and edition grant, and the level-up dialog shows the change before you apply it. A total you have edited is never overwritten — the sheet remembers what it last wrote, so anything that differs is treated as yours. Clear a total to 0 to let the table fill it again. Paladins and Rangers cast from level 1 in 2024 and from level 2 in 2014.
 - **Spells carry their own statistics.** A spell added from the SRD shows school, casting time, range, components and duration under its row — concentration and ritual called out — and the SRD text is that line's tooltip. Once you edit the row it stops being an SRD copy, so the line goes with the tag: a hand-written spell is yours. The line prints, so the paper says what a spell's range and duration are.
+- **Spellcasting counts what the class allows.** Above the slots, the card reads `Prepared: 3 / 6` — or `Known`, for a 2014 Bard, Ranger, Sorcerer or Warlock — and `Cantrips: 2 / 3`, both taken from the class table for the character's level and edition. A list longer than the allowance says `— over the limit`. In 2014 a Cleric, Druid or Wizard prepares its spellcasting modifier + its level, a Paladin prepares that modifier + half its level rounded down, and the other four know a fixed number; a prepared list counts the ticks, while a known list counts every spell on it. Cantrips are counted apart and never against the prepared or known total. In 2024 every caster prepares the number printed in its class table, with no ability modifier. The line prints, so the paper says how much room is left. See [Spells known and prepared](#spells-known-and-prepared).
 - **A weapon row carries its properties.** A weapon's finesse, light, heavy, thrown or ammunition range, versatile die and 2024 mastery print under the attack row, so `1d8` stays the die in one hand while `Versatile (1d10)` says what it does in two. The dataset tags a dagger with `Monk`, which no printed stat block shows, so that one is left out. The line prints too, and is left off rows whose name is not a weapon the sheet knows.
 - **A `−1` spends one.** The minus at the end of an inventory row uses one of that item — an arrow, a potion, a charge — and stops at zero, where it disables until you type a new quantity. Fractions are kept, and a row at zero stays on the sheet so it is there to restock.
 - Proficiency moved to the mark beside each skill (○ none · ● proficient · ★ expertise) and the dot beside each save, so the row itself is free to roll.
@@ -91,7 +92,7 @@ Nothing about the sheet needs a server, so the hosted copy can also be installed
 - **Background** is a picker of the backgrounds the SRD carries for the chosen edition — Acolyte in 5.1; Acolyte, Criminal, Sage and Soldier in 5.2.1 — and keeps any value an older sheet carried as an option rather than renaming it. Choosing one marks its two skills proficient and adds its tool proficiency; the note under the identity block names any language it leaves you to choose. **— none —** clears it, **Other…** takes a free-text background. A new sheet starts with **— none —**, so no background is named until you pick one the chosen edition carries.
 - **Tools & Languages** sit under Skills as two editable lists. A background's tool arrives already recorded; type over a name, add another, or remove one. A tool or language the background added is removed when you switch background, but one you added or renamed yourself is never taken away. Languages have no proficiency ranks — knowing one is the whole mark.
 - **Alignment** is a picker of the nine standard alignments — Lawful Good through Chaotic Evil — plus **Unaligned**. **— none —** clears the field back to blank, so an alignment is optional. **Other…** takes a free-text alignment, and a value the list doesn't know is kept as an option rather than dropped. SRD 5.2.1 no longer treats alignment as a rule, but the field remains as a record of the character in both editions.
-- The footer shows the app version (`v1.30.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
+- The footer shows the app version (`v1.31.0`), on screen and on the printed sheet, so a bug report or a paper copy can say which build it came from. **Export JSON** writes the same version into the file as `appVersion`, so a backup also says which build made it; import ignores the stamp and keeps the current build's number.
 - SRD entries are copied into the sheet and then tagged as homebrew once you edit them (black left edge).
 - **Homebrew** imports spells, weapons, armour, items, class features, species and subclasses from a JSON or CSV pack into a library shared by every sheet, instead of retyping rows — see [Importing homebrew content](#importing-homebrew-content).
 
@@ -194,7 +195,7 @@ Both editions use the same point-buy table and standard array, so the builder do
 
 At level 20 the button reads **Level 20 · maximum** and does nothing.
 
-What it deliberately doesn't do: **spells known and prepared counts aren't computed.** Spell slots and Pact Magic are: both editions' class tables are bundled, so the dialog previews exactly what applying writes — an edited total shows as unchanged — and applying leaves any total you have edited alone. Multiclassing is out of scope: one class, one level.
+What it deliberately doesn't do: **it doesn't pick your spells.** How many a class may know or prepare is counted on the Spellcasting card from the class table, but which spells fill that allowance is yours. Spell slots and Pact Magic are computed: both editions' class tables are bundled, so the dialog previews exactly what applying writes — an edited total shows as unchanged — and applying leaves any total you have edited alone. Multiclassing is out of scope: one class, one level.
 
 ## Class resources
 
@@ -221,6 +222,27 @@ The top of the **Features & Traits** card counts the resources the character's c
 - **Rests do the arithmetic.** A short rest returns everything a 5e short-rest resource says, and exactly one use of Rage, Second Wind, Channel Divinity or Wild Shape under 2024 rules; a long rest clears them all. The short-rest summary names what came back.
 - **Paper gets the count.** Pips are screen controls, so the printed sheet shows `2 of 3 left` beside the name, and the class/edition line beside the heading is left off.
 - **Only the SRD's counters are here.** Neither SRD printing carries a Battle Master — Champion is the fighter's only subclass in both — so superiority dice are not a class resource the sheet can know a maximum for. Track them with **uses** on a feature row: `Superiority dice`, `4`, short rest. The same applies to any homebrew class: an unknown class shows no counters rather than guessed ones, and a Warlock's Pact Magic stays on its own row under the spell slots. Lay on Hands is a pool of hit points rather than a count of uses, so it stays in the feature's notes.
+
+## Spells known and prepared
+
+The Spellcasting card counts the spells on the sheet against what the class and level allow, so a list that has quietly outgrown its class table says so. The allowance is the SRD's own:
+
+| Class | 5e (2014) | 5.5e (2024) |
+|---|---|---|
+| Bard | knows 4, then 22 at 20th | prepares 4, then 22 at 20th |
+| Cleric | prepares WIS modifier + level (25 at 20th with WIS 20) | prepares 4, then 22 at 20th |
+| Druid | prepares WIS modifier + level | prepares 4, then 22 at 20th |
+| Paladin | prepares CHA modifier + half level, rounded down (15 at 20th with CHA 20) | prepares 2, then 15 at 20th |
+| Ranger | knows 2 from 2nd level, then 11 at 20th | prepares 2, then 15 at 20th |
+| Sorcerer | knows 2, then 15 at 20th | prepares 2, then 22 at 20th |
+| Warlock | knows 2, then 15 at 20th | prepares 2, then 15 at 20th |
+| Wizard | prepares INT modifier + level (25 at 20th with INT 20) | prepares 4, then 25 at 20th |
+
+- **Prepared or known is the SRD's distinction, not a setting.** A prepared class counts the spells whose box is ticked, because an unticked spell is one not ready today; a known class counts every level 1+ spell on its list, since a known spell is always available. In 2024 all eight casters prepare.
+- **Cantrips have their own column.** In both editions a Bard goes 2 → 3 at 4th → 4 at 10th, a Cleric and Wizard 3 → 4 → 5, a Druid and Warlock 2 → 3 → 4, and a Sorcerer 4 → 5 → 6. Paladins and Rangers have no cantrip allowance in either printing. Cantrips never count against the prepared or known total.
+- **The count follows the ability on the card.** The 2014 formulas use the spellcasting ability chosen beside **Ability**, the same one the save DC is built from, so changing it moves the allowance with the DC. A 2024 count does not move with an ability score at all, because that edition prints the number in the class table.
+- **It is a warning, not a lock.** The sheet still lets you write down a list over the limit — a magic item, a feature that grants a spell, or a DM's ruling can all do that — but the line reads `— over the limit` so it is never a surprise.
+- **A homebrew or unset class shows nothing.** The SRD's eight spellcasting classes are the only ones with a published allowance, so an unknown class gets no line rather than a guessed one.
 
 ## Conditions by edition
 
@@ -321,7 +343,7 @@ Checks the JSON payload, required fields per entry type, duplicate names, Abilit
 node tools/test-rules.js
 ```
 
-Checks every skill against every level, ability score and proficiency rank (32,400 combinations) against an independent oracle written from the rules, then adds the skill→ability mapping, the proficiency-bonus bands, passive Perception, the condition list with its rules in both printings and the rules that differ between them, the conditional caveats that ride with a roll, the exhaustion line under each edition, the concentration save DC (10 or half the damage taken), one d20 test per attack from a fixed roll, the timed-effect countdown, the weapon-property and spell-stat lines, a quantity step, the `normalize()` clamps, and the class-resource tables — every class at every level of both editions, the breakpoint values for each counter, how a short rest refills a partial one, and how a spend is clamped. The functions are read out of `app.js` at run time, so the test cannot drift from the shipped code; if a function it needs is renamed or restructured the test fails loudly instead of passing empty. Exits non-zero, needs Node but no packages.
+Checks every skill against every level, ability score and proficiency rank (32,400 combinations) against an independent oracle written from the rules, then adds the skill→ability mapping, the proficiency-bonus bands, passive Perception, the condition list with its rules in both printings and the rules that differ between them, the conditional caveats that ride with a roll, the exhaustion line under each edition, the concentration save DC (10 or half the damage taken), one d20 test per attack from a fixed roll, the timed-effect countdown, the weapon-property and spell-stat lines, a quantity step, the `normalize()` clamps, the class-resource tables, and the spell allowances — every casting class at 1st, 5th, 10th, 15th and 20th of both editions, the 2014 ability-modifier formulas and their minimum of one, the cantrip columns, and how a prepared list, a known list and a malformed row are counted — every class at every level of both editions, the breakpoint values for each counter, how a short rest refills a partial one, and how a spend is clamped. The functions are read out of `app.js` at run time, so the test cannot drift from the shipped code; if a function it needs is renamed or restructured the test fails loudly instead of passing empty. Exits non-zero, needs Node but no packages.
 
 ### Verifying the homebrew importer
 
