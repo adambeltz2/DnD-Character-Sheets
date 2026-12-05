@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.33.0';
+const APP_VERSION = '1.34.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -480,6 +480,7 @@ const SRD_TABS = [
   { key: 'armor', label: 'Armor' },
   { key: 'gear', label: 'Gear' },
   { key: 'features', label: 'Features' },
+  { key: 'feats', label: 'Feats' },
   { key: 'species', label: 'Species' },
   { key: 'subclasses', label: 'Subclasses' },
 ];
@@ -1213,7 +1214,7 @@ function renderSrdPanel() {
       <div class="srd-head">
         <div>
           <h2 id="srd-title">SRD library</h2>
-          <p class="hint">Add a standard entry, or a homebrew one. Species and subclasses fill the identity pickers.</p>
+          <p class="hint">Add a standard entry, or a homebrew one. Species and subclasses fill the identity pickers; feats are copied to Features with their prerequisite and text.</p>
         </div>
         <div class="srd-head-actions">
           <button type="button" class="btn small" data-srd-action="homebrew"
@@ -1249,11 +1250,25 @@ function srdMatches(item) {
   const terms = srdQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
   const haystack = [
-    item.name, item.desc, item.category, item.className, item.school, item.dtype,
+    item.name, item.desc, item.category, item.prerequisite, item.className, item.school, item.dtype,
     item.mastery, item.time, item.range, item.duration, item.contents,
     (item.classes || []).join(' '), (item.props || []).join(' '),
   ].join(' ').toLowerCase();
   return terms.every((term) => haystack.includes(term));
+}
+
+/** "Origin · Prerequisite: Level 4+" for a feat row. */
+function featMetaLine(feat) {
+  if (!feat) return '';
+  return [feat.category, feat.prerequisite ? `Prerequisite: ${feat.prerequisite}` : '']
+    .filter(Boolean).join(' · ') || 'Feat';
+}
+
+/** The note a copied feat carries: its category, prerequisite and printed text. */
+function featNotes(feat) {
+  if (!feat) return '';
+  return [feat.category, feat.prerequisite ? `Prerequisite: ${feat.prerequisite}` : '', feat.desc]
+    .filter(Boolean).join(' · ');
 }
 
 function srdRow(item, index) {
@@ -1293,6 +1308,9 @@ function srdRow(item, index) {
     meta = [item.category, formatCost(item.cost), item.weight ? `${item.weight} lb` : ''].filter(Boolean).join(' · ');
     extra = item.contents ? `Contains ${item.contents}` : '';
     actions = addButton('pack', 'Add to pack');
+  } else if (srdTab === 'feats') {
+    meta = featMetaLine(item);
+    actions = addButton('feat', 'Add feat');
   } else if (srdTab === 'species') {
     meta = 'Species';
     const skills = entrySkillLabels(item);
@@ -1417,6 +1435,9 @@ function srdCopyRow(mode, item) {
     const notes = [item.className && `${item.className} ${item.level}`.trim(), item.desc].filter(Boolean).join(' · ');
     return { id: uid(), name: item.name, notes, srd: item.name };
   }
+  if (mode === 'feat') {
+    return { id: uid(), name: item.name, notes: featNotes(item), srd: item.name };
+  }
   return null;
 }
 
@@ -1449,7 +1470,7 @@ function addFromSrd(mode, item) {
   if (mode === 'spell') state.spellcasting.spells.push(row);
   else if (mode === 'attack') state.attacks.push(row);
   else if (mode === 'pack') state.inventory.push(row);
-  else if (mode === 'feature') state.features.push(row);
+  else if (mode === 'feature' || mode === 'feat') state.features.push(row);
   commit();
   toast(`${item.name} added`, 'It is a copy — edit it on the sheet and your homebrew wins.');
 }
@@ -6075,7 +6096,7 @@ const SRD_SPECIES = {
         { name: 'Dwarven Resilience', text: 'You have advantage on saving throws against poison, and you have resistance against poison damage.' },
         { name: 'Dwarven Combat Training', text: 'You have proficiency with the battleaxe, handaxe, light hammer, and warhammer.' },
         { name: 'Tool Proficiency', text: 'You gain proficiency with the artisan’s tools of your choice: smith’s tools, brewer’s supplies, or mason’s tools.' },
-        { name: 'Stonecunning', text: 'Whenever you make an Intelligence (History) check related to the origin of stonework, you are considered proficient in the History skill and add double your proficiency bonus to the check.' },
+        { name: 'Stonecunning', text: 'Whenever you make an Intelligence (History) check related to the origin of stonework, you are considered proficient in the History skill and add double your proficiency bonus to the check, instead of your normal proficiency bonus.' },
       ],
     },
     {
@@ -6083,7 +6104,7 @@ const SRD_SPECIES = {
       traits: [
         { name: 'Keen Senses', text: 'You have proficiency in the Perception skill.' },
         { name: 'Fey Ancestry', text: 'You have advantage on saving throws against being charmed, and magic can’t put you to sleep.' },
-        { name: 'Trance', text: 'Elves don’t need to sleep. Instead they meditate deeply, remaining semiconscious, for 4 hours a day, and gain the same benefit a human does from 8 hours of sleep.' },
+        { name: 'Trance', text: 'Elves don’t need to sleep. Instead, they meditate deeply, remaining semiconscious, for 4 hours a day. (The Common word for such meditation is “trance.”) While meditating, you can dream after a fashion; such dreams are actually mental exercises that have become reflexive through years of practice. After resting in this way, you gain the same benefit that a human does from 8 hours of sleep.' },
       ],
     },
     {
@@ -6098,8 +6119,8 @@ const SRD_SPECIES = {
     {
       name: 'Dragonborn', speed: 30, darkvision: 0,
       traits: [
-        { name: 'Draconic Ancestry', text: 'Choose one type of dragon from the Draconic Ancestry table. Your breath weapon and damage resistance are determined by the dragon type.' },
-        { name: 'Breath Weapon', text: 'As an action you exhale destructive energy in a 5 by 30 ft. line or a 15 ft. cone. Each creature there makes a Dexterity or Constitution save (DC 8 + your Constitution modifier + your proficiency bonus), taking 2d6 damage on a failure and half as much on a success — 3d6 at 6th level, 4d6 at 11th, 5d6 at 16th. Once used, you can’t use it again until you finish a short or long rest.' },
+        { name: 'Draconic Ancestry', text: 'You have draconic ancestry. Choose one type of dragon from the Draconic Ancestry table. Your breath weapon and damage resistance are determined by the dragon type, as shown in the table.' },
+        { name: 'Breath Weapon', text: 'You can use your action to exhale destructive energy. Your draconic ancestry determines the size, shape, and damage type of the exhalation. When you use your breath weapon, each creature in the area of the exhalation must make a saving throw, the type of which is determined by your draconic ancestry. The DC for this saving throw equals 8 + your Constitution modifier + your proficiency bonus. A creature takes 2d6 damage on a failed save, and half as much damage on a successful one. The damage increases to 3d6 at 6th level, 4d6 at 11th level, and 5d6 at 16th level. After you use your breath weapon, you can’t use it again until you complete a short or long rest.' },
         { name: 'Damage Resistance', text: 'You have resistance to the damage type associated with your draconic ancestry.' },
       ],
     },
@@ -6128,7 +6149,7 @@ const SRD_SPECIES = {
       name: 'Tiefling', speed: 30, darkvision: 60,
       traits: [
         { name: 'Hellish Resistance', text: 'You have resistance to fire damage.' },
-        { name: 'Infernal Legacy', text: 'You know the thaumaturgy cantrip. At 3rd level you can cast hellish rebuke as a 2nd-level spell once, and at 5th level darkness once; both return on a long rest. Charisma is your spellcasting ability for these spells.' },
+        { name: 'Infernal Legacy', text: 'You know the thaumaturgy cantrip. When you reach 3rd level, you can cast the hellish rebuke spell as a 2nd-level spell once with this trait and regain the ability to do so when you finish a long rest. When you reach 5th level, you can cast the darkness spell once with this trait and regain the ability to do so when you finish a long rest. Charisma is your spellcasting ability for these spells.' },
       ],
     },
   ],
@@ -6136,10 +6157,10 @@ const SRD_SPECIES = {
     {
       name: 'Dragonborn', speed: 30, darkvision: 60,
       traits: [
-        { name: 'Draconic Ancestry', text: 'Choose a kind of dragon from the Draconic Ancestors table; it sets your Breath Weapon’s damage type and your Damage Resistance.' },
-        { name: 'Breath Weapon', text: 'When you take the Attack action, you can replace one attack with a 15-foot Cone or a 30-foot Line. Each creature there makes a Dexterity save (DC 8 + your Constitution modifier + your Proficiency Bonus), taking 1d10 damage of your ancestry’s type on a failure and half as much on a success — 2d10 at 5th level, 3d10 at 11th, 4d10 at 17th. Uses equal your Proficiency Bonus, all back on a long rest.' },
-        { name: 'Damage Resistance', text: 'You have Resistance to the damage type determined by your Draconic Ancestry.' },
-        { name: 'Draconic Flight', text: 'At character level 5, as a Bonus Action you can sprout spectral wings for 10 minutes, giving you a Fly Speed equal to your Speed. Once used, you can’t use it again until you finish a Long Rest.' },
+        { name: 'Draconic Ancestry', text: 'Your lineage stems from a dragon progenitor. Choose the kind of dragon from the Draconic Ancestors table. Your choice affects your Breath Weapon and Damage Resistance traits as well as your appearance.' },
+        { name: 'Breath Weapon', text: 'When you take the Attack action on your turn, you can replace one of your attacks with an exhalation of magical energy in either a 15-foot Cone or a 30-foot Line that is 5 feet wide (choose the shape each time). Each creature in that area must make a Dexterity saving throw (DC 8 plus your Constitution modifier and Proficiency Bonus). On a failed save, a creature takes 1d10 damage of the type determined by your Draconic Ancestry trait. On a successful save, a creature takes half as much damage. This damage increases by 1d10 when you reach character levels 5 (2d10), 11 (3d10), and 17 (4d10). You can use this Breath Weapon a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest.' },
+        { name: 'Damage Resistance', text: 'You have Resistance to the damage type determined by your Draconic Ancestry trait.' },
+        { name: 'Draconic Flight', text: 'When you reach character level 5, you can channel draconic magic to give yourself temporary flight. As a Bonus Action, you sprout spectral wings on your back that last for 10 minutes or until you retract the wings (no action required) or have the Incapacitated condition. During that time, you have a Fly Speed equal to your Speed. Your wings appear to be made of the same energy as your Breath Weapon. Once you use this trait, you can’t use it again until you finish a Long Rest.' },
       ],
     },
     {
@@ -6147,13 +6168,13 @@ const SRD_SPECIES = {
       traits: [
         { name: 'Dwarven Resilience', text: 'You have Resistance to Poison damage. You also have Advantage on saving throws you make to avoid or end the Poisoned condition.' },
         { name: 'Dwarven Toughness', text: 'Your Hit Point maximum increases by 1, and it increases by 1 again whenever you gain a level.' },
-        { name: 'Stonecunning', text: 'As a Bonus Action, you gain Tremorsense with a range of 60 feet for 10 minutes while on or touching a stone surface. Uses equal your Proficiency Bonus, all back on a Long Rest.' },
+        { name: 'Stonecunning', text: 'As a Bonus Action, you gain Tremorsense with a range of 60 feet for 10 minutes. You must be on a stone surface or touching a stone surface to use this Tremorsense. The stone can be natural or worked. You can use this Bonus Action a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest.' },
       ],
     },
     {
       name: 'Elf', speed: 30, darkvision: 60,
       traits: [
-        { name: 'Elven Lineage', text: 'Choose a lineage from the Elven Lineages table: you gain its level 1 benefit, then its level 3 and level 5 spells, which are always prepared and can be cast once without a slot. Intelligence, Wisdom, or Charisma is your spellcasting ability for them (choose when you pick the lineage).' },
+        { name: 'Elven Lineage', text: 'You are part of a lineage that grants you supernatural abilities. Choose a lineage from the Elven Lineages table. You gain the level 1 benefit of that lineage. When you reach character levels 3 and 5, you learn a higher-level spell, as shown on the table. You always have that spell prepared. You can cast it once without a spell slot, and you regain the ability to cast it in that way when you finish a Long Rest. You can also cast the spell using any spell slots you have of the appropriate level. Intelligence, Wisdom, or Charisma is your spellcasting ability for the spells you cast with this trait (choose the ability when you select the lineage).' },
         { name: 'Fey Ancestry', text: 'You have Advantage on saving throws you make to avoid or end the Charmed condition.' },
         { name: 'Keen Senses', text: 'You have proficiency in the Insight, Perception, or Survival skill.' },
         { name: 'Trance', text: 'You don’t need to sleep, and magic can’t put you to sleep. You can finish a Long Rest in 4 hours if you spend those hours in a trancelike meditation, during which you retain consciousness.' },
@@ -6163,14 +6184,14 @@ const SRD_SPECIES = {
       name: 'Gnome', speed: 30, darkvision: 60,
       traits: [
         { name: 'Gnomish Cunning', text: 'You have Advantage on Intelligence, Wisdom, and Charisma saving throws.' },
-        { name: 'Gnomish Lineage', text: 'Choose Forest Gnome (Minor Illusion and Speak with Animals) or Rock Gnome (Mending, Prestidigitation, and a Tiny clockwork device). Intelligence, Wisdom, or Charisma is your spellcasting ability for these spells.' },
+        { name: 'Gnomish Lineage', text: 'You are part of a lineage that grants you supernatural abilities. Choose one of the following options; whichever one you choose, Intelligence, Wisdom, or Charisma is your spellcasting ability for the spells you cast with this trait (choose the ability when you select the lineage): Forest Gnome. You know the Minor Illusion cantrip. You also always have the Speak with Animals spell prepared. You can cast it without a spell slot a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest. You can also use any spell slots you have to cast the spell. Rock Gnome. You know the Mending and Prestidigitation cantrips. In addition, you can spend 10 minutes casting Prestidigitation to create a Tiny clockwork device (AC 5, 1 HP), such as a toy, fire starter, or music box. When you create the device, you determine its function by choosing one effect from Prestidigitation; the device produces that effect whenever you or another creature takes a Bonus Action to activate it with a touch. If the chosen effect has options within it, you choose one of those options for the device when you create it. For example, if you choose the spell’s ignite-extinguish effect, you determine whether the device ignites or extinguishes fire; the device doesn’t do both. You can have three such devices in existence at a time, and each falls apart 8 hours after its creation or when you dismantle it with a touch as a Utilize action.' },
       ],
     },
     {
       name: 'Goliath', speed: 35, darkvision: 0,
       traits: [
-        { name: 'Giant Ancestry', text: 'Choose one supernatural boon from your giant ancestry — Cloud’s Jaunt, Fire’s Burn, Frost’s Chill, Hill’s Tumble, Stone’s Endurance, or Storm’s Thunder. Uses equal your Proficiency Bonus, all back on a Long Rest.' },
-        { name: 'Large Form', text: 'At character level 5, as a Bonus Action you can become Large for 10 minutes if you are in a big enough space, gaining Advantage on Strength checks and 10 feet of Speed. Once used, you can’t use it again until you finish a Long Rest.' },
+        { name: 'Giant Ancestry', text: 'You are descended from Giants. Choose one of the following benefits—a supernatural boon from your ancestry; you can use the chosen benefit a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Long Rest: Cloud’s Jaunt (Cloud Giant). As a Bonus Action, you magically teleport up to 30 feet to an unoccupied space you can see. Fire’s Burn (Fire Giant). When you hit a target with an attack roll and deal damage to it, you can also deal 1d10 Fire damage to that target. Frost’s Chill (Frost Giant). When you hit a target with an attack roll and deal damage to it, you can also deal 1d6 Cold damage to that target and reduce its Speed by 10 feet until the start of your next turn. Hill’s Tumble (Hill Giant). When you hit a Large or smaller creature with an attack roll and deal damage to it, you can give that target the Prone condition. Stone’s Endurance (Stone Giant). When you take damage, you can take a Reaction to roll 1d12. Add your Constitution modifier to the number rolled and reduce the damage by that total. Storm’s Thunder (Storm Giant). When you take damage from a creature within 60 feet of you, you can take a Reaction to deal 1d8 Thunder damage to that creature.' },
+        { name: 'Large Form', text: 'Starting at character level 5, you can change your size to Large as a Bonus Action if you’re in a big enough space. This transformation lasts for 10 minutes or until you end it (no action required). For that duration, you have Advantage on Strength checks, and your Speed increases by 10 feet. Once you use this trait, you can’t use it again until you finish a Long Rest.' },
         { name: 'Powerful Build', text: 'You have Advantage on any ability check you make to end the Grappled condition, and you count as one size larger when determining your carrying capacity.' },
       ],
     },
@@ -6188,20 +6209,21 @@ const SRD_SPECIES = {
       traits: [
         { name: 'Resourceful', text: 'You gain Heroic Inspiration whenever you finish a Long Rest.' },
         { name: 'Skillful', text: 'You gain proficiency in one skill of your choice.' },
-        { name: 'Versatile', text: 'You gain an Origin feat of your choice. Skilled is recommended.' },
+        { name: 'Versatile', text: 'You gain an Origin feat of your choice (see “Feats”). Skilled is recommended.' },
       ],
     },
     {
       name: 'Orc', speed: 30, darkvision: 120,
       traits: [
-        { name: 'Adrenaline Rush', text: 'You can take the Dash action as a Bonus Action and gain Temporary Hit Points equal to your Proficiency Bonus. Uses equal your Proficiency Bonus, all back on a short or long rest.' },
+        { name: 'Adrenaline Rush', text: 'You can take the Dash action as a Bonus Action. When you do so, you gain a number of Temporary Hit Points equal to your Proficiency Bonus. You can use this trait a number of times equal to your Proficiency Bonus, and you regain all expended uses when you finish a Short or Long Rest.' },
         { name: 'Relentless Endurance', text: 'When you are reduced to 0 Hit Points but not killed outright, you can drop to 1 Hit Point instead. Once used, you can’t do so again until you finish a Long Rest.' },
       ],
     },
     {
       name: 'Tiefling', speed: 30, darkvision: 60,
       traits: [
-        { name: 'Fiendish Legacy', text: 'Choose a legacy from the Fiendish Legacies table: you gain its level 1 benefit, then its level 3 and level 5 spells, which are always prepared and can be cast once without a slot. Intelligence, Wisdom, or Charisma is your spellcasting ability for them (choose when you pick the legacy).' },
+        { name: 'Fiendish Legacy', text: 'You are the recipient of a legacy that grants you supernatural abilities. Choose a legacy from the Fiendish Legacies table. You gain the level 1 benefit of the chosen legacy. When you reach character levels 3 and 5, you learn a higher-level spell, as shown on the table. You always have that spell prepared. You can cast it once without a spell slot, and you regain the ability to cast it in that way when you finish a Long Rest. You can also cast the spell using any spell slots you have of the appropriate level. Intelligence, Wisdom, or Charisma is your spellcasting ability for the spells you cast with this trait (choose the ability when you select the legacy).' },
+        { name: 'Otherworldly Presence', text: 'You know the Thaumaturgy cantrip. When you cast it with this trait, the spell uses the same spellcasting ability you use for your Fiendish Legacy trait.' },
       ],
     },
   ],
@@ -7401,6 +7423,7 @@ function renderFeatures() {
         <h2>Features &amp; Traits</h2>
         <div class="head-actions">
           <button type="button" class="mini-btn" data-action="open-srd" data-tab="features" title="Add a class feature from the SRD">SRD</button>
+          <button type="button" class="mini-btn" data-action="open-srd" data-tab="feats" title="Add a feat from the SRD">Feats</button>
           <button type="button" class="btn small" data-action="add-row" data-list="features">+ Add feature</button>
         </div>
       </div>

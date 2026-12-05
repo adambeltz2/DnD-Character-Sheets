@@ -21,6 +21,35 @@ const CLASSES = [
   'Barbarian', 'Bard', 'Cleric', 'Druid', 'Fighter', 'Monk',
   'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard',
 ];
+const FEAT_CATEGORIES = ['Origin', 'General', 'Fighting Style', 'Epic Boon'];
+
+// Every feat each printing carries, by name, with the category and
+// prerequisite its stat block prints. SRD 5.1 carries only Grappler and gives
+// feats no category; SRD 5.2.1 splits them into the four categories below.
+const FEATS = {
+  2014: {
+    Grappler: { category: '', prerequisite: 'Strength 13 or higher' },
+  },
+  2024: {
+    Alert: { category: 'Origin', prerequisite: '' },
+    'Magic Initiate': { category: 'Origin', prerequisite: '' },
+    'Savage Attacker': { category: 'Origin', prerequisite: '' },
+    Skilled: { category: 'Origin', prerequisite: '' },
+    'Ability Score Improvement': { category: 'General', prerequisite: 'Level 4+' },
+    Grappler: { category: 'General', prerequisite: 'Level 4+, Strength or Dexterity 13+' },
+    Archery: { category: 'Fighting Style', prerequisite: 'Fighting Style Feature' },
+    Defense: { category: 'Fighting Style', prerequisite: 'Fighting Style Feature' },
+    'Great Weapon Fighting': { category: 'Fighting Style', prerequisite: 'Fighting Style Feature' },
+    'Two-Weapon Fighting': { category: 'Fighting Style', prerequisite: 'Fighting Style Feature' },
+    'Boon of Combat Prowess': { category: 'Epic Boon', prerequisite: 'Level 19+' },
+    'Boon of Dimensional Travel': { category: 'Epic Boon', prerequisite: 'Level 19+' },
+    'Boon of Fate': { category: 'Epic Boon', prerequisite: 'Level 19+' },
+    'Boon of Irresistible Offense': { category: 'Epic Boon', prerequisite: 'Level 19+' },
+    'Boon of Spell Recall': { category: 'Epic Boon', prerequisite: 'Level 19+, Spellcasting Feature' },
+    'Boon of the Night Spirit': { category: 'Epic Boon', prerequisite: 'Level 19+' },
+    'Boon of Truesight': { category: 'Epic Boon', prerequisite: 'Level 19+' },
+  },
+};
 
 /** Names compared without case, padding or the curly apostrophes in the PDFs. */
 const nameKey = (value) => String(value || '').toLowerCase()
@@ -423,6 +452,48 @@ const SUBCLASS_FEATURES = {
   },
 };
 
+function checkFeats(edition, feats) {
+  const seen = new Set();
+  feats.forEach((feat, index) => {
+    const where = `${edition} feats[${index}] ${feat.name || '(unnamed)'}`;
+    if (!isText(feat.name)) fail(where, 'missing name');
+    if (seen.has(feat.name)) fail(where, 'duplicate name');
+    seen.add(feat.name);
+    if (!isText(feat.desc)) fail(where, 'missing description');
+    if (typeof feat.repeatable !== 'boolean') fail(where, 'repeatable must be boolean');
+    if (edition === '2024' && !FEAT_CATEGORIES.includes(feat.category)) {
+      fail(where, `bad category ${JSON.stringify(feat.category)}`);
+    }
+    if (edition === '2014' && feat.category !== '') fail(where, 'the 2014 printing gives feats no category');
+    if (typeof feat.prerequisite !== 'string') fail(where, 'prerequisite must be a string');
+    // Every category but Origin prints a prerequisite, and so does the 2014 Grappler.
+    if ((edition === '2014' || feat.category !== 'Origin') && !isText(feat.prerequisite)) {
+      fail(where, 'missing prerequisite');
+    }
+    for (const field of ['name', 'prerequisite', 'desc']) checkText(where, feat[field]);
+    // A truncated benefit is the failure mode worth catching: the text should
+    // read as sentences and never trail off.
+    if (/\.\.\.$|…$/.test(feat.desc)) fail(where, 'description trails off');
+  });
+
+  for (const [name, expected] of Object.entries(FEATS[edition])) {
+    const feat = feats.find((entry) => nameKey(entry.name) === nameKey(name));
+    if (!feat) {
+      fail(`${edition} feats`, `missing ${name}`);
+      continue;
+    }
+    if (feat.category !== expected.category) {
+      fail(`${edition} feats ${name}`, `category ${JSON.stringify(feat.category)}, expected ${JSON.stringify(expected.category)}`);
+    }
+    if (nameKey(feat.prerequisite) !== nameKey(expected.prerequisite)) {
+      fail(`${edition} feats ${name}`, `prerequisite ${JSON.stringify(feat.prerequisite)}, expected ${JSON.stringify(expected.prerequisite)}`);
+    }
+  }
+  for (const feat of feats) {
+    if (!FEATS[edition][feat.name]) fail(`${edition} feats`, `unexpected feat ${feat.name}`);
+  }
+}
+
 function checkFeatures(edition, features) {
   const seen = new Set();
   features.forEach((feature, index) => {
@@ -498,7 +569,7 @@ function checkEdition(edition) {
   const data = load(edition);
   if (!data) return;
 
-  for (const key of ['spells', 'weapons', 'armor', 'gear', 'features']) {
+  for (const key of ['spells', 'weapons', 'armor', 'gear', 'features', 'feats']) {
     if (!Array.isArray(data[key])) {
       fail(edition, `missing ${key} array`);
       return;
@@ -509,10 +580,11 @@ function checkEdition(edition) {
   checkArmor(edition, data.armor);
   checkGear(edition, data.gear);
   checkFeatures(edition, data.features);
+  checkFeats(edition, data.feats);
 
   console.log(
     `srd-${edition}.js  ${data.spells.length} spells · ${data.weapons.length} weapons · `
-    + `${data.armor.length} armor · ${data.gear.length} gear · ${data.features.length} features`,
+    + `${data.armor.length} armor · ${data.gear.length} gear · ${data.features.length} features · ${data.feats.length} feats`,
   );
 }
 

@@ -87,6 +87,7 @@ const functions = [
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'srdSubclasses', 'subclassRename',
   'srdSpecies', 'speciesSpeed', 'speciesStatsLine', 'applySpeciesSpeed',
+  'featMetaLine', 'featNotes',
   'featureUsesShort', 'shortRest',
   'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
@@ -118,6 +119,7 @@ const code = [
   '  hitDieFaces, hitDieAverage, levelUpHp, featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
+  '  featMetaLine, featNotes,',
   '  featureUsesShort, shortRest,',
   '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
   '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, SPELL_CANTRIPS, SPELL_LIMITS,',
@@ -1092,6 +1094,32 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a species without darkvision shows only its speed',
     api.speciesStatsLine(api.srdSpecies('Human', '2014')), 'Speed 30 ft');
   eq('no entry makes no line', api.speciesStatsLine(null), '');
+  eq('2014 Stonecunning keeps its double-proficiency clause',
+    api.srdSpecies('Dwarf', '2014').traits.find((trait) => trait.name === 'Stonecunning').text
+      .endsWith('instead of your normal proficiency bonus.'), true);
+  eq('2024 Stonecunning keeps its stone-surface clause',
+    api.srdSpecies('Dwarf', '2024').traits.find((trait) => trait.name === 'Stonecunning').text
+      .includes('You must be on a stone surface or touching a stone surface'), true);
+  eq('the 2024 tiefling carries both printed traits',
+    api.srdSpecies('Tiefling', '2024').traits.map((trait) => trait.name).join(','),
+    'Fiendish Legacy,Otherworldly Presence');
+  eq('every trait text is a finished sentence',
+    ['2014', '2024'].every((edition) => api.SRD_SPECIES[edition]
+      .every((entry) => entry.traits.every((trait) => /\.$/.test(trait.text)))), true);
+
+  // A feat row names its category and prerequisite, and copies both into its note.
+  eq('a feat line names its category and prerequisite',
+    api.featMetaLine({ category: 'General', prerequisite: 'Level 4+' }), 'General · Prerequisite: Level 4+');
+  eq('an origin feat shows no empty prerequisite',
+    api.featMetaLine({ category: 'Origin', prerequisite: '' }), 'Origin');
+  eq('a 2014 feat has no category to show',
+    api.featMetaLine({ prerequisite: 'Strength 13 or higher' }), 'Prerequisite: Strength 13 or higher');
+  eq('no feat makes no line', api.featMetaLine(null), '');
+  eq('a copied feat carries category, prerequisite and text',
+    api.featNotes({ category: 'Origin', prerequisite: '', desc: 'Benefit.' }), 'Origin · Benefit.');
+  eq('a copied 2014 feat carries its prerequisite',
+    api.featNotes({ prerequisite: 'Strength 13 or higher', desc: 'Benefit.' }),
+    'Prerequisite: Strength 13 or higher · Benefit.');
 
   // Choosing a species fills Speed while the box still holds what the sheet put there.
   const speedSheet = (speed) => ({ combat: { speed } });
