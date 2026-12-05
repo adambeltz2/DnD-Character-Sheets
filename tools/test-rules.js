@@ -85,7 +85,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
-  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL'];
+  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -106,7 +106,7 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
-  'd20Test', 'attackRolls', 'rollMathText', 'effectRounds', 'effectExpired', 'tickEffects',
+  'd20Test', 'attackRolls', 'rollMathText', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
@@ -171,7 +171,7 @@ const code = [
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
-  '  d20Test, attackRolls, rollMathText, effectRounds, effectExpired, tickEffects,',
+  '  d20Test, attackRolls, rollMathText, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
@@ -395,6 +395,34 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
       }
     }
   }
+
+  // The Dice log writes a flat bonus as its own term, and the line ends on the
+  // total it adds up to.
+  const logRoll = api.parseDice('2d6+3');
+  const logDice = logRoll.parts[0].match(/^2d6 \[(\d+), (\d+)\]$/);
+  ok('a rolled log line names the dice it rolled', Boolean(logDice), logRoll.parts.join(' '));
+  eq('a flat bonus is spaced away from the dice', logRoll.parts[1], '+ 3');
+  if (logDice) {
+    eq('the log line adds up to its total', Number(logDice[1]) + Number(logDice[2]) + 3, logRoll.total);
+  }
+  eq('a negative flat modifier is spaced too', api.parseDice('d20-1').parts[1], '− 1');
+
+  // The pinned card caps its dice: a four-attack row with advantage throws
+  // eight, and drawing them all would build a wall in the corner.
+  const fourAttacks = [
+    { dice: [7, 15], kept: 1 },
+    { dice: [3, 9], kept: 0 },
+    { dice: [20, 2], kept: 0 },
+    { dice: [11, 12], kept: 1 },
+  ];
+  const drawn = api.rollDiceFaces(fourAttacks);
+  eq('four attacks with advantage are eight dice', drawn.faces.length + drawn.hidden, 8);
+  eq('only four are drawn', drawn.faces.length, api.ROLL_DICE_MAX);
+  eq('the rest are counted', drawn.hidden, 4);
+  eq('the drawn dice are the first thrown', drawn.faces.map((face) => face.value).join(), '7,15,3,9');
+  eq('a thrown-away die is still marked', drawn.faces.map((face) => face.dropped).join(), 'true,false,false,true');
+  eq('a single roll has nothing left over', api.rollDiceFaces([{ dice: [11], kept: 0 }]).hidden, 0);
+  eq('an advantage roll draws both dice', api.rollDiceFaces([{ dice: [4, 18], kept: 1 }]).faces.length, 2);
 }
 
 /* ---------------------------------------------------------------- */

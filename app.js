@@ -18,13 +18,16 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.42.0';
+const APP_VERSION = '1.43.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
 /* Most attacks one Attack action can give a single row: Extra Attack tops out
    at four, and a light weapon's bonus-action swing adds one more. */
 const ATTACKS_PER_ACTION_MAX = 8;
+/* Most dice the pinned roll draws. A row of four attacks with advantage rolls
+   eight, and every one would otherwise add another row of dice to the card. */
+const ROLL_DICE_MAX = 4;
 /* Timed effects count rounds, and a round is six seconds: a minute is ten
    rounds, which is also where a new effect starts. */
 const EFFECT_ROUNDS_DEFAULT = 10;
@@ -964,7 +967,7 @@ function parseDice(expression) {
     } else {
       const value = num(match[4]);
       total += sign * value;
-      parts.push(`${sign < 0 ? '−' : '+'}${value}`);
+      parts.push(`${sign < 0 ? '−' : '+'} ${value}`);
       matched = true;
     }
   }
@@ -8835,14 +8838,26 @@ function rollMathText(result, base, penalty) {
 }
 
 /**
+ * The dice the pinned card draws, in the order they were thrown, and how many
+ * it leaves out. A four-attack row with advantage throws eight; the card draws
+ * the first four and the sums beside them still name every roll that counted.
+ */
+function rollDiceFaces(results, cap = ROLL_DICE_MAX) {
+  const faces = results.flatMap((result) => result.dice
+    .map((value, at) => ({ value, dropped: at !== result.kept })));
+  const limit = Math.max(0, Math.round(num(cap)));
+  return { faces: faces.slice(0, limit), hidden: Math.max(0, faces.length - limit) };
+}
+
+/**
  * One die drawn as the hexagon d20 every player pictures: the outline, the
  * icosahedron inner triangle and the face that came up. The drawing is
  * decoration, so the value is written again in the sum beside it and the total
  * stays in type -- a die too small to read never hides the result.
  */
-function renderDieFace(value, dropped) {
+function renderDieFace(value, dropped, index = 0) {
   return `
-          <svg class="roll-die${dropped ? ' is-dropped' : ''}" viewBox="0 0 60 66" aria-hidden="true" focusable="false">
+          <svg class="roll-die${dropped ? ' is-dropped' : ''}" style="--i:${index}" viewBox="0 0 60 66" aria-hidden="true" focusable="false">
             <polygon class="roll-die-shell" points="30,2 56,17 56,49 30,64 4,49 4,17" />
             <polygon class="roll-die-facet" points="30,2 56,49 4,49" />
             <text class="roll-die-value" x="30" y="34" text-anchor="middle" dominant-baseline="central">${value}</text>
@@ -8863,6 +8878,9 @@ function renderRollCard() {
   // plays only on the render that followed a roll.
   const fresh = rollAnimates;
   rollAnimates = false;
+  // Dice are drawn in the order they were thrown and capped, because the sums
+  // below carry every roll that counted.
+  const { faces: drawnFaces, hidden: hiddenFaces } = rollDiceFaces(results);
   const mathLine = (result, index) => {
     const text = rollMathText(result, base, penalty);
     const at = text.lastIndexOf(' = ');
@@ -8883,9 +8901,9 @@ function renderRollCard() {
           title="Dismiss" aria-label="Dismiss the roll result">×</button>
       </div>
       <div class="roll-card-main">
-        ${autoFail ? '' : `<div class="roll-card-dice">${results.map((result, index) => `
-          <span class="roll-die-set" style="--i:${index}">${result.dice
-    .map((value, at) => renderDieFace(value, at !== result.kept)).join('')}</span>`).join('')}</div>`}
+        ${autoFail ? '' : `<div class="roll-card-dice">${drawnFaces
+    .map((face, index) => renderDieFace(face.value, face.dropped, index)).join('')}${hiddenFaces
+    ? `<span class="roll-die-more">+${hiddenFaces} more</span>` : ''}</div>`}
         <div class="roll-card-read">
           <span class="roll-card-total">${totalText}</span>
           <span class="roll-card-break">${autoFail ? 'no roll' : results.map(mathLine).join('')}</span>
