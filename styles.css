@@ -1089,6 +1089,43 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .species-traits ul { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 4px; }
 .species-traits li { font-size: 12px; line-height: 1.45; }
 .species-traits-none { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+.species-choice-head { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border-soft); }
+.species-trait-level { font-size: 10px; color: var(--gold-soft); letter-spacing: 0.04em; }
+
+/* ----------------------------- defenses ----------------------------- */
+
+.defenses {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+.defenses-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.defenses-head .hint { margin: 0; }
+.defenses-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 10px;
+  margin-top: 8px;
+}
+.defenses-grid .field { gap: 3px; }
+.defenses-grid input { font-size: 12.5px; }
+.defenses-hint { margin: 8px 0 0; color: var(--gold); }
+
+/* ----------------------------- subclass pick ----------------------------- */
+
+.levelup-subclass-pick {
+  margin: 10px 0 12px;
+  padding: 10px 11px;
+  background: rgba(0, 0, 0, 0.025);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+.levelup-subclass-pick label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.levelup-subclass-pick .label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.levelup-subclass-pick select { flex: 1 1 190px; }
+.levelup-subclass-pick .hint { margin: 6px 0 0; }
+
+.mini-btn.on { border-color: var(--gold); color: var(--gold-soft); font-weight: 600; }
 
 .feature-uses {
   display: flex;

@@ -16,6 +16,9 @@ const path = require('path');
 
 const appPath = path.join(__dirname, '..', 'app.js');
 const source = fs.readFileSync(appPath, 'utf8');
+// The species-choice data is a page script, so the tests load it the same way.
+const originsSource = fs.readFileSync(path.join(__dirname, '..', 'srd-origins.js'), 'utf8')
+  .replace('window.SRD_ORIGINS', 'globalThis.SRD_ORIGINS');
 
 /* ---------------------------------------------------------------- */
 /* Reading the real implementations out of app.js                     */
@@ -79,12 +82,13 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
-  'SRD_SUBCLASSES', 'SPECIES_ASI_2014'];
+  'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'abilityLabel', 'asiGains', 'asiOverCap', 'asiSummary', 'isAsiFeature',
-  'originGains', 'builderScores',
+  'originGains', 'builderScores', 'speciesChoices', 'speciesChoice', 'speciesChoiceAsi', 'speciesChoiceLabel',
+  'masteryAllowance', 'masteredCount', 'subclassLevel',
   'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'srdSubclasses', 'subclassRename',
@@ -110,6 +114,7 @@ const functions = [
 ];
 
 const code = [
+  originsSource,
   ...constants.map((name) => declaration(`const ${name} =`)),
   ...functions.map((name) => functionDeclaration(name)),
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
@@ -120,7 +125,8 @@ const code = [
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
     'hitDieFaces, hitDieAverage, levelUpHp, abilityLabel, asiGains, asiOverCap, asiSummary, isAsiFeature,',
-  '  originGains, builderScores, SPECIES_ASI_2014,',
+  '  originGains, builderScores, SPECIES_ASI_2014, speciesChoices, speciesChoice, speciesChoiceAsi, speciesChoiceLabel,',
+  '  masteryAllowance, masteredCount, subclassLevel, WEAPON_MASTERY, SUBCLASS_LEVEL_2014,',
   '  featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
@@ -2048,6 +2054,44 @@ eq('the ASI class feature is recognised', api.isAsiFeature({ name: 'Ability Scor
 eq('the ASI feat is recognised', api.isAsiFeature({ name: 'Ability Score Improvement' }), true);
 eq('another feat is not an ASI', api.isAsiFeature({ name: 'Grappler' }), false);
 eq('a missing feature is not an ASI', api.isAsiFeature(null), false);
+
+/* ---------------------------------------------------------------- */
+/* Species choices, weapon mastery and subclass levels                */
+/* ---------------------------------------------------------------- */
+
+eq('the 2014 dwarf lists its one SRD subrace', api.speciesChoices('Dwarf', '2014').map((entry) => entry.name).join(', '), 'Hill Dwarf');
+eq('the 2024 elf lists three lineages', api.speciesChoices('Elf', '2024').length, 3);
+eq('the 2024 dragonborn lists ten ancestors', api.speciesChoices('Dragonborn', '2024').length, 10);
+eq('a species with no choice lists nothing', api.speciesChoices('Human', '2014').length, 0);
+eq('a choice is matched by name', api.speciesChoice('Elf', 'Elven Lineage: Wood Elf', '2024').name, 'Elven Lineage: Wood Elf');
+eq('a choice from another species is not found', api.speciesChoice('Elf', 'Hill Dwarf', '2014'), null);
+eq('the Drow lineage raises darkvision to 120', api.speciesChoice('Elf', 'Elven Lineage: Drow', '2024').darkvision, 120);
+eq('the Infernal legacy is fire resistance', api.speciesChoice('Tiefling', 'Fiendish Legacy: Infernal', '2024').damage, 'fire');
+eq('the Abyssal legacy is poison resistance', api.speciesChoice('Tiefling', 'Fiendish Legacy: Abyssal', '2024').damage, 'poison');
+eq('the hill dwarf subrace adds +1 WIS', api.speciesChoiceAsi(api.speciesChoice('Dwarf', 'Hill Dwarf', '2014')).wis, 1);
+eq('a hill dwarf keeps its species +2 CON and gains +1 WIS', JSON.stringify(api.originGains({ ruleset: '2014', race: 'Dwarf', speciesChoice: 'Hill Dwarf', origin: {} }).gains), '{"con":2,"wis":1}');
+eq('a subrace from another species adds nothing', api.originGains({ ruleset: '2014', race: 'Dwarf', speciesChoice: 'High Elf', origin: {} }).gains.wis, undefined);
+eq('the choice label follows the edition', api.speciesChoiceLabel('2014'), 'Subrace');
+eq('the 2024 label says lineage', api.speciesChoiceLabel('2024'), 'Lineage or ancestry');
+
+eq('a 2024 fighter masters 3 weapons at 1st', api.masteryAllowance('Fighter', 1, '2024'), 3);
+eq('a 2024 fighter masters 4 at 4th', api.masteryAllowance('Fighter', 4, '2024'), 4);
+eq('a 2024 fighter masters 5 at 10th', api.masteryAllowance('Fighter', 10, '2024'), 5);
+eq('a 2024 fighter masters 6 at 16th', api.masteryAllowance('Fighter', 16, '2024'), 6);
+eq('a 2024 barbarian masters 2 then 3 then 4', [1, 4, 10].map((level) => api.masteryAllowance('Barbarian', level, '2024')).join(','), '2,3,4');
+eq('a 2024 paladin masters 2 at every level', api.masteryAllowance('Paladin', 20, '2024'), 2);
+eq('a 2024 rogue masters 2 at every level', api.masteryAllowance('Rogue', 9, '2024'), 2);
+eq('a 2014 fighter has no weapon mastery', api.masteryAllowance('Fighter', 10, '2014'), 0);
+eq('a 2024 wizard has no weapon mastery', api.masteryAllowance('Wizard', 10, '2024'), 0);
+eq('mastered attacks are counted', api.masteredCount([{ mastered: true }, { mastered: false }, {}, { mastered: true }]), 2);
+eq('an empty attack list masters nothing', api.masteredCount(null), 0);
+
+eq('a 2014 cleric gets its subclass at 1st', api.subclassLevel('Cleric', '2014'), 1);
+eq('a 2014 druid gets its subclass at 2nd', api.subclassLevel('Druid', '2014'), 2);
+eq('a 2014 wizard gets its subclass at 2nd', api.subclassLevel('Wizard', '2014'), 2);
+eq('a 2014 fighter gets its subclass at 3rd', api.subclassLevel('Fighter', '2014'), 3);
+eq('every 2024 class gets its subclass at 3rd', api.subclassLevel('Cleric', '2024'), 3);
+eq('an unknown class falls back to 3rd', api.subclassLevel('Gunslinger', '2014'), 3);
 
 /* ---------------------------------------------------------------- */
 /* Report                                                            */

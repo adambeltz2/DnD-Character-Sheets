@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.36.0';
+const APP_VERSION = '1.37.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -533,6 +533,7 @@ function defaultState() {
       className: 'Fighter',
       level: 1,
       race: 'Human',
+      speciesChoice: '',
       subclass: '',
       skillGrants: { species: [], subclass: [], background: [] },
       toolGrants: { species: [], subclass: [], background: [] },
@@ -599,6 +600,7 @@ function defaultState() {
       { id: uid(), name: 'Explorer’s pack', qty: 1, weight: 59 },
     ],
     currency: { cp: 0, sp: 0, ep: 0, gp: 15, pp: 0 },
+    defenses: { resistances: '', immunities: '', vulnerabilities: '', conditions: '', senses: '' },
     features: [
       {
         id: uid(),
@@ -2449,8 +2451,10 @@ function applyIdentityGrants(source, entry, target = state) {
 /** Sets the species or subclass and applies the skills its library entry grants. */
 function chooseIdentity(source, name, entry = homebrewIdentityEntry(source, name)) {
   const value = String(name || '').trim();
-  if (source === 'species') state.meta.race = value;
-  else state.meta.subclass = value;
+  if (source === 'species') {
+    state.meta.race = value;
+    state.meta.speciesChoice = '';
+  } else state.meta.subclass = value;
   applyIdentityGrants(source, entry);
   return entry;
 }
@@ -4319,6 +4323,49 @@ const CLASS_CASTER = {
   Paladin: 'half', Ranger: 'half', Warlock: 'pact',
 };
 
+/* The level SRD 5.1 grants each class its subclass; 2024 grants every class one at 3rd. */
+const SUBCLASS_LEVEL_2014 = {
+  Barbarian: 3, Bard: 3, Cleric: 1, Druid: 2, Fighter: 3, Monk: 3,
+  Paladin: 3, Ranger: 3, Rogue: 3, Sorcerer: 1, Warlock: 1, Wizard: 2,
+};
+
+function subclassLevel(className, ruleset) {
+  if (String(ruleset) === '2024') return 3;
+  const wanted = String(className || '').trim().toLowerCase();
+  const found = Object.keys(SUBCLASS_LEVEL_2014).find((name) => name.toLowerCase() === wanted);
+  return found ? SUBCLASS_LEVEL_2014[found] : 3;
+}
+
+/*
+ * Weapon Mastery (2024). Five classes choose a number of weapons whose mastery
+ * properties they can use; only the barbarian and fighter print further
+ * increases on their class tables.
+ */
+const WEAPON_MASTERY = {
+  Barbarian: [[1, 2], [4, 3], [10, 4]],
+  Fighter: [[1, 3], [4, 4], [10, 5], [16, 6]],
+  Paladin: [[1, 2]],
+  Ranger: [[1, 2]],
+  Rogue: [[1, 2]],
+};
+
+/** How many weapons a class and level master in 2024; 0 in 2014 or for another class. */
+function masteryAllowance(className, level, ruleset) {
+  if (String(ruleset) !== '2024') return 0;
+  const wanted = String(className || '').trim().toLowerCase();
+  const found = Object.keys(WEAPON_MASTERY).find((name) => name.toLowerCase() === wanted);
+  if (!found) return 0;
+  let count = 0;
+  WEAPON_MASTERY[found].forEach(([at, amount]) => {
+    if (num(level) >= at) count = amount;
+  });
+  return count;
+}
+
+function masteredCount(attacks) {
+  return (attacks || []).filter((attack) => attack && attack.mastered === true).length;
+}
+
 function casterTable(className) {
   const wanted = String(className || '').trim().toLowerCase();
   if (!wanted) return null;
@@ -4816,6 +4863,7 @@ function builderDraftSheet() {
     className: 'Fighter',
     level: 1,
     race: '',
+    speciesChoice: '',
     background: '',
     subclass: '',
     skillGrants: emptyGrantMap(),
@@ -4869,6 +4917,11 @@ function originGains(draft) {
   if (draft.ruleset === '2014') {
     const species = srdSpecies(draft.race, '2014');
     const gains = species ? { ...(SPECIES_ASI_2014[species.name] || {}) } : {};
+    // The SRD’s four subraces add one more increase of their own.
+    const subrace = species ? speciesChoice(species.name, draft.speciesChoice, '2014') : null;
+    Object.entries(speciesChoiceAsi(subrace)).forEach(([key, bonus]) => {
+      gains[key] = num(gains[key]) + num(bonus);
+    });
     return { gains, error: '' };
   }
   const background = srdBackground(draft.background, '2024');
@@ -5002,7 +5055,22 @@ function builderSpeciesNote(draft) {
   const entry = srdSpecies(name, draft.ruleset);
   if (!entry) return '';
   const traits = entry.traits.map((trait) => trait.name);
-  return `<p class="ruleset-note builder-species">${esc(speciesStatsLine(entry))}${traits.length ? ` · ${esc(traits.join(', '))}` : ' · no named traits'}</p>`;
+  const choice = speciesChoice(entry.name, draft.speciesChoice, draft.ruleset);
+  return `<p class="ruleset-note builder-species">${esc(speciesStatsLine(entry))}${choice ? ` · ${esc(choice.name)}` : ''}${traits.length ? ` · ${esc(traits.join(', '))}` : ' · no named traits'}</p>`;
+}
+
+/** The subrace, lineage or ancestry picker for the builder's chosen species. */
+function builderSpeciesChoiceField(draft) {
+  const entry = srdSpecies(draft.race, draft.ruleset);
+  const choices = entry ? speciesChoices(entry.name, draft.ruleset) : [];
+  if (!choices.length) return '';
+  const current = String(draft.speciesChoice || '').trim();
+  return `<label class="field"><span class="label">${speciesChoiceLabel(draft.ruleset)}</span>
+    <select data-builder-field="speciesChoice" aria-label="${speciesChoiceLabel(draft.ruleset)}">
+      <option value="" ${current ? '' : 'selected'}>— none —</option>
+      ${choices.map((choice) => `<option value="${esc(choice.name)}" ${choice.name === current ? 'selected' : ''}>${esc(choice.name)}</option>`).join('')}
+    </select>
+  </label>`;
 }
 
 function builderCharacterStep(draft) {
@@ -5018,6 +5086,7 @@ function builderCharacterStep(draft) {
           ${builderRaceOptions(draft)}
         </select>
       </label>
+      ${builderSpeciesChoiceField(draft)}
       <label class="field"><span class="label">Background</span>
         <select data-builder-field="background" aria-label="Background">
           ${builderBackgroundOptions(draft)}
@@ -5268,6 +5337,7 @@ function builderReviewStep(draft) {
       ${row('Class &amp; level', `${esc(draft.className)} ${clamp(num(draft.level, 1), 1, 20)}`)}
       ${row('Subclass', esc(draft.subclass || '—'))}
       ${row('Species', esc(draft.race || '—'))}
+      ${row('Species choice', esc(draft.speciesChoice || '—'))}
       ${row('Speed &amp; senses', speciesEntry ? esc(speciesStatsLine(speciesEntry)) : '—')}
       ${row('Background', esc(draft.background || '—'))}
       ${row('Alignment', esc(draft.alignment || '—'))}
@@ -5585,6 +5655,7 @@ function applyBuilder() {
   sheet.meta.className = draft.className;
   sheet.meta.level = clamp(num(draft.level, 1), 1, 20);
   sheet.meta.race = draft.race;
+  sheet.meta.speciesChoice = String(draft.speciesChoice || '').trim();
   sheet.meta.background = String(draft.background || '').trim();
   sheet.meta.subclass = String(draft.subclass || '').trim();
   // A draft opened before alignment was asked for has no value: leave the
@@ -5704,9 +5775,12 @@ builderOverlay.addEventListener('input', (event) => {
     }
     if (key === 'race') {
       draft.origin = { mode: 'two', first: '', second: '', third: '' };
+      draft.speciesChoice = '';
       if (field.value !== '__other') {
         draft.race = field.value;
         builderApplyIdentityGrants(draft, 'species', homebrewIdentityEntry('species', draft.race));
+        // The species can bring a subrace/lineage picker with it.
+        renderBuilder();
         return;
       }
       const entered = window.prompt('Species', draft.race || '');
@@ -5762,6 +5836,12 @@ builderOverlay.addEventListener('input', (event) => {
       renderBuilder();
       return;
     }
+    if (key === 'speciesChoice') {
+      draft.speciesChoice = field.value;
+      builderFocus = '[data-builder-field="speciesChoice"]';
+      renderBuilder();
+      return;
+    }
     if (key === 'wq' || key === 'gq' || key === 'sq' || key === 'sl') {
       draft[key] = field.value;
       // Only the results list is rebuilt: replacing the field mid-typing would
@@ -5779,6 +5859,7 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'ruleset') {
       draft.ruleset = field.value;
       draft.featureKey = '';
+      draft.speciesChoice = '';
       draft.origin = { mode: 'two', first: '', second: '', third: '' };
       // Background grants differ between printings, so re-read the chosen one.
       builderApplyIdentityGrants(draft, 'background', srdBackground(draft.background, draft.ruleset));
@@ -6044,8 +6125,11 @@ function renderLevelUp() {
   const after = profBonus(to);
   const className = String(state.meta.className || '').trim() || 'your class';
   const subclass = String(state.meta.subclass || '').trim();
+  const shownSubclass = subclass || String(levelDraft.subclassChoice || '').trim();
+  const subclassChoices = srdSubclasses(className, rulesetKey());
+  const offersSubclass = !subclass && to >= subclassLevel(className, rulesetKey()) && subclassChoices.length > 0;
   const hasAsi = features.some((feature) => /ability score improvement/i.test(feature.name));
-  const renamed = subclassRename(className, subclass, rulesetKey());
+  const renamed = subclassRename(className, shownSubclass, rulesetKey());
   const diceNow = num(state.combat.hitDiceTotal);
   const diceNext = hitDiceForLevel(to);
   const slotsNow = slotSummary(state.spellcasting.slots);
@@ -6070,13 +6154,15 @@ function renderLevelUp() {
     abilityMod(state.abilities[castingAbility]), abilityMod(scoresAfter[castingAbility]));
   const spellLevelNow = maxSpellLevel(className, from, rulesetKey());
   const spellLevelNext = maxSpellLevel(className, to, rulesetKey());
+  const masteryNow = masteryAllowance(className, from, rulesetKey());
+  const masteryNext = masteryAllowance(className, to, rulesetKey());
 
   levelOverlay.innerHTML = `
     <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
       <div class="history-head">
         <div>
           <h2 id="levelup-title">Level up</h2>
-          <p class="hint">${esc(className)}${subclass ? ` · ${esc(subclass)}` : ''} ${from} → ${to} · ${esc(RULESETS[rulesetKey()].label)}</p>
+          <p class="hint">${esc(className)}${shownSubclass ? ` · ${esc(shownSubclass)}` : ''} ${from} → ${to} · ${esc(RULESETS[rulesetKey()].label)}</p>
         </div>
         <button type="button" class="icon-btn" data-level-action="close" aria-label="Close level up">×</button>
       </div>
@@ -6089,6 +6175,7 @@ function renderLevelUp() {
           ${allowance && allowance.now !== allowance.next ? `<li><span>${esc(allowance.label)}</span><strong>${allowance.now} → ${allowance.next}</strong></li>` : ''}
           ${allowance && allowance.cantripsNow !== allowance.cantripsNext ? `<li><span>Cantrips</span><strong>${allowance.cantripsNow} → ${allowance.cantripsNext}</strong></li>` : ''}
           ${spellLevelNext !== null && spellLevelNext > num(spellLevelNow) ? `<li><span>Spell level</span><strong>${num(spellLevelNow)} → ${spellLevelNext}</strong></li>` : ''}
+          ${masteryNext > masteryNow ? `<li><span>Weapon mastery</span><strong>${masteryNow} → ${masteryNext}</strong></li>` : ''}
         </ul>
         ${allowance && allowance.changed ? '<p class="hint levelup-spells">Pick the spells that fill the new allowance on the Spellcasting card — this dialog does not choose them.</p>' : ''}
         ${diceNow === from ? '' : `<p class="hint levelup-fix">This sheet had ${diceNow} Hit ${diceNow === 1 ? 'Die' : 'Dice'} at level ${from}; levelling sets the total to your level, ${diceNext}.</p>`}
@@ -6099,11 +6186,20 @@ function renderLevelUp() {
         </label>
         <div>
           <h3>New at level ${to}</h3>
+          ${offersSubclass ? `<div class="levelup-subclass-pick">
+            <label><span class="label">Choose a subclass</span>
+              <select data-level-subclass aria-label="Subclass">
+                <option value="">Choose later</option>
+                ${subclassChoices.map((name) => `<option value="${esc(name)}" ${name === levelDraft.subclassChoice ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+              </select>
+            </label>
+            <p class="hint">This level grants the subclass. Choosing it here adds its features to the list and to the sheet.</p>
+          </div>` : ''}
           ${renamed ? `<p class="hint levelup-subclass"><strong>${esc(renamed.from)}</strong> is the ${esc(RULESETS[renamed.fromRuleset].label)} name for this ${esc(className)} subclass. This sheet uses ${esc(RULESETS[renamed.toRuleset].label)}, where it is <strong>${esc(renamed.to)}</strong> — choose that on the identity card to see its features.</p>` : ''}
           ${features.length
     ? `<ul class="levelup-features">${featureListMarkup(features, 'new')}</ul>`
     : `<p class="hint">${loading ? 'Looking up your class features…' : `The SRD has nothing for ${esc(className)} at level ${to} — add anything else on the sheet.`}</p>`}
-          ${!subclass && !loading && srdSubclasses(className, rulesetKey()).length
+          ${!subclass && !offersSubclass && !loading && subclassChoices.length
     ? '<p class="hint">Subclass features need a subclass chosen on the identity card.</p>' : ''}
           ${hasAsi ? `
           <div class="levelup-asi">
@@ -6158,6 +6254,25 @@ function renderLevelUp() {
     </div>`;
 }
 
+/** Fill the dialog's feature lists for a subclass (or none) from the loaded SRD. */
+function fillLevelFeatures(subclass) {
+  if (!levelDraft) return;
+  const data = srdData();
+  const libraryFeatures = featureLibrary(data ? data.features : []);
+  levelDraft.features = classFeaturesAt(libraryFeatures, state.meta.className, levelDraft.to, subclass);
+  // Anything the sheet already records — by SRD tag or typed name — is not a gap.
+  // Features arriving at the new level count as known so they are never listed twice.
+  const known = [];
+  state.features.forEach((feature) => {
+    if (feature.srd) known.push(feature.srd);
+    if (feature.name) known.push(feature.name);
+  });
+  levelDraft.features.forEach((feature) => known.push(feature.name));
+  levelDraft.missing = missingClassFeatures(libraryFeatures, state.meta.className, levelDraft.from, known, subclass);
+  levelDraft.loading = false;
+  if (!levelOverlay.hidden) renderLevelUp();
+}
+
 function openLevelUp() {
   const from = clamp(num(state.meta.level, 1), 1, 20);
   if (from >= 20) {
@@ -6172,6 +6287,7 @@ function openLevelUp() {
     features: [],
     missing: [],
     asi: { mode: 'none', first: '', second: '' },
+    subclassChoice: String(state.meta.subclass || '').trim(),
     loading: true,
   };
   renderLevelUp();
@@ -6179,21 +6295,7 @@ function openLevelUp() {
   document.body.style.overflow = 'hidden';
 
   loadSrdData().then(() => {
-    const data = srdData();
-    if (!levelDraft) return;
-    const libraryFeatures = featureLibrary(data ? data.features : []);
-    levelDraft.features = classFeaturesAt(libraryFeatures, state.meta.className, levelDraft.to, state.meta.subclass);
-    // Anything the sheet already records — by SRD tag or typed name — is not a gap.
-    // Features arriving at the new level count as known so they are never listed twice.
-    const known = [];
-    state.features.forEach((feature) => {
-      if (feature.srd) known.push(feature.srd);
-      if (feature.name) known.push(feature.name);
-    });
-    levelDraft.features.forEach((feature) => known.push(feature.name));
-    levelDraft.missing = missingClassFeatures(libraryFeatures, state.meta.className, levelDraft.from, known, state.meta.subclass);
-    levelDraft.loading = false;
-    if (!levelOverlay.hidden) renderLevelUp();
+    if (levelDraft) fillLevelFeatures(levelDraft.subclassChoice);
   }).catch(() => {
     if (!levelDraft) return;
     levelDraft.loading = false;
@@ -6363,6 +6465,13 @@ function applyLevelUp() {
 
   pushRestorePoint('Before level up', state);
   lastEditAt = Date.now();
+  // A subclass chosen in this dialog becomes the sheet's before its features
+  // are added, so the class, the subclass and its features move together.
+  const chosenSubclass = String(levelDraft.subclassChoice || '').trim();
+  if (!state.meta.subclass && chosenSubclass) {
+    state.meta.subclass = chosenSubclass;
+    applyIdentityGrants('subclass', homebrewIdentityEntry('subclass', chosenSubclass));
+  }
   // Copy the scores: the ASI below changes them, and the attack sync compares
   // against what the sheet had before this level.
   const previousRolls = { scores: { ...state.abilities }, level: state.meta.level };
@@ -6420,8 +6529,16 @@ levelOverlay.addEventListener('click', (event) => {
 });
 
 levelOverlay.addEventListener('change', (event) => {
+  if (!levelDraft) return;
+  const subclassField = event.target.closest('[data-level-subclass]');
+  if (subclassField) {
+    captureLevelHp();
+    levelDraft.subclassChoice = subclassField.value;
+    fillLevelFeatures(levelDraft.subclassChoice);
+    return;
+  }
   const field = event.target.closest('[data-level-asi]');
-  if (!field || !levelDraft) return;
+  if (!field) return;
   captureLevelHp();
   levelDraft.asi[field.dataset.levelAsi] = field.value;
   renderLevelUp();
@@ -6466,6 +6583,7 @@ function renderIdentity(pb) {
           <label class="field"><span class="label">Species</span>
             ${racePicker(meta)}
           </label>
+          ${speciesChoiceField(meta)}
           <label class="field"><span class="label">Subclass</span>
             ${subclassPicker(meta)}
           </label>
@@ -6718,6 +6836,59 @@ function srdSpecies(name, ruleset) {
   if (!key) return null;
   const table = SRD_SPECIES[ruleset] || SRD_SPECIES['2014'];
   return table.find((entry) => entry.name.toLowerCase() === key) || null;
+}
+
+/**
+ * The subraces (2014) or lineage/ancestry/legacy options (2024) a species
+ * prints. The data is its own file so the SRD text stays out of the app code.
+ */
+function speciesChoices(species, ruleset) {
+  const table = globalThis.SRD_ORIGINS || {};
+  const list = table[String(ruleset) === '2024' ? '2024' : '2014'] || [];
+  const key = String(species || '').trim().toLowerCase();
+  if (!key) return [];
+  return list.filter((entry) => String(entry.species || '').toLowerCase() === key);
+}
+
+/** One species choice by name, or null. */
+function speciesChoice(species, choice, ruleset) {
+  const key = String(choice || '').trim().toLowerCase();
+  if (!key) return null;
+  return speciesChoices(species, ruleset).find((entry) => entry.name.toLowerCase() === key) || null;
+}
+
+/** A 2014 subrace's own ability increase, on top of its species'. */
+function speciesChoiceAsi(entry) {
+  return entry && isObject(entry.asi) ? { ...entry.asi } : {};
+}
+
+function speciesChoiceLabel(ruleset) {
+  return String(ruleset) === '2024' ? 'Lineage or ancestry' : 'Subrace';
+}
+
+/** The identity picker for the species' choice, or nothing when it has none. */
+function speciesChoiceField(meta) {
+  const entry = srdSpecies(meta.race, rulesetKey());
+  const choices = entry ? speciesChoices(entry.name, rulesetKey()) : [];
+  if (!choices.length) return '';
+  const current = String(meta.speciesChoice || '').trim();
+  return `<label class="field"><span class="label">${speciesChoiceLabel(rulesetKey())}</span>
+    <select data-species-choice data-focus-key="meta.speciesChoice" aria-label="${speciesChoiceLabel(rulesetKey())}">
+      <option value="" ${current ? '' : 'selected'}>— none —</option>
+      ${choices.map((choice) => `<option value="${esc(choice.name)}" ${choice.name === current ? 'selected' : ''}>${esc(choice.name)}</option>`).join('')}
+    </select>
+  </label>`;
+}
+
+function pickSpeciesChoice(value) {
+  state.meta.speciesChoice = String(value || '').trim();
+  commit();
+}
+
+/** The choice on the sheet, if it belongs to the species and edition shown. */
+function sheetSpeciesChoice() {
+  const entry = sheetSpecies();
+  return entry ? speciesChoice(entry.name, state.meta.speciesChoice, rulesetKey()) : null;
 }
 
 /** The walking speed a species gives, or 0 when the sheet has no SRD entry. */
@@ -6999,20 +7170,30 @@ function sheetSpecies() {
 function speciesNote() {
   const entry = sheetSpecies();
   if (!entry) return '';
+  const choice = sheetSpeciesChoice();
   const traits = entry.traits.map((trait) => trait.name);
-  return `<p class="ruleset-note identity-species"><strong>${esc(entry.name)}</strong> — ${esc(speciesStatsLine(entry))}${traits.length ? ` · ${esc(traits.join(', '))}` : ' · no named traits — ability scores and languages only'}</p>`;
+  const stats = choice && choice.darkvision
+    ? speciesStatsLine({ ...entry, darkvision: choice.darkvision })
+    : speciesStatsLine(entry);
+  return `<p class="ruleset-note identity-species"><strong>${esc(entry.name)}</strong>${choice ? ` · ${esc(choice.name)}` : ''} — ${esc(stats)}${traits.length ? ` · ${esc(traits.join(', '))}` : ' · no named traits — ability scores and languages only'}</p>`;
 }
 
 /** The chosen SRD species' traits, read from the bundled table and never edited. */
 function renderSpeciesTraits() {
   const entry = sheetSpecies();
   if (!entry) return '';
+  const choice = sheetSpeciesChoice();
+  const stats = choice && choice.darkvision
+    ? speciesStatsLine({ ...entry, darkvision: choice.darkvision })
+    : speciesStatsLine(entry);
+  const traitList = (traits) => `<ul>${traits.map((trait) => `<li><strong>${esc(trait.name)}${trait.level && trait.level > 1 ? ` <span class="species-trait-level">L${trait.level}</span>` : ''}.</strong> ${esc(trait.text)}</li>`).join('')}</ul>`;
   return `
     <div class="species-traits" aria-label="${esc(entry.name)} traits">
-      <p class="species-traits-head"><strong>${esc(entry.name)}</strong> <span>${esc(speciesStatsLine(entry))}</span></p>
+      <p class="species-traits-head"><strong>${esc(entry.name)}</strong> <span>${esc(stats)}</span></p>
       ${entry.traits.length
-    ? `<ul>${entry.traits.map((trait) => `<li><strong>${esc(trait.name)}.</strong> ${esc(trait.text)}</li>`).join('')}</ul>`
+    ? traitList(entry.traits)
     : '<p class="species-traits-none">No named traits in the SRD — the species grants ability scores and languages only.</p>'}
+      ${choice ? `<p class="species-traits-head species-choice-head"><strong>${esc(choice.name)}</strong>${choice.desc ? ` <span>${esc(choice.desc)}</span>` : ''}</p>${choice.traits && choice.traits.length ? traitList(choice.traits) : ''}` : ''}
     </div>`;
 }
 
@@ -7485,6 +7666,44 @@ function renderArmorClass(combat) {
     </div>`;
 }
 
+/** The free-text resistances, immunities and senses a sheet needs at the table. */
+function renderDefenses() {
+  const defenses = isObject(state.defenses) ? state.defenses : {};
+  const hint = speciesDefenseHint();
+  const field = (key, label, placeholder) => `<label class="field"><span class="label">${label}</span>
+    <input type="text" data-path="defenses.${key}" data-focus-key="defenses.${key}" value="${esc(defenses[key])}"
+      placeholder="${placeholder}" aria-label="${label}">
+  </label>`;
+  return `
+      <div class="defenses">
+        <div class="defenses-head">
+          <span class="label">Defenses &amp; senses</span>
+          <span class="hint">What the character resists, ignores or sees</span>
+        </div>
+        <div class="defenses-grid">
+          ${field('resistances', 'Resistances', 'Fire, poison')}
+          ${field('immunities', 'Immunities', 'Charmed')}
+          ${field('vulnerabilities', 'Vulnerabilities', 'Radiant')}
+          ${field('conditions', 'Condition immunities', 'Frightened')}
+          ${field('senses', 'Senses', 'Darkvision 60 ft, blindsight 10 ft')}
+        </div>
+        ${hint ? `<p class="hint defenses-hint">${esc(hint)}</p>` : ''}
+      </div>`;
+}
+
+/** A reminder of the resistance the SRD species or its choice grants — never auto-filled. */
+function speciesDefenseHint() {
+  const entry = sheetSpecies();
+  if (!entry) return '';
+  const choice = sheetSpeciesChoice();
+  const hints = [];
+  if (choice && choice.damage) hints.push(`${choice.damage.charAt(0).toUpperCase()}${choice.damage.slice(1)} resistance (${choice.name})`);
+  else if (entry.name === 'Tiefling') hints.push('Resistance by Fiendish Legacy');
+  if (entry.name === 'Dwarf') hints.push('Poison resistance (Dwarven Resilience)');
+  if (entry.name === 'Dragonborn' && !(choice && choice.damage)) hints.push('Damage resistance by Draconic Ancestry');
+  return hints.length ? `From ${entry.name}${choice ? ` · ${choice.name}` : ''}: ${hints.join(' · ')}` : '';
+}
+
 function renderCombat(pb) {
   const combat = state.combat;
   const cur = num(combat.curHp);
@@ -7563,6 +7782,8 @@ function renderCombat(pb) {
         <span class="exhaustion-effect">${esc(exhaustionText())}</span>
       </div>
 
+      ${renderDefenses()}
+
       ${renderConcentration(combat)}
 
       <div class="condition-block">
@@ -7639,18 +7860,22 @@ function renderCombat(pb) {
 function renderAttacks() {
   const weapons = sheetWeapons();
   const drift = state.attacks.map((attack) => attackDrift(attack, state.abilities, state.meta.level, weapons));
+  const mastery = masteryAllowance(state.meta.className, state.meta.level, rulesetKey());
+  const mastered = masteredCount(state.attacks);
   return `
     <section class="card attacks-card" data-multi="${state.attacks.some((attack) => attackCount(attack) > 1)}" aria-label="Attacks">
       <div class="card-head">
         <h2>Attacks</h2>
         <div class="head-actions">
+          ${mastery ? `<span class="hint${mastered > mastery ? ' inv-over' : ''}">Mastery ${mastered} / ${mastery}</span>` : ''}
           <button type="button" class="mini-btn" data-action="open-srd" data-tab="weapons" title="Add a weapon from the SRD">SRD</button>
           <button type="button" class="btn small" data-action="add-row" data-list="attacks">+ Add attack</button>
         </div>
       </div>
       ${state.attacks.length ? state.attacks.map((attack, index) => {
         const weapon = weaponForAttack(attack, weapons);
-        const properties = weapon ? weaponPropertyLine(weapon) : '';
+        const properties = [weapon ? weaponPropertyLine(weapon) : '', attack.mastered && mastery ? 'mastered' : '']
+          .filter(Boolean).join(' · ');
         return `
         <div class="attack-entry">
         <div class="attack-row${attack.srd ? ' is-srd' : ''}">
@@ -7681,6 +7906,8 @@ function renderAttacks() {
           <input type="text" class="damage-input" data-list="attacks" data-id="${attack.id}" data-field="damage"
             data-focus-key="attack-${attack.id}-damage" value="${esc(attack.damage)}" placeholder="1d8+2 slashing" aria-label="Damage">
           <div class="row-actions">
+            ${mastery ? `<button type="button" class="mini-btn${attack.mastered ? ' on' : ''}" data-action="toggle-mastery" data-id="${attack.id}"
+              title="Weapon Mastery — this weapon's mastery property is one you can use" aria-pressed="${attack.mastered === true}">mastery</button>` : ''}
             ${drift[index] ? `<button type="button" class="mini-btn attack-sync" data-action="sync-attack" data-id="${attack.id}"
               title="Your scores give ${esc(drift[index].bonus)} to hit and ${esc(drift[index].damage)} damage — click to use them">sync ${esc(drift[index].bonus)}</button>` : ''}
             <button type="button" class="mini-btn" data-action="roll-attack" data-id="${attack.id}"
@@ -8118,6 +8345,10 @@ app.addEventListener('change', (event) => {
     pickRace(target.value);
     return;
   }
+  if (target.dataset && target.dataset.speciesChoice !== undefined) {
+    pickSpeciesChoice(target.value);
+    return;
+  }
   if (target.dataset && target.dataset.backgroundPicker !== undefined) {
     pickBackground(target.value);
     return;
@@ -8253,6 +8484,14 @@ app.addEventListener('click', (event) => {
       state.spellcasting.pact.used = 0;
       commit();
       break;
+    case 'toggle-mastery': {
+      const attack = state.attacks.find((item) => item.id === id);
+      if (attack) {
+        attack.mastered = attack.mastered !== true;
+        commit();
+      }
+      break;
+    }
     case 'apply-asi':
       openAsiDialog('Ability Score Improvement');
       break;
