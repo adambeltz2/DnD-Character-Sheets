@@ -11,12 +11,14 @@ const BACKUP_DAYS = 14;
 let backupDismissed = false;
 let externalChange = false;
 let saveFailed = false;
+/* A save was refused because another tab wrote the sheet first. */
+let saveBlocked = false;
 const HISTORY_KEY = 'solo-dnd-sheet-history-v1';
 const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.40.1';
+const APP_VERSION = '1.41.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -979,6 +981,36 @@ const app = document.getElementById('app');
 
 let state = loadState();
 
+function sheetRaw() {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * The sheet text this tab last read or wrote. Anything else in storage means
+ * another tab has written since, so this tab's copy is behind.
+ */
+let seenSheetRaw = sheetRaw();
+
+/**
+ * Whether another tab has written the sheet since this tab last read or wrote
+ * it. Saving over that would discard work this tab never saw, so the save is
+ * refused until the reader chooses which version to keep.
+ */
+function sheetWriteConflict() {
+  const raw = sheetRaw();
+  if (raw === null) return false;
+  return raw !== seenSheetRaw;
+}
+
+/** This tab's version wins: its next save may overwrite what is stored. */
+function claimSheet() {
+  seenSheetRaw = sheetRaw();
+}
+
 /**
  * Whether this browser holds a character. A first visit has no save, so it
  * opens on the start screen instead of on a character nobody created.
@@ -1013,8 +1045,9 @@ function adoptSavedCharacter() {
   }
   state = normalize(mergeDefaults(defaultState(), saved));
   hasCharacter = true;
-  // The other tab has been writing here, so take its restore points as well.
+  // The other tab has been writing here, so take its sheet and restore points.
   restorePoints = readRestorePoints();
+  claimSheet();
   return true;
 }
 
@@ -1068,18 +1101,55 @@ function setSaveBadge(text, saving) {
   badge.classList.toggle('is-saving', Boolean(saving));
 }
 
-function saveNow() {
+/**
+ * Writes the sheet, unless another tab has written it since this tab last read
+ * or wrote it: then this save would silently discard that tab's work.
+ * Returns 'saved', 'blocked' or 'failed'.
+ */
+function storeSheet() {
+  if (sheetWriteConflict()) return 'blocked';
   try {
     checkpointBeforeWrite();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    saveFailed = false;
-    setSaveBadge('Saved', false);
+    const raw = JSON.stringify(state);
+    localStorage.setItem(STORAGE_KEY, raw);
+    seenSheetRaw = raw;
+    return 'saved';
   } catch (error) {
     console.warn('Could not save sheet:', error);
+    return 'failed';
+  }
+}
+
+/**
+ * A save this tab cannot make without overwriting the other tab. The banner's
+ * "Load other version" and "Keep this tab" are how the two copies are settled.
+ */
+function refuseSheetSave() {
+  const first = !saveBlocked;
+  saveBlocked = true;
+  externalChange = true;
+  setSaveBadge('Not saved', false);
+  render();
+  if (first) {
+    toast('Not saved: another tab wrote this sheet', 'Load the other version below, or keep this tab and save over it.');
+  }
+}
+
+function saveNow() {
+  const result = storeSheet();
+  if (result === 'blocked') {
+    refuseSheetSave();
+    return;
+  }
+  saveBlocked = false;
+  if (result === 'failed') {
     saveFailed = true;
     setSaveBadge('Save failed', false);
     toast('Could not save', 'Browser storage is full. Export JSON before closing this tab.');
+    return;
   }
+  saveFailed = false;
+  setSaveBadge('Saved', false);
 }
 
 function scheduleSave() {
@@ -1121,19 +1191,38 @@ function readRestorePoints() {
   }
 }
 
-function writeRestorePoints(list) {
-  const trimmed = list.slice(0, HISTORY_LIMIT);
+/**
+ * Newest first, with the ids this tab already holds winning out and the ids a
+ * restore consumed dropped. Two tabs writing history at once each keep the
+ * other's points instead of replacing the list with the copy they read.
+ */
+function mergeRestorePoints(mine, theirs, removed = []) {
+  const held = new Set(mine.map((entry) => entry.id));
+  const gone = new Set(removed);
+  const merged = [...mine];
+  for (const entry of theirs) {
+    if (held.has(entry.id) || gone.has(entry.id)) continue;
+    merged.push(entry);
+  }
+  return merged.sort((a, b) => b.at - a.at);
+}
+
+function persistRestorePoints(list) {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
-    restorePoints = trimmed;
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+    restorePoints = list;
   } catch (error) {
     // Over quota: drop the oldest restore point and try again.
-    if (trimmed.length > 1) {
-      writeRestorePoints(trimmed.slice(0, -1));
+    if (list.length > 1) {
+      persistRestorePoints(list.slice(0, -1));
       return;
     }
     console.warn('Could not save history:', error);
   }
+}
+
+function writeRestorePoints(list, removed = []) {
+  persistRestorePoints(mergeRestorePoints(list, readRestorePoints(), removed).slice(0, HISTORY_LIMIT));
 }
 
 function pushRestorePoint(reason, sheet) {
@@ -1152,7 +1241,14 @@ function checkpointBeforeWrite() {
   lastEditAt = now;
   if (!startsNewBurst && !due) return;
   lastCheckpointAt = now;
+  snapshotSheetRaw('Autosave');
+}
 
+/**
+ * Keeps the sheet currently in storage under History, once, so a version this
+ * tab is about to overwrite can be walked back to.
+ */
+function snapshotSheetRaw(reason) {
   let raw;
   try {
     raw = localStorage.getItem(STORAGE_KEY);
@@ -1163,7 +1259,7 @@ function checkpointBeforeWrite() {
   if (restorePoints[0] && JSON.stringify(restorePoints[0].sheet) === raw) return;
 
   try {
-    pushRestorePoint('Autosave', JSON.parse(raw));
+    pushRestorePoint(reason, JSON.parse(raw));
   } catch (error) {
     console.warn('Could not create a restore point:', error);
   }
@@ -1237,11 +1333,12 @@ function restoreHistory(id) {
   const entry = restorePoints.find((item) => item.id === id);
   if (!entry) return;
 
-  // Keep the sheet being replaced, so a restore is itself reversible.
+  // Keep the sheet being replaced, so a restore is itself reversible, and make
+  // sure the merged list does not bring the restored point back.
   writeRestorePoints([
     { id: uid(), at: Date.now(), reason: 'Before restore', sheet: clone(state) },
     ...restorePoints.filter((item) => item.id !== id),
-  ]);
+  ], [id]);
 
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -3903,7 +4000,7 @@ function renderSafetyBanner() {
       <div class="safety-banner" role="status">
         <div>
           <strong>This sheet changed in another tab.</strong>
-          <span class="hint">This tab is out of date. Load the other version, or keep editing here and this tab's next save wins.</span>
+          <span class="hint">Saving is paused so neither version is lost. Load the other version, or keep this tab and save over it.</span>
         </div>
         <div class="safety-actions">
           <button type="button" class="btn small" data-action="safety-load">Load other version</button>
@@ -9079,8 +9176,16 @@ app.addEventListener('click', (event) => {
       exportSheet();
       break;
     case 'safety-dismiss':
-      if (externalChange) externalChange = false;
-      else backupDismissed = true;
+      if (externalChange) {
+        // This tab wins. Keep the version it is about to overwrite under
+        // History, then let its pending save go through.
+        externalChange = false;
+        snapshotSheetRaw('Before keeping this tab');
+        claimSheet();
+        if (saveBlocked) saveNow();
+      } else {
+        backupDismissed = true;
+      }
       render();
       break;
     case 'safety-load': {
@@ -9089,6 +9194,7 @@ app.addEventListener('click', (event) => {
       lastEditAt = Date.now();
       state = next;
       externalChange = false;
+      claimSheet();
       commit();
       toast('Other version loaded', 'This tab now matches the other tab. The old version is under History.');
       break;
@@ -9132,6 +9238,7 @@ window.addEventListener('storage', (event) => {
   if (startPrompt && otherTabSheet) {
     state = loadState();
     restorePoints = readRestorePoints();
+    claimSheet();
     render();
     return;
   }
@@ -9140,7 +9247,7 @@ window.addEventListener('storage', (event) => {
 });
 
 window.addEventListener('beforeunload', (event) => {
-  if (!saveTimer && !saveFailed) return;
+  if (!saveTimer && !saveFailed && !saveBlocked) return;
   event.preventDefault();
   event.returnValue = '';
 });

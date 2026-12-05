@@ -85,7 +85,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
-  'STORAGE_KEY', 'HISTORY_KEY'];
+  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -116,6 +116,9 @@ const functions = [
   'conditionDisadvantage', 'conditionAdvantage', 'conditionAutoFail',
   'emptySlots', 'defaultState', 'blankState', 'mergeDefaults',
   'hasSavedSheet', 'readRestorePoints', 'adoptSavedCharacter',
+  'sheetRaw', 'sheetWriteConflict', 'claimSheet', 'storeSheet', 'saveNow',
+  'mergeRestorePoints', 'writeRestorePoints', 'persistRestorePoints',
+  'pushRestorePoint', 'checkpointBeforeWrite', 'snapshotSheetRaw',
 ];
 
 const code = [
@@ -123,7 +126,14 @@ const code = [
   originsSource,
   itemsSource,
   ...constants.map((name) => declaration(`const ${name} =`)),
+  declaration('const clone ='),
   ...functions.map((name) => functionDeclaration(name)),
+  // The tab's own bookkeeping: what it last saw, and its checkpoint clock.
+  'let seenSheetRaw = null;',
+  'let lastEditAt = 0;',
+  'let lastCheckpointAt = 0;',
+  'let saveFailed = false;',
+  'let saveBlocked = false;',
   // A minimal stand-in for the browser's store, so adoption can be tested.
   'global.localStorage = {',
   '  data: {},',
@@ -167,8 +177,15 @@ const code = [
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
   '  emptySlots, defaultState, blankState, mergeDefaults,',
-  '  STORAGE_KEY, HISTORY_KEY, hasSavedSheet, readRestorePoints, adoptSavedCharacter,',
+  '  STORAGE_KEY, HISTORY_KEY, HISTORY_LIMIT, CHECKPOINT_IDLE, CHECKPOINT_INTERVAL,',
+  '  hasSavedSheet, readRestorePoints, adoptSavedCharacter,',
+  '  sheetRaw, sheetWriteConflict, claimSheet, storeSheet, saveNow,',
+  '  mergeRestorePoints, writeRestorePoints, persistRestorePoints, pushRestorePoint, checkpointBeforeWrite, snapshotSheetRaw,',
   '  getState: () => state,',
+  '  getRestorePoints: () => restorePoints,',
+  '  setRestorePoints: (list) => { restorePoints = list; },',
+  '  getSeenSheetRaw: () => seenSheetRaw,',
+  '  setSeenSheetRaw: (raw) => { seenSheetRaw = raw; },',
   '  setHasCharacter: (next) => { hasCharacter = next; },',
   '  getHasCharacter: () => hasCharacter,',
   '  setState: (next) => { state = next; },',
@@ -2216,6 +2233,91 @@ eq('a cleared browser has nothing to adopt', api.adoptSavedCharacter(), false);
 eq('and no character to protect', api.getHasCharacter(), false);
 
 /* ---------------------------------------------------------------- */
+/* Save history survives a write from another tab                     */
+/* ---------------------------------------------------------------- */
+
+const point = (id, at, name) => ({ id, at, reason: 'Test', sheet: { meta: { name } } });
+
+localStorage.data = {};
+api.setRestorePoints([]);
+api.writeRestorePoints([point('mine-1', 2000, 'Mine')]);
+eq('a restore point is written', api.readRestorePoints().length, 1);
+eq('and this tab now holds it', api.getRestorePoints().length, 1);
+
+// The other tab appends its own point to the list it read.
+localStorage.setItem(api.HISTORY_KEY, JSON.stringify([
+  point('theirs-1', 3000, 'Theirs'),
+  ...api.readRestorePoints(),
+]));
+api.writeRestorePoints([point('mine-2', 4000, 'Mine again')]);
+eq('a write keeps the other tab\'s restore points',
+  api.readRestorePoints().map((entry) => entry.id).join(','), 'mine-2,theirs-1,mine-1');
+eq('the newest point leads the list', api.readRestorePoints()[0].id, 'mine-2');
+eq('and this tab holds the merged list', api.getRestorePoints().length, 3);
+
+// A point both tabs already hold is written once.
+api.writeRestorePoints([point('theirs-1', 3000, 'Theirs'), point('mine-3', 5000, 'Newest')]);
+eq('a point both tabs hold appears once',
+  api.readRestorePoints().filter((entry) => entry.id === 'theirs-1').length, 1);
+eq('and the newest still leads', api.readRestorePoints()[0].id, 'mine-3');
+
+// A restore that consumes a point keeps it gone even though storage still had it.
+api.writeRestorePoints([point('mine-4', 6000, 'After restore')], ['mine-3']);
+eq('a restored point leaves history',
+  api.readRestorePoints().some((entry) => entry.id === 'mine-3'), false);
+eq('the other points are kept',
+  api.readRestorePoints().some((entry) => entry.id === 'theirs-1'), true);
+
+// Twenty is still the cap once the lists are merged.
+localStorage.data = {};
+api.setRestorePoints([]);
+localStorage.setItem(api.HISTORY_KEY, JSON.stringify(
+  Array.from({ length: 24 }, (_, index) => point(`old-${index}`, 1000 - index, `Old ${index}`)),
+));
+api.writeRestorePoints([point('fresh', 9999, 'Fresh')]);
+eq('a merged history is still capped', api.readRestorePoints().length, api.HISTORY_LIMIT);
+eq('and keeps the point this tab just made', api.readRestorePoints()[0].id, 'fresh');
+
+/* ---------------------------------------------------------------- */
+/* A save another tab got to first is refused                        */
+/* ---------------------------------------------------------------- */
+
+localStorage.data = {};
+const tabA = JSON.stringify({ meta: { name: 'Tab A', level: 1 } });
+localStorage.setItem(api.STORAGE_KEY, tabA);
+api.setSeenSheetRaw(tabA);
+api.setState({ meta: { name: 'Tab A', level: 1 } });
+eq('a tab that just read the sheet has no conflict', api.sheetWriteConflict(), false);
+eq('so its save writes', api.storeSheet(), 'saved');
+eq('and is the stored sheet', JSON.parse(localStorage.getItem(api.STORAGE_KEY)).meta.name, 'Tab A');
+eq('a save this tab made is not a conflict', api.sheetWriteConflict(), false);
+
+// Another tab saves after this one last read.
+const tabAAgain = JSON.stringify({ meta: { name: 'Tab A again', level: 3 } });
+localStorage.setItem(api.STORAGE_KEY, tabAAgain);
+api.setState({ meta: { name: 'Tab B', level: 4 } });
+eq('a write from another tab is a conflict', api.sheetWriteConflict(), true);
+eq('this tab\'s save is refused', api.storeSheet(), 'blocked');
+eq('and the other tab\'s sheet is left alone', localStorage.getItem(api.STORAGE_KEY), tabAAgain);
+eq('this tab still holds its own sheet in memory', api.getState().meta.name, 'Tab B');
+eq('and nothing was stamped as seen', api.sheetWriteConflict(), true);
+
+// "Keep this tab" settles it and the save goes through.
+api.claimSheet();
+eq('keeping this tab clears the conflict', api.sheetWriteConflict(), false);
+eq('and its save writes', api.storeSheet(), 'saved');
+eq('over the other tab\'s version', JSON.parse(localStorage.getItem(api.STORAGE_KEY)).meta.name, 'Tab B');
+eq('a refused save never claims the other version as seen',
+  api.getSeenSheetRaw(), localStorage.getItem(api.STORAGE_KEY));
+
+// "Load other version" claims the sheet it just adopted.
+api.setSeenSheetRaw(tabAAgain);
+localStorage.setItem(api.STORAGE_KEY, tabAAgain);
+eq('reading the other version settles the conflict', api.sheetWriteConflict(), false);
+eq('and the save path asks the guard first', /sheetWriteConflict\(\)/.test(api.storeSheet.toString()), true);
+eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()), true);
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -2244,5 +2346,7 @@ console.log('  weapon properties, spell stat lines, and spending a consumable on
   console.log('  class resources: Rage, Ki/Focus, Channel Divinity, Wild Shape, Second Wind, Action Surge, Indomitable,');
   console.log('  Bardic Inspiration, Sorcery points, Arcane Recovery and Stroke of Luck at every level of both SRDs');
   console.log('  level up: ASI +2/+1 choices, cap at 20, and the prepared/known preview across a level');
+console.log('  restore points merge across tabs by id, newest first, capped at 20, and a consumed point stays gone');
+console.log('  a sheet save is refused when another tab wrote first, and claimed only by Keep this tab or Load other version');
 console.log('  spells known and prepared: all eight casters at 1st, 5th, 10th, 15th and 20th of both SRDs, with');
   console.log('  the 2014 ability-modifier formulas, cantrip allowances and how a spell list is counted');
