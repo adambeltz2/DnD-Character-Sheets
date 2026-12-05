@@ -1551,6 +1551,8 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .identity-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 
 .levelup-panel { width: min(620px, 100%); }
+.asi-overlay { z-index: 70; }
+.asi-panel { width: min(460px, 100%); }
 
 .levelup-body { display: grid; gap: 14px; padding-top: 14px; }
 
@@ -1678,6 +1680,28 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   letter-spacing: 0.1em;
   color: var(--muted);
 }
+
+.builder-origin {
+  margin-top: 14px;
+  padding: 10px 11px;
+  background: rgba(0, 0, 0, 0.025);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+.builder-origin h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold-soft);
+}
+.builder-origin .hint { margin: 6px 0 0; }
+.builder-origin-picks { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; }
+.builder-origin-picks label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.builder-origin-picks select { min-width: 132px; }
+.builder-origin-line { margin: 8px 0 0; font-size: 13px; color: var(--gold); }
+.builder-origin-error { color: #000000; font-weight: 600; }
 
 .build-steps { display: flex; align-items: center; gap: 6px; }
 

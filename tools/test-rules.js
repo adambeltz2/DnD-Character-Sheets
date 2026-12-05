@@ -79,11 +79,12 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
-  'SRD_SUBCLASSES'];
+  'SRD_SUBCLASSES', 'SPECIES_ASI_2014'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
-  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'abilityLabel', 'asiGains', 'asiOverCap', 'asiSummary',
+  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'abilityLabel', 'asiGains', 'asiOverCap', 'asiSummary', 'isAsiFeature',
+  'originGains', 'builderScores',
   'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'srdSubclasses', 'subclassRename',
@@ -92,7 +93,7 @@ const functions = [
   'featureUsesShort', 'shortRest',
   'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
-  'spellAllowanceChange',
+  'spellAllowanceChange', 'maxSpellLevel', 'spellLevelWarning', 'pactSlotLevel',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
@@ -118,7 +119,8 @@ const code = [
   '  SRD_BACKGROUNDS, SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
-    'hitDieFaces, hitDieAverage, levelUpHp, abilityLabel, asiGains, asiOverCap, asiSummary,',
+    'hitDieFaces, hitDieAverage, levelUpHp, abilityLabel, asiGains, asiOverCap, asiSummary, isAsiFeature,',
+  '  originGains, builderScores, SPECIES_ASI_2014,',
   '  featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
@@ -126,6 +128,7 @@ const code = [
   '  featureUsesShort, shortRest,',
   '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
   '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, spellAllowanceChange,',
+  '  maxSpellLevel, spellLevelWarning, pactSlotLevel,',
   '  SPELL_CANTRIPS, SPELL_LIMITS,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
@@ -2000,6 +2003,51 @@ eq('a 2014 paladin’s 2nd level previews its first spells', allowance('Paladin'
 eq('a non-caster has no allowance preview', allowance('Fighter', 3, 4, '2014'), null);
 eq('a level that changes nothing is not marked changed', allowance('Cleric', 7, 7, '2014', 3, 3).changed, false);
 eq('a level that adds a spell is marked changed', allowance('Cleric', 7, 8, '2014', 3, 3).changed, true);
+
+/* ---------------------------------------------------------------- */
+/* Origin ability increases and spell-level legality                 */
+/* ---------------------------------------------------------------- */
+
+const origin = (ruleset, race, background, choice = {}) => api.originGains({ ruleset, race, background, origin: choice });
+eq('a 2014 dwarf raises Constitution by 2', origin('2014', 'Dwarf').gains.con, 2);
+eq('a 2014 human raises every score by 1', JSON.stringify(origin('2014', 'Human').gains), '{"str":1,"dex":1,"con":1,"int":1,"wis":1,"cha":1}');
+eq('a 2014 tiefling raises CHA by 2 and INT by 1', JSON.stringify(origin('2014', 'Tiefling').gains), '{"cha":2,"int":1}');
+eq('a 2014 half-orc raises STR by 2 and CON by 1', JSON.stringify(origin('2014', 'Half-Orc').gains), '{"str":2,"con":1}');
+eq('a 2014 unknown species adds nothing', Object.keys(origin('2014', 'Gunslinger').gains).length, 0);
+eq('a 2014 species has no origin error', origin('2014', 'Dwarf').error, '');
+eq('a 2024 background raises two chosen scores', JSON.stringify(origin('2024', '', 'Acolyte', { mode: 'two', first: 'wis', second: 'con' }).gains), '{"wis":2,"con":1}');
+eq('a 2024 background can split three +1s', JSON.stringify(origin('2024', '', 'Acolyte', { mode: 'three', first: 'wis', second: 'con', third: 'cha' }).gains), '{"wis":1,"con":1,"cha":1}');
+eq('a 2024 background needs its second choice', Boolean(origin('2024', '', 'Acolyte', { mode: 'two', first: 'wis' }).error), true);
+eq('a 2024 background needs three choices for +1/+1/+1', Boolean(origin('2024', '', 'Acolyte', { mode: 'three', first: 'wis', second: 'con' }).error), true);
+eq('a 2024 background cannot raise one score twice', Boolean(origin('2024', '', 'Acolyte', { mode: 'two', first: 'wis', second: 'wis' }).error), true);
+eq('an unknown 2024 background adds nothing without an error', origin('2024', '', 'Haunted One').error, '');
+eq('a 2024 background with no choice adds nothing', Object.keys(origin('2024', '', 'Acolyte').gains).length, 0);
+
+const draftScores = (ruleset, race, background, scores, choice) => api.builderScores({ ruleset, race, background, origin: choice, abilities: { scores } });
+eq('builder scores add the species increase to the point-buy base', draftScores('2014', 'Dwarf', '', { str: 10, dex: 10, con: 14, int: 10, wis: 10, cha: 10 }).con, 16);
+eq('builder scores add a 2024 background increase', draftScores('2024', '', 'Acolyte', { str: 10, dex: 10, con: 10, int: 10, wis: 15, cha: 10 }, { mode: 'two', first: 'wis', second: 'con' }).wis, 17);
+eq('builder scores leave an untouched ability alone', draftScores('2014', 'Elf', '', { str: 10, dex: 12, con: 10, int: 10, wis: 10, cha: 10 }).str, 10);
+
+eq('a 1st-level wizard can cast 1st-level spells', api.maxSpellLevel('Wizard', 1, '2014'), 1);
+eq('a 3rd-level wizard can cast 2nd-level spells', api.maxSpellLevel('Wizard', 3, '2014'), 2);
+eq('a 5th-level wizard can cast 3rd-level spells', api.maxSpellLevel('Wizard', 5, '2014'), 3);
+eq('a 20th-level wizard can cast 9th-level spells', api.maxSpellLevel('Wizard', 20, '2014'), 9);
+eq('a 2014 paladin has no spell level at 1st', api.maxSpellLevel('Paladin', 1, '2014'), 0);
+eq('a 2014 paladin opens at 2nd', api.maxSpellLevel('Paladin', 2, '2014'), 1);
+eq('a 2024 paladin casts at 1st', api.maxSpellLevel('Paladin', 1, '2024'), 1);
+eq('a warlock’s pact slots are 1st at 1st', api.maxSpellLevel('Warlock', 1, '2024'), 1);
+eq('a warlock’s pact slots are 2nd at 3rd', api.maxSpellLevel('Warlock', 3, '2024'), 2);
+eq('a warlock’s pact slots stop at 5th', api.maxSpellLevel('Warlock', 20, '2024'), 5);
+eq('a fighter has no SRD spell level to police', api.maxSpellLevel('Fighter', 5, '2024'), null);
+eq('a 3rd-level wizard is warned about a 3rd-level spell', api.spellLevelWarning('Wizard', 3, '2014', 3), 'A level 3 Wizard has no spell slots above level 2.');
+eq('a 5th-level wizard is not warned about a 2nd-level spell', api.spellLevelWarning('Wizard', 5, '2014', 2), '');
+eq('a 2014 paladin is warned about any spell at 1st', api.spellLevelWarning('Paladin', 1, '2014', 1), 'A level 1 Paladin has no spell slots yet.');
+eq('a fighter’s spell list is left alone', api.spellLevelWarning('Fighter', 5, '2024', 5), '');
+eq('pact slots follow the warlock table', [1, 3, 5, 7, 9, 20].map((level) => api.pactSlotLevel(level)).join(','), '1,2,3,4,5,5');
+eq('the ASI class feature is recognised', api.isAsiFeature({ name: 'Ability Score Improvement' }), true);
+eq('the ASI feat is recognised', api.isAsiFeature({ name: 'Ability Score Improvement' }), true);
+eq('another feat is not an ASI', api.isAsiFeature({ name: 'Grappler' }), false);
+eq('a missing feature is not an ASI', api.isAsiFeature(null), false);
 
 /* ---------------------------------------------------------------- */
 /* Report                                                            */

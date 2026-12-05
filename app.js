@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.35.0';
+const APP_VERSION = '1.36.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1465,6 +1465,10 @@ function addFromSrd(mode, item) {
     skills.length ? `${skills.join(', ')} marked proficient.` : ''].filter(Boolean).join(' '));
     return;
   }
+  if (mode === 'spell') {
+    const warning = spellLevelWarning(state.meta.className, state.meta.level, rulesetKey(), item.level);
+    if (warning && !window.confirm(`${item.name}: ${warning}\n\nAdd it anyway?`)) return;
+  }
   const row = srdCopyRow(mode, item);
   if (!row) return;
   if (mode === 'spell') state.spellcasting.spells.push(row);
@@ -1473,6 +1477,9 @@ function addFromSrd(mode, item) {
   else if (mode === 'feature' || mode === 'feat') state.features.push(row);
   commit();
   toast(`${item.name} added`, 'It is a copy — edit it on the sheet and your homebrew wins.');
+  // The feat's whole benefit is the score increase, so take it now; the row is
+  // also left with an Apply button for a reader who closes this dialog.
+  if (mode === 'feat' && isAsiFeature(item)) openAsiDialog(item.name);
 }
 
 srdOverlay.addEventListener('input', (event) => {
@@ -1521,7 +1528,8 @@ srdOverlay.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  if (!builderOverlay.hidden) closeBuilder();
+  if (!asiOverlay.hidden) closeAsiDialog();
+  else if (!builderOverlay.hidden) closeBuilder();
   else if (!buildOverlay.hidden) closeBuild();
   else if (!levelOverlay.hidden) closeLevelUp();
   else if (!homebrewOverlay.hidden) closeHomebrew();
@@ -4420,6 +4428,42 @@ function spellLimit(className, level, ruleset, abilityModifier) {
   return { kind: row.kind, max, cantrips };
 }
 
+/** Pact Magic slots are all one level: 1st at 1-2, then one higher every other level, capped at 5th. */
+function pactSlotLevel(level) {
+  const value = clamp(Math.round(num(level, 1)), 1, 20);
+  if (value >= 9) return 5;
+  if (value >= 7) return 4;
+  if (value >= 5) return 3;
+  if (value >= 3) return 2;
+  return 1;
+}
+
+/**
+ * The highest spell level a class and level can cast, from the same slot tables
+ * the sheet fills. Null means the SRD gives the class no slots at all, so a
+ * spell on its list is not the sheet's business to refuse.
+ */
+function maxSpellLevel(className, level, ruleset) {
+  const table = casterTable(className);
+  if (!table) return null;
+  if (table === 'pact') return pactSlotLevel(level);
+  const proposal = slotProposal(className, level, ruleset);
+  let max = 0;
+  proposal.slots.forEach((count, index) => {
+    if (num(count) > 0) max = index + 1;
+  });
+  return max;
+}
+
+/** Why a spell is above the class's slots at this level, or an empty string. */
+function spellLevelWarning(className, level, ruleset, spellLevel) {
+  const max = maxSpellLevel(className, level, ruleset);
+  if (max === null || num(spellLevel) <= max) return '';
+  return max === 0
+    ? `A level ${num(level)} ${className} has no spell slots yet.`
+    : `A level ${num(level)} ${className} has no spell slots above level ${max}.`;
+}
+
 /**
  * What a level costs or gains in spell allowance, for the level-up preview.
  * The modifier is passed in because a chosen Ability Score Improvement can
@@ -4708,7 +4752,7 @@ function builderSyncAttacks(draft) {
     if (!attack.srd) return;
     const weapon = data.weapons.find((item) => item.name === attack.srd);
     if (!weapon) return;
-    Object.assign(attack, builderAttackFor(draft.abilities.scores, draft.level, weapon, attack.magic));
+    Object.assign(attack, builderAttackFor(builderScores(draft), draft.level, weapon, attack.magic));
   });
 }
 
@@ -4793,7 +4837,122 @@ function builderDraftSheet() {
     gq: '',
     sq: '',
     sl: 'all',
+    origin: { mode: 'two', first: '', second: '', third: '' },
   };
+}
+
+/**
+ * The fixed ability increases SRD 5.1 prints for each species, before a
+ * subrace's own increase is added. These are the race entries, not house rules:
+ * a 2014 human raises every score by 1, a dwarf's Constitution by 2, and so on.
+ */
+const SPECIES_ASI_2014 = {
+  Dwarf: { con: 2 },
+  Elf: { dex: 2 },
+  Halfling: { dex: 2 },
+  Human: { str: 1, dex: 1, con: 1, int: 1, wis: 1, cha: 1 },
+  Dragonborn: { str: 2, cha: 1 },
+  Gnome: { int: 2 },
+  'Half-Elf': { cha: 2 },
+  'Half-Orc': { str: 2, con: 1 },
+  Tiefling: { cha: 2, int: 1 },
+};
+
+/**
+ * The increase a draft's origin calls for. A 2014 species is fixed; a 2024
+ * background offers +2/+1 or +1/+1/+1, and the choice is required once that
+ * background is chosen. An unknown or homebrew origin adds nothing rather than
+ * guessing, and a sheet created before this existed keeps the scores it has.
+ */
+function originGains(draft) {
+  if (!draft) return { gains: {}, error: '' };
+  if (draft.ruleset === '2014') {
+    const species = srdSpecies(draft.race, '2014');
+    const gains = species ? { ...(SPECIES_ASI_2014[species.name] || {}) } : {};
+    return { gains, error: '' };
+  }
+  const background = srdBackground(draft.background, '2024');
+  if (!background) return { gains: {}, error: '' };
+  const origin = isObject(draft.origin) ? draft.origin : {};
+  const mode = origin.mode === 'three' ? 'three' : 'two';
+  const keys = mode === 'three'
+    ? [origin.first, origin.second, origin.third]
+    : [origin.first, origin.second];
+  const chosen = keys.map((key) => String(key || '').trim());
+  if (chosen.some((key) => !key)) {
+    return {
+      gains: {},
+      error: mode === 'three'
+        ? 'Choose three different abilities for the background’s +1/+1/+1.'
+        : 'Choose two different abilities for the background’s +2/+1.',
+    };
+  }
+  if (new Set(chosen).size !== chosen.length) {
+    return { gains: {}, error: 'Choose a different ability for each increase.' };
+  }
+  const amounts = mode === 'three' ? [1, 1, 1] : [2, 1];
+  const gains = {};
+  chosen.forEach((key, index) => { gains[key] = amounts[index]; });
+  return { gains, error: '' };
+}
+
+/** The base scores plus the origin increase, which is what the sheet is built with. */
+function builderScores(draft) {
+  const gains = draft ? originGains(draft).gains : {};
+  const scores = {};
+  ABILITIES.forEach((ability) => {
+    const base = num(draft && draft.abilities && draft.abilities.scores[ability.key], 10);
+    scores[ability.key] = clamp(base + num(gains[ability.key]), 1, 30);
+  });
+  return scores;
+}
+
+/**
+ * The origin block on the ability step. The point-buy spread stays the base, so
+ * the budget is never counted twice; the increase is applied once, when the
+ * character is created, and the Review step repeats it.
+ */
+function builderOriginMarkup(draft) {
+  if (draft.ruleset === '2014') {
+    const species = srdSpecies(draft.race, '2014');
+    if (!species) return '<p class="hint">Choose a species in step 1 to see its ability increases.</p>';
+    const gains = originGains(draft).gains;
+    return `<div class="builder-origin">
+      <h3>Species increase</h3>
+      ${Object.keys(gains).length
+    ? `<p class="builder-origin-line">${esc(asiSummary(gains, draft.abilities.scores))}</p>`
+    : '<p class="hint">SRD 5.1 gives this species no fixed increase.</p>'}
+      <p class="hint">Added when the character is created, on top of these base scores.</p>
+    </div>`;
+  }
+  const background = srdBackground(draft.background, '2024');
+  if (!background) {
+    return '<p class="hint">SRD 5.2.1 backgrounds raise two or three scores. Choose one in step 1 to add its increase.</p>';
+  }
+  const origin = isObject(draft.origin) ? draft.origin : {};
+  const mode = origin.mode === 'three' ? 'three' : 'two';
+  const plan = originGains(draft);
+  const select = (which, label) => `<label>${label}
+      <select data-origin-ability="${which}" aria-label="${label}">
+        <option value="">Choose…</option>
+        ${ABILITIES.map((ability) => `<option value="${ability.key}" ${origin[which] === ability.key ? 'selected' : ''}>${esc(ability.label)}</option>`).join('')}
+      </select>
+    </label>`;
+  return `<div class="builder-origin">
+    <h3>${esc(background.name)} increase</h3>
+    <div class="build-methods" role="group" aria-label="Background ability increase">
+      ${[['two', '+2 and +1'], ['three', '+1, +1, +1']].map(([value, label]) => `<button type="button" class="chip ${mode === value ? 'active' : ''}"
+        data-origin-mode="${value}" aria-pressed="${mode === value}">${label}</button>`).join('')}
+    </div>
+    <div class="builder-origin-picks">
+      ${select('first', mode === 'three' ? 'First +1' : '+2 to')}
+      ${select('second', mode === 'three' ? 'Second +1' : '+1 to')}
+      ${mode === 'three' ? select('third', 'Third +1') : ''}
+    </div>
+    ${plan.error ? `<p class="hint builder-origin-error">${esc(plan.error)}</p>` : ''}
+    ${!plan.error && Object.keys(plan.gains).length ? `<p class="builder-origin-line">${esc(asiSummary(plan.gains, draft.abilities.scores))}</p>` : ''}
+    <p class="hint">Added when the character is created, on top of these base scores.</p>
+  </div>`;
 }
 
 /* ----------------------------- steps ----------------------------- */
@@ -4848,7 +5007,7 @@ function builderSpeciesNote(draft) {
 
 function builderCharacterStep(draft) {
   const info = classBuild(draft.className);
-  const con = abilityMod(draft.abilities.scores.con);
+  const con = abilityMod(builderScores(draft).con);
   return `
     <div class="builder-fields">
       <label class="field"><span class="label">Character name</span>
@@ -4912,7 +5071,7 @@ function builderAbilitiesStep(draft) {
     <p class="hint build-summary ${buildOverBudget(draft.abilities) ? 'is-over' : ''}" id="build-summary">${esc(buildSummary(draft.abilities))}</p>
     <div class="build-rows">${ABILITIES.map((ability) => buildRow(ability, draft.abilities)).join('')}</div>
     <p class="hint" id="build-error">${buildValid(draft.abilities) ? '' : esc(buildError(draft.abilities))}</p>
-    <p class="hint">Racial bonuses are not added for you — type them over a score afterwards.</p>`;
+    ${builderOriginMarkup(draft)}`;
 }
 
 function builderSkillsStep(draft) {
@@ -4926,7 +5085,7 @@ function builderSkillsStep(draft) {
     const grantedBy = builderSkillSource(draft, skill.key);
     const detail = [ability ? ability.short : '',
       grantedBy === 'species' ? 'Species' : grantedBy === 'subclass' ? 'Subclass' : ''].filter(Boolean).join(' · ');
-    const bonus = abilityMod(draft.abilities.scores[skill.ability]) + (on ? profBonus(draft.level) : 0);
+    const bonus = abilityMod(builderScores(draft)[skill.ability]) + (on ? profBonus(draft.level) : 0);
     return `<button type="button" class="builder-skill ${on ? 'on' : ''}" data-builder-skill="${skill.key}" aria-pressed="${on}">
       <span>${esc(skill.label)}<small>${esc(detail)}</small></span>
       <strong>${on ? '●' : '○'} ${fmt(bonus)}</strong>
@@ -4974,7 +5133,7 @@ function builderWeaponSection(draft, data) {
 
 function builderArmorSection(draft, data) {
   const armor = data ? data.armor : [];
-  const ac = armorClassFor(draft.armor, abilityMod(draft.abilities.scores.dex));
+  const ac = armorClassFor(draft.armor, abilityMod(builderScores(draft).dex));
   return `
     <section class="builder-section">
       <h3>Armour &amp; shields <span class="builder-count">AC ${ac}</span></h3>
@@ -5091,12 +5250,16 @@ function builderKitStep(draft) {
 
 function builderReviewStep(draft) {
   const info = classBuild(draft.className);
-  const scores = draft.abilities.scores;
+  const scores = builderScores(draft);
   const hp = builderMaxHp(info.die, abilityMod(scores.con), draft.level);
   const ac = armorClassFor(draft.armor, abilityMod(scores.dex));
   const slot = slotProposal(draft.className, draft.level, draft.ruleset);
   const skills = SKILLS.filter((skill) => draft.skills[skill.key]).map((skill) => skill.label);
   const features = draft.features.filter((entry) => entry.on);
+  const origin = originGains(draft);
+  const originLine = origin.error
+    ? origin.error
+    : (Object.keys(origin.gains).length ? asiSummary(origin.gains, draft.abilities.scores) : '—');
   const speciesEntry = homebrewIdentityEntry('species', draft.race) ? null : srdSpecies(draft.race, draft.ruleset);
   const row = (label, value) => `<div class="builder-summary-row"><span>${label}</span><strong>${value}</strong></div>`;
   return `
@@ -5109,6 +5272,7 @@ function builderReviewStep(draft) {
       ${row('Background', esc(draft.background || '—'))}
       ${row('Alignment', esc(draft.alignment || '—'))}
       ${row('Scores', ABILITIES.map((ability) => `${ability.short} ${num(scores[ability.key])} (${fmt(abilityMod(scores[ability.key]))})`).join(' · '))}
+      ${row('Origin increase', esc(originLine))}
       ${row('Hit points', String(hp))}
       ${row('Armour Class', String(ac))}
       ${row('Proficiency', fmt(profBonus(draft.level)))}
@@ -5322,7 +5486,7 @@ function builderAdd(kind, name, magic) {
   if (kind === 'weapon') {
     const weapon = data.weapons.find((item) => item.name === name);
     if (!weapon || draft.attacks.some((attack) => attack.srd === weapon.name)) return;
-    draft.attacks.push({ id: uid(), ...builderAttackFor(draft.abilities.scores, draft.level, weapon, magic) });
+    draft.attacks.push({ id: uid(), ...builderAttackFor(builderScores(draft), draft.level, weapon, magic) });
     builderFocus = '[data-builder-field="wq"]';
   } else if (kind === 'armor') {
     const item = data.armor.find((entry) => entry.name === name);
@@ -5398,12 +5562,19 @@ function applyBuilder() {
     toast('Fix the ability scores', buildError(draft.abilities));
     return;
   }
+  const origin = originGains(draft);
+  if (origin.error) {
+    toast('Choose the background increase', origin.error);
+    return;
+  }
+  const overCap = asiOverCap(origin.gains, draft.abilities.scores);
+  if (overCap.length) {
+    toast('Ability score cap', `${overCap.map(abilityLabel).join(', ')} would go above 20 with the origin increase.`);
+    return;
+  }
   builderSyncAttacks(draft);
   const info = classBuild(draft.className);
-  const scores = {};
-  ABILITIES.forEach((ability) => {
-    scores[ability.key] = clamp(num(draft.abilities.scores[ability.key], 10), 1, 30);
-  });
+  const scores = builderScores(draft);
   const hp = builderMaxHp(info.die, abilityMod(scores.con), draft.level);
   const name = draft.name.trim() || 'New Adventurer';
   const confirmed = window.confirm(`Create ${name} — ${draft.className} ${clamp(num(draft.level, 1), 1, 20)}?\n\nThe current sheet is kept under History.`);
@@ -5485,7 +5656,7 @@ function applyBuilder() {
 /* ----------------------------- events ----------------------------- */
 
 builderOverlay.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-builder-action], [data-builder-class], [data-builder-skill], [data-builder-add], [data-builder-remove], [data-build-action]');
+  const button = event.target.closest('[data-builder-action], [data-builder-class], [data-builder-skill], [data-builder-add], [data-builder-remove], [data-build-action], [data-origin-mode]');
   if (!button) {
     if (event.target === builderOverlay) closeBuilder();
     return;
@@ -5506,7 +5677,12 @@ builderOverlay.addEventListener('click', (event) => {
     const magic = row ? row.querySelector('[data-builder-magic]') : null;
     builderAdd(button.dataset.builderAdd, button.dataset.name, magic ? num(magic.value) : 0);
   } else if (button.dataset.builderRemove) builderRemove(button.dataset.builderRemove, button.dataset.name);
-  else if (button.dataset.buildAction === 'method' && draft.step === 1) builderSwitchMethod(button.dataset.method);
+  else if (button.dataset.originMode && draft.step === 1) {
+    draft.origin.mode = button.dataset.originMode === 'three' ? 'three' : 'two';
+    if (draft.origin.mode !== 'three') draft.origin.third = '';
+    builderFocus = `[data-origin-mode="${draft.origin.mode}"]`;
+    renderBuilder();
+  } else if (button.dataset.buildAction === 'method' && draft.step === 1) builderSwitchMethod(button.dataset.method);
   else if (button.dataset.buildAction === 'step' && draft.step === 1) {
     const ability = button.dataset.ability;
     const delta = num(button.dataset.delta);
@@ -5527,6 +5703,7 @@ builderOverlay.addEventListener('input', (event) => {
       return;
     }
     if (key === 'race') {
+      draft.origin = { mode: 'two', first: '', second: '', third: '' };
       if (field.value !== '__other') {
         draft.race = field.value;
         builderApplyIdentityGrants(draft, 'species', homebrewIdentityEntry('species', draft.race));
@@ -5542,6 +5719,7 @@ builderOverlay.addEventListener('input', (event) => {
       return;
     }
     if (key === 'background') {
+      draft.origin = { mode: 'two', first: '', second: '', third: '' };
       if (field.value !== '__other') {
         draft.background = field.value;
         builderApplyIdentityGrants(draft, 'background', srdBackground(draft.background, draft.ruleset));
@@ -5601,6 +5779,7 @@ builderOverlay.addEventListener('input', (event) => {
     if (key === 'ruleset') {
       draft.ruleset = field.value;
       draft.featureKey = '';
+      draft.origin = { mode: 'two', first: '', second: '', third: '' };
       // Background grants differ between printings, so re-read the chosen one.
       builderApplyIdentityGrants(draft, 'background', srdBackground(draft.background, draft.ruleset));
       builderFocus = '[data-builder-field="ruleset"]';
@@ -5624,6 +5803,13 @@ builderOverlay.addEventListener('input', (event) => {
 builderOverlay.addEventListener('change', (event) => {
   const draft = builderDraft;
   if (!draft) return;
+  const originAbility = event.target.closest('[data-origin-ability]');
+  if (originAbility && draft.step === 1) {
+    draft.origin[originAbility.dataset.originAbility] = originAbility.value;
+    builderFocus = `[data-origin-ability="${originAbility.dataset.originAbility}"]`;
+    renderBuilder();
+    return;
+  }
   const ability = event.target.closest('[data-build-ability]');
   if (ability && draft.step === 1 && draft.abilities.method === 'array') {
     const key = ability.dataset.buildAbility;
@@ -5650,7 +5836,13 @@ levelOverlay.className = 'history-overlay levelup-overlay';
 levelOverlay.hidden = true;
 document.body.append(levelOverlay);
 
+const asiOverlay = document.createElement('div');
+asiOverlay.className = 'history-overlay asi-overlay';
+asiOverlay.hidden = true;
+document.body.append(asiOverlay);
+
 let levelDraft = null;
+let asiDraft = null;
 
 function hitDieFaces(die) {
   const faces = Number(String(die || '').replace(/[^0-9]/g, ''));
@@ -5664,6 +5856,11 @@ function hitDieAverage(die) {
 /** Hit points gained per level: the die's average plus the Constitution modifier, never below 1. */
 function levelUpHp(die, conModifier) {
   return Math.max(1, hitDieAverage(die) + Math.round(num(conModifier)));
+}
+
+/** The class feature and feat that hand out a score increase. */
+function isAsiFeature(feature) {
+  return /ability score improvement/i.test(String(feature && feature.name || '').trim());
 }
 
 /** An ability's full name, for the level-up dialog and its toasts. */
@@ -5871,6 +6068,8 @@ function renderLevelUp() {
   const castingAbility = state.spellcasting.ability || 'int';
   const allowance = spellAllowanceChange(className, from, to, rulesetKey(),
     abilityMod(state.abilities[castingAbility]), abilityMod(scoresAfter[castingAbility]));
+  const spellLevelNow = maxSpellLevel(className, from, rulesetKey());
+  const spellLevelNext = maxSpellLevel(className, to, rulesetKey());
 
   levelOverlay.innerHTML = `
     <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
@@ -5889,6 +6088,7 @@ function renderLevelUp() {
           ${pactNext ? `<li><span>Pact Magic</span><strong>${changeLine(pactNow, pactNext)}</strong></li>` : ''}
           ${allowance && allowance.now !== allowance.next ? `<li><span>${esc(allowance.label)}</span><strong>${allowance.now} → ${allowance.next}</strong></li>` : ''}
           ${allowance && allowance.cantripsNow !== allowance.cantripsNext ? `<li><span>Cantrips</span><strong>${allowance.cantripsNow} → ${allowance.cantripsNext}</strong></li>` : ''}
+          ${spellLevelNext !== null && spellLevelNext > num(spellLevelNow) ? `<li><span>Spell level</span><strong>${num(spellLevelNow)} → ${spellLevelNext}</strong></li>` : ''}
         </ul>
         ${allowance && allowance.changed ? '<p class="hint levelup-spells">Pick the spells that fill the new allowance on the Spellcasting card — this dialog does not choose them.</p>' : ''}
         ${diceNow === from ? '' : `<p class="hint levelup-fix">This sheet had ${diceNow} Hit ${diceNow === 1 ? 'Die' : 'Dice'} at level ${from}; levelling sets the total to your level, ${diceNext}.</p>`}
@@ -6015,6 +6215,120 @@ function closeLevelUp() {
   const trigger = document.querySelector('[data-action="level-up"]');
   if (trigger) trigger.focus();
 }
+
+/**
+ * The ASI the Feats library and a feature row can apply at any time, separate
+ * from levelling. It shares the level-up rules: +2 one ability or +1 to two,
+ * two different abilities, and no score above 20.
+ */
+function renderAsiDialog() {
+  if (!asiDraft) return;
+  const asi = asiDraft.asi;
+  const plan = asiGains(asi);
+  const cap = asiOverCap(plan.gains, state.abilities);
+  const blocked = Boolean(plan.error || cap.length);
+  const pick = (which, label) => `<label>${label}
+      <select data-asi-ability="${which}" aria-label="${label}">
+        <option value="">Choose…</option>
+        ${asiAbilityOptions(asi[which])}
+      </select>
+    </label>`;
+  asiOverlay.innerHTML = `
+    <div class="history-panel asi-panel" role="dialog" aria-modal="true" aria-labelledby="asi-title">
+      <div class="history-head">
+        <div>
+          <h2 id="asi-title">Ability Score Improvement</h2>
+          <p class="hint">${esc(asiDraft.source)} · raise one ability by 2, or two abilities by 1.</p>
+        </div>
+        <button type="button" class="icon-btn" data-asi-action="close" aria-label="Close ability increase">×</button>
+      </div>
+      <div class="levelup-body">
+        <div class="build-methods" role="group" aria-label="Ability Score Improvement">
+          ${[['one', '+2 one ability'], ['two', '+1 two abilities']].map(([value, label]) => `<button type="button" class="chip ${asi.mode === value ? 'active' : ''}"
+            data-asi-mode="${value}" aria-pressed="${asi.mode === value}">${label}</button>`).join('')}
+        </div>
+        <div class="levelup-asi-picks">
+          ${pick('first', asi.mode === 'two' ? 'First +1' : 'Ability')}
+          ${asi.mode === 'two' ? pick('second', 'Second +1') : ''}
+        </div>
+        ${plan.error ? `<p class="hint levelup-asi-error">${esc(plan.error)}</p>` : ''}
+        ${cap.length ? `<p class="hint levelup-asi-error">${esc(cap.map(abilityLabel).join(', '))} would go above 20 — pick another ability.</p>` : ''}
+        ${!blocked && Object.keys(plan.gains).length ? `<p class="levelup-asi-summary">${esc(asiSummary(plan.gains, state.abilities))}</p>` : ''}
+        <p class="hint">This changes the sheet's scores. Apply it once; Undo can reverse it.</p>
+      </div>
+      <div class="levelup-foot">
+        <button type="button" class="btn small" data-asi-action="close">Cancel</button>
+        <button type="button" class="btn primary" data-asi-action="apply" ${blocked ? 'disabled' : ''}>Raise scores</button>
+      </div>
+    </div>`;
+}
+
+function openAsiDialog(source) {
+  asiDraft = {
+    source: String(source || 'Ability Score Improvement'),
+    asi: { mode: 'one', first: '', second: '' },
+  };
+  renderAsiDialog();
+  asiOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const first = asiOverlay.querySelector('[data-asi-mode]');
+  if (first) first.focus();
+}
+
+function closeAsiDialog() {
+  if (asiOverlay.hidden) return;
+  asiOverlay.hidden = true;
+  asiDraft = null;
+  document.body.style.overflow = srdOverlay.hidden && levelOverlay.hidden ? '' : 'hidden';
+}
+
+function applyAsiDialog() {
+  if (!asiDraft) return;
+  const plan = asiGains(asiDraft.asi);
+  if (plan.error) {
+    toast('Ability Score Improvement', plan.error);
+    return;
+  }
+  const over = asiOverCap(plan.gains, state.abilities);
+  if (over.length) {
+    toast('Ability Score Improvement', `${over.map(abilityLabel).join(', ')} can’t go above 20 — lower it on the Ability Scores card, or pick another ability.`);
+    return;
+  }
+  const before = { ...state.abilities };
+  pushRestorePoint('Before ability increase', state);
+  Object.entries(plan.gains).forEach(([key, add]) => {
+    state.abilities[key] = num(state.abilities[key]) + add;
+  });
+  lastEditAt = Date.now();
+  const summary = asiSummary(plan.gains, before);
+  commit();
+  closeAsiDialog();
+  toast('Ability scores raised', summary);
+}
+
+asiOverlay.addEventListener('click', (event) => {
+  const mode = event.target.closest('[data-asi-mode]');
+  if (mode && asiDraft) {
+    asiDraft.asi.mode = mode.dataset.asiMode === 'two' ? 'two' : 'one';
+    if (asiDraft.asi.mode !== 'two') asiDraft.asi.second = '';
+    renderAsiDialog();
+    return;
+  }
+  const action = event.target.closest('[data-asi-action]');
+  if (action) {
+    if (action.dataset.asiAction === 'apply') applyAsiDialog();
+    else closeAsiDialog();
+    return;
+  }
+  if (event.target === asiOverlay) closeAsiDialog();
+});
+
+asiOverlay.addEventListener('change', (event) => {
+  const field = event.target.closest('[data-asi-ability]');
+  if (!field || !asiDraft) return;
+  asiDraft.asi[field.dataset.asiAbility] = field.value;
+  renderAsiDialog();
+});
 
 /** Every ticked feature in the dialog, from the new level and the catch-up list. */
 function levelUpPicked() {
@@ -7601,6 +7915,7 @@ function renderFeatures() {
             <div class="feature-head">
               <input type="text" data-list="features" data-id="${feature.id}" data-field="name"
                 data-focus-key="feature-${feature.id}-name" value="${esc(feature.name)}" placeholder="Feature name" aria-label="Feature name">
+              ${isAsiFeature(feature) ? `<button type="button" class="mini-btn" data-action="apply-asi" data-id="${feature.id}" title="Raise an ability score">apply</button>` : ''}
               ${uses ? '' : `<button type="button" class="mini-btn" data-action="feature-uses-add" data-id="${feature.id}" title="Track uses or charges">uses</button>`}
               <button type="button" class="icon-btn" data-action="remove-row" data-list="features" data-id="${feature.id}" aria-label="Remove feature">×</button>
             </div>
@@ -7937,6 +8252,9 @@ app.addEventListener('click', (event) => {
       state.spellcasting.pact.total = Math.max(1, num(state.spellcasting.pact.total));
       state.spellcasting.pact.used = 0;
       commit();
+      break;
+    case 'apply-asi':
+      openAsiDialog('Ability Score Improvement');
       break;
     case 'feature-uses-add':
       addFeatureUses(id);
