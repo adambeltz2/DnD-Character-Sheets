@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.41.0';
+const APP_VERSION = '1.42.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1058,6 +1058,9 @@ let diceExpr = '1d20';
 let rolls = [];
 /* The last skill or save roll, kept on screen until the reader dismisses it. */
 let lastRoll = null;
+/* True for the render that follows a roll, so the die tumbles when it lands and
+   not on every later keystroke that redraws the card. */
+let rollAnimates = false;
 /* Advantage applies to the next skill/save roll; the buttons re-render. */
 let rollMode = 'normal';
 let saveTimer = null;
@@ -3217,7 +3220,7 @@ function addRoll(label, expression, detailPrefix = '') {
     label,
     expr: expression,
     total: result.total,
-    detail: `${detailPrefix ? `${detailPrefix} · ` : ''}${result.parts.join(' ')}`,
+    detail: `${detailPrefix ? `${detailPrefix} · ` : ''}${result.parts.join(' ')} = ${result.total}`,
   });
   rolls = rolls.slice(0, 8);
   render();
@@ -3440,6 +3443,7 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
   });
   rolls = [...entries, ...rolls].slice(0, 8);
   if (focusKey) pendingFocus = focusKey;
+  rollAnimates = true;
   render();
 }
 
@@ -3469,6 +3473,7 @@ function rollSave(key, opts) {
       note: '',
     };
     pendingFocus = `roll-save-${ability.key}`;
+    rollAnimates = true;
     render();
     return;
   }
@@ -8812,6 +8817,39 @@ function view() {
   `;
 }
 
+/**
+ * The sum a pinned roll was added up from, written the way it was worked out:
+ * d20 11 + 3 = 14. The kept die is the one that counted; a die thrown away by
+ * advantage or disadvantage is left out of a sum it did not join.
+ */
+function rollMathText(result, base, penalty) {
+  // `fmt` writes a modifier as one token (+3); a sum reads better with the sign
+  // held away from its number, so the space goes in here.
+  const term = (value) => `${fmt(value).replace(/^([-+])/, '$1 ')}`;
+  const terms = [`d20 ${result.dice[result.kept]}`];
+  const modifier = Math.round(num(base));
+  if (modifier) terms.push(term(modifier));
+  const exhaustion = Math.round(num(penalty));
+  if (exhaustion) terms.push(`${term(exhaustion)} exhaustion`);
+  return `${terms.join(' ')} = ${result.total}`;
+}
+
+/**
+ * One die drawn as the hexagon d20 every player pictures: the outline, the
+ * icosahedron inner triangle and the face that came up. The drawing is
+ * decoration, so the value is written again in the sum beside it and the total
+ * stays in type -- a die too small to read never hides the result.
+ */
+function renderDieFace(value, dropped) {
+  return `
+          <svg class="roll-die${dropped ? ' is-dropped' : ''}" viewBox="0 0 60 66" aria-hidden="true" focusable="false">
+            <polygon class="roll-die-shell" points="30,2 56,17 56,49 30,64 4,49 4,17" />
+            <polygon class="roll-die-facet" points="30,2 56,49 4,49" />
+            <text class="roll-die-value" x="30" y="34" text-anchor="middle" dominant-baseline="central">${value}</text>
+            ${dropped ? '<line class="roll-die-strike" x1="12" y1="54" x2="48" y2="12" />' : ''}
+          </svg>`;
+}
+
 /** The pinned result of the last skill, save, attack or initiative roll. */
 function renderRollCard() {
   if (!lastRoll) return '';
@@ -8821,29 +8859,40 @@ function renderRollCard() {
     ? lastRoll.results
     : [{ dice: lastRoll.dice, kept: lastRoll.kept, total: lastRoll.total, note: lastRoll.note }];
   const many = results.length > 1;
-  const diceText = (result) => result.dice
-    .map((value, index) => (index === result.kept ? `<strong>${value}</strong>` : `<s>${value}</s>`)).join(' ');
-  const parts = [autoFail ? 'no roll' : results
-    .map((result, index) => `${many ? `${index + 1}. ` : ''}d20 ${diceText(result)}`).join(' / ')];
-  if (base) parts.push(fmt(base));
-  if (penalty) parts.push(`<span class="roll-penalty">${fmt(penalty)} exhaustion</span>`);
-  if (conditions.length) parts.push(`<span class="roll-penalty">${esc(conditions.join(', '))}</span>`);
-  if (advantages.length) parts.push(`<span class="roll-advantage">${esc(advantages.join(', '))}</span>`);
+  // The card redraws on every keystroke elsewhere on the sheet, so the tumble
+  // plays only on the render that followed a roll.
+  const fresh = rollAnimates;
+  rollAnimates = false;
+  const mathLine = (result, index) => {
+    const text = rollMathText(result, base, penalty);
+    const at = text.lastIndexOf(' = ');
+    const sum = `<span class="roll-math">${esc(text.slice(0, at))} <span class="roll-math-eq">=</span> <strong>${esc(text.slice(at + 3))}</strong></span>`;
+    return many ? `<span class="roll-math-row">${index + 1}. ${sum}</span>` : sum;
+  };
   const totalText = autoFail ? 'Fail' : results.map((result) => `${result.total}`).join(' · ');
+  const readout = autoFail ? 'failed' : results.map((result) => rollMathText(result, base, penalty)).join(' / ');
   const notes = [mode === 'normal' ? '' : mode,
-    ...results.map((result, index) => (result.note ? `${many ? `${index + 1}: ` : ''}${result.note}` : ''))]
+    ...results.map((result, index) => (result.note ? `${many ? `${index + 1}: ` : ''}${result.note}` : '')),
+    ...conditions, ...advantages]
     .filter(Boolean).join(' · ');
   return `
-    <div class="roll-card" role="status" aria-live="polite" aria-label="${esc(label)}: ${autoFail ? 'failed' : results.map((result) => result.total).join(' / ')}">
-      <div class="roll-card-text">
+    <div class="roll-card${fresh ? ' is-rolling' : ''}" role="status" aria-live="polite" aria-label="${esc(label)}: ${esc(readout)}">
+      <div class="roll-card-head">
         <span class="roll-card-label">${esc(label)}</span>
-        <span class="roll-card-total">${totalText}</span>
-        <span class="roll-card-break">${parts.join(' · ')}</span>
-        ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
-        ${caveats.length ? `<span class="roll-card-note">${esc(caveats.join(' · '))}</span>` : ''}
+        <button type="button" class="icon-btn" data-action="dismiss-roll"
+          title="Dismiss" aria-label="Dismiss the roll result">×</button>
       </div>
-      <button type="button" class="icon-btn" data-action="dismiss-roll"
-        title="Dismiss" aria-label="Dismiss the roll result">×</button>
+      <div class="roll-card-main">
+        ${autoFail ? '' : `<div class="roll-card-dice">${results.map((result, index) => `
+          <span class="roll-die-set" style="--i:${index}">${result.dice
+    .map((value, at) => renderDieFace(value, at !== result.kept)).join('')}</span>`).join('')}</div>`}
+        <div class="roll-card-read">
+          <span class="roll-card-total">${totalText}</span>
+          <span class="roll-card-break">${autoFail ? 'no roll' : results.map(mathLine).join('')}</span>
+          ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
+          ${caveats.length ? `<span class="roll-card-note">${esc(caveats.join(' · '))}</span>` : ''}
+        </div>
+      </div>
     </div>`;
 }
 

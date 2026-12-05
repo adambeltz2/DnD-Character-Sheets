@@ -106,7 +106,7 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
-  'd20Test', 'attackRolls', 'effectRounds', 'effectExpired', 'tickEffects',
+  'd20Test', 'attackRolls', 'rollMathText', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
@@ -171,7 +171,7 @@ const code = [
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
-  '  d20Test, attackRolls, effectRounds, effectExpired, tickEffects,',
+  '  d20Test, attackRolls, rollMathText, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
@@ -366,6 +366,35 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
   eq('exhaustion 3 turns d20 14 with +9 into 17', 14 + 9 + api.exhaustionPenalty(3, '2024'), 17);
   eq('the same at exhaustion 0 is 23', 14 + 9 + api.exhaustionPenalty(0, '2024'), 23);
   eq('advantage 18 with +9 at exhaustion 3 is 21', 18 + 9 + api.exhaustionPenalty(3, '2024'), 21);
+
+  // The sum the pinned card writes out: the die, each modifier, the total.
+  eq('a pinned roll writes its sum out',
+    api.rollMathText({ dice: [11], kept: 0, total: 14 }, 3, 0), 'd20 11 + 3 = 14');
+  eq('a negative modifier is subtracted',
+    api.rollMathText({ dice: [7], kept: 0, total: 6 }, -1, 0), 'd20 7 - 1 = 6');
+  eq('a roll with no modifier is still a sum',
+    api.rollMathText({ dice: [11], kept: 0, total: 11 }, 0, 0), 'd20 11 = 11');
+  eq('the exhaustion deduction is named in the sum',
+    api.rollMathText({ dice: [11], kept: 0, total: 8 }, 3, -6), 'd20 11 + 3 - 6 exhaustion = 8');
+  eq('the sum uses the kept die',
+    api.rollMathText({ dice: [18, 7], kept: 1, total: 10 }, 3, 0), 'd20 7 + 3 = 10');
+  eq('the sum leaves the discarded die out',
+    api.rollMathText({ dice: [3, 19], kept: 0, total: 5 }, 2, 0), 'd20 3 + 2 = 5');
+  eq('a natural 20 with no modifier still reads as one',
+    api.rollMathText({ dice: [20], kept: 0, total: 20 }, 0, 0), 'd20 20 = 20');
+
+  // Every die and modifier: the sum has to end on the total it added up to.
+  for (let die = 1; die <= 20; die += 1) {
+    for (const base of [-5, -2, 0, 1, 3, 9]) {
+      for (const penalty of [0, -2, -6]) {
+        const total = die + base + penalty;
+        const term = (value) => ` ${value < 0 ? '-' : '+'} ${Math.abs(value)}`;
+        const text = api.rollMathText({ dice: [die], kept: 0, total }, base, penalty);
+        const expected = `d20 ${die}${base ? term(base) : ''}${penalty ? `${term(penalty)} exhaustion` : ''} = ${total}`;
+        ok(`the sum for d20 ${die} ${base} ${penalty} ends on ${total}`, text === expected, text);
+      }
+    }
+  }
 }
 
 /* ---------------------------------------------------------------- */
