@@ -75,7 +75,7 @@ function functionDeclaration(name) {
 
 const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RULESETS', 'abilityMod', 'profBonus',
   'POINT_BUY_TOTAL', 'POINT_BUY_MIN', 'POINT_BUY_MAX', 'POINT_BUY_COSTS', 'STANDARD_ARRAY', 'fmt',
-  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
+  'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_SPECIES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
@@ -85,7 +85,8 @@ const functions = [
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
-  'srdSubclasses',
+  'srdSubclasses', 'subclassRename',
+  'srdSpecies', 'speciesSpeed', 'speciesStatsLine', 'applySpeciesSpeed',
   'featureUsesShort', 'shortRest',
   'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
@@ -116,7 +117,7 @@ const code = [
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
   '  hitDieFaces, hitDieAverage, levelUpHp, featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
-  '  srdSubclasses, SRD_SUBCLASSES,',
+  '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
   '  featureUsesShort, shortRest,',
   '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
   '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, SPELL_CANTRIPS, SPELL_LIMITS,',
@@ -1059,6 +1060,73 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     ['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Halfling', 'Human', 'Tiefling']
       .every((name) => api.srdRaces('2014').includes(name) && api.srdRaces('2024').includes(name)), true);
   eq('an unknown edition falls back to the 2014 list', api.srdRaces('bogus').join(), api.srdRaces('2014').join());
+
+  // Each species carries its SRD walking speed, darkvision range and traits.
+  eq('2014 dwarves walk 25 feet', api.speciesSpeed('Dwarf', '2014'), 25);
+  eq('2024 dwarves walk 30 feet', api.speciesSpeed('Dwarf', '2024'), 30);
+  eq('a goliath walks 35 feet', api.speciesSpeed('Goliath', '2024'), 35);
+  eq('a halfling walks 5 feet faster in 5.2.1',
+    `${api.speciesSpeed('Halfling', '2014')} → ${api.speciesSpeed('Halfling', '2024')}`, '25 → 30');
+  eq('species lookup ignores case and padding', api.srdSpecies('  half-orc ', '2014').name, 'Half-Orc');
+  eq('a homebrew species has no SRD entry', api.srdSpecies('Tidekin', '2014'), null);
+  eq('a blank species has no SRD entry', api.srdSpecies('', '2014'), null);
+  eq('an unknown edition falls back to 2014', api.speciesSpeed('Half-Elf', '1999'), 30);
+  eq('2014 dwarves see 60 feet in the dark', api.srdSpecies('Dwarf', '2014').darkvision, 60);
+  eq('2024 dwarves see 120 feet in the dark', api.srdSpecies('Dwarf', '2024').darkvision, 120);
+  eq('a human has no darkvision in either printing',
+    [api.srdSpecies('Human', '2014').darkvision, api.srdSpecies('Human', '2024').darkvision].join(), '0,0');
+  eq('a 2024 orc sees 120 feet', api.srdSpecies('Orc', '2024').darkvision, 120);
+  eq('a 2014 half-orc sees 60 feet', api.srdSpecies('Half-Orc', '2014').darkvision, 60);
+  eq('the dwarf trait list names its resilience',
+    api.srdSpecies('Dwarf', '2014').traits.map((trait) => trait.name).includes('Dwarven Resilience'), true);
+  eq('the 2024 human has Resourceful',
+    api.srdSpecies('Human', '2024').traits.map((trait) => trait.name).includes('Resourceful'), true);
+  eq('the 2014 human has no named traits', api.srdSpecies('Human', '2014').traits.length, 0);
+  eq('every species gives a speed and every trait its text',
+    ['2014', '2024'].every((edition) => api.SRD_SPECIES[edition].every((entry) => Number(entry.speed) > 0
+      && entry.traits.every((trait) => trait.name && trait.text))), true);
+  eq('the species table and the race list agree',
+    api.SRD_SPECIES['2024'].map((entry) => entry.name).join(), api.srdRaces('2024').join());
+  eq('the stats line reads speed and darkvision',
+    api.speciesStatsLine(api.srdSpecies('Dwarf', '2014')), 'Speed 25 ft · Darkvision 60 ft');
+  eq('a species without darkvision shows only its speed',
+    api.speciesStatsLine(api.srdSpecies('Human', '2014')), 'Speed 30 ft');
+  eq('no entry makes no line', api.speciesStatsLine(null), '');
+
+  // Choosing a species fills Speed while the box still holds what the sheet put there.
+  const speedSheet = (speed) => ({ combat: { speed } });
+  const untouched = speedSheet(30);
+  eq('the default speed follows a new species',
+    api.applySpeciesSpeed('Human', 'Dwarf', '2014', '2014', untouched), true);
+  eq('the dwarf speed is written', untouched.combat.speed, 25);
+  const typed = speedSheet(40);
+  eq('a speed typed by the reader is kept',
+    api.applySpeciesSpeed('Human', 'Dwarf', '2014', '2014', typed), false);
+  eq('and still reads 40', typed.combat.speed, 40);
+  const previous = speedSheet(25);
+  eq('the previous species speed follows too',
+    api.applySpeciesSpeed('Dwarf', 'Elf', '2014', '2014', previous), true);
+  eq('the elf speed is written', previous.combat.speed, 30);
+  const reprinted = speedSheet(25);
+  eq('a printing whose dwarf walks 30 updates the 25',
+    api.applySpeciesSpeed('Dwarf', 'Dwarf', '2014', '2024', reprinted), true);
+  eq('the 2024 dwarf speed is written', reprinted.combat.speed, 30);
+  eq('a homebrew species writes no speed',
+    api.applySpeciesSpeed('Human', 'Tidekin', '2014', '2014', speedSheet(30)), false);
+
+  // A subclass renamed between printings is named, not silently dropped.
+  const monkRename = api.subclassRename('Monk', 'Way of the Open Hand', '2024');
+  eq('the 2014 monk name is recognised on a 2024 sheet',
+    `${monkRename.from}|${monkRename.to}`, 'Way of the Open Hand|Warrior of the Open Hand');
+  eq('the note names the printing it came from',
+    `${monkRename.fromRuleset}|${monkRename.toRuleset}`, '2014|2024');
+  eq('the reverse rename works too',
+    api.subclassRename('Monk', 'Warrior of the Open Hand', '2014').to, 'Way of the Open Hand');
+  eq('the right printing needs no note', api.subclassRename('Monk', 'Warrior of the Open Hand', '2024'), null);
+  eq('a homebrew subclass has no rename', api.subclassRename('Fighter', 'Harbour Warden', '2024'), null);
+  eq('a blank subclass has no rename', api.subclassRename('Fighter', '', '2024'), null);
+  eq('a class with no SRD subclass has no rename', api.subclassRename('Tinker', 'Champion', '2014'), null);
+  eq('another class\'s subclass name is not a rename', api.subclassRename('Fighter', 'College of Lore', '2014'), null);
 
   // Alignment: the nine the 2014 rules print, plus Unaligned.
   eq('alignment lists the nine values plus Unaligned',

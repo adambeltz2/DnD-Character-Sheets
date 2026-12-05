@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.32.0';
+const APP_VERSION = '1.33.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -2585,6 +2585,12 @@ function handleField(target) {
     // Background grants differ between printings; re-read the chosen one.
     if (path === 'meta.ruleset') {
       applyIdentityGrants('background', srdBackground(state.meta.background, rulesetKey()));
+      // A species' walking speed changed printing; follow it while Speed still
+      // holds the old printing's number.
+      if (!homebrewIdentityEntry('species', state.meta.race)) {
+        applySpeciesSpeed(state.meta.race, state.meta.race,
+          rulesetKey() === '2024' ? '2014' : '2024', rulesetKey());
+      }
     }
   } else {
     // A hand-edited tool or language is no longer the identity's to remove.
@@ -4783,6 +4789,15 @@ function builderAlignmentOptions(draft) {
     + '<option value="__other">Other…</option>';
 }
 
+function builderSpeciesNote(draft) {
+  const name = String(draft.race || '').trim();
+  if (!name || homebrewIdentityEntry('species', name)) return '';
+  const entry = srdSpecies(name, draft.ruleset);
+  if (!entry) return '';
+  const traits = entry.traits.map((trait) => trait.name);
+  return `<p class="ruleset-note builder-species">${esc(speciesStatsLine(entry))}${traits.length ? ` · ${esc(traits.join(', '))}` : ' · no named traits'}</p>`;
+}
+
 function builderCharacterStep(draft) {
   const info = classBuild(draft.className);
   const con = abilityMod(draft.abilities.scores.con);
@@ -4820,6 +4835,7 @@ function builderCharacterStep(draft) {
         </select>
       </label>
     </div>
+    ${builderSpeciesNote(draft)}
     <section class="builder-section">
       <h3>Class</h3>
       <div class="builder-classes">
@@ -4835,7 +4851,7 @@ function builderCharacterStep(draft) {
         <div class="builder-summary-row"><span>Proficiency bonus</span><strong>${fmt(profBonus(draft.level))}</strong></div>
         <div class="builder-summary-row"><span>Hit dice</span><strong>${clamp(num(draft.level, 1), 1, 20)}${esc(info.die)}</strong></div>
       </div>
-      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. Their skill proficiencies are applied automatically; other traits live in the homebrew description. Subclass options are the homebrew subclasses for the chosen class and work the same way. A background applies its two skills and tool proficiency; a language it leaves you to choose is added on the sheet.</p>
+      <p class="hint">The species list is the SRD's own — nine races in 5.1, nine species in 5.2.1 — plus any homebrew species. A species' walking speed fills the Speed box, its darkvision and traits come with it, and its skill proficiencies are applied automatically; a homebrew species keeps its traits in its description. Subclass options are the homebrew subclasses for the chosen class and work the same way. A background applies its two skills and tool proficiency; a language it leaves you to choose is added on the sheet.</p>
     </section>`;
 }
 
@@ -5033,6 +5049,7 @@ function builderReviewStep(draft) {
   const slot = slotProposal(draft.className, draft.level, draft.ruleset);
   const skills = SKILLS.filter((skill) => draft.skills[skill.key]).map((skill) => skill.label);
   const features = draft.features.filter((entry) => entry.on);
+  const speciesEntry = homebrewIdentityEntry('species', draft.race) ? null : srdSpecies(draft.race, draft.ruleset);
   const row = (label, value) => `<div class="builder-summary-row"><span>${label}</span><strong>${value}</strong></div>`;
   return `
     <div class="builder-summary-list">
@@ -5040,6 +5057,7 @@ function builderReviewStep(draft) {
       ${row('Class &amp; level', `${esc(draft.className)} ${clamp(num(draft.level, 1), 1, 20)}`)}
       ${row('Subclass', esc(draft.subclass || '—'))}
       ${row('Species', esc(draft.race || '—'))}
+      ${row('Speed &amp; senses', speciesEntry ? esc(speciesStatsLine(speciesEntry)) : '—')}
       ${row('Background', esc(draft.background || '—'))}
       ${row('Alignment', esc(draft.alignment || '—'))}
       ${row('Scores', ABILITIES.map((ability) => `${ability.short} ${num(scores[ability.key])} (${fmt(abilityMod(scores[ability.key]))})`).join(' · '))}
@@ -5367,6 +5385,10 @@ function applyBuilder() {
     subclass: (draft.skillGrants.subclass || []).filter((key) => sheet.skillProfs[key]),
   };
   sheet.combat.hitDie = info.die;
+  // A species' walking speed is part of its SRD entry; a homebrew one leaves
+  // the sheet's own 30 ft in place.
+  sheet.combat.speed = (homebrewIdentityEntry('species', draft.race)
+    ? 0 : speciesSpeed(draft.race, draft.ruleset)) || 30;
   sheet.combat.hitDiceTotal = clamp(num(draft.level, 1), 1, 20);
   sheet.combat.maxHp = hp;
   sheet.combat.curHp = hp;
@@ -5734,6 +5756,7 @@ function renderLevelUp() {
   const className = String(state.meta.className || '').trim() || 'your class';
   const subclass = String(state.meta.subclass || '').trim();
   const hasAsi = features.some((feature) => /ability score improvement/i.test(feature.name));
+  const renamed = subclassRename(className, subclass, rulesetKey());
   const diceNow = num(state.combat.hitDiceTotal);
   const diceNext = hitDiceForLevel(to);
   const slotsNow = slotSummary(state.spellcasting.slots);
@@ -5770,6 +5793,7 @@ function renderLevelUp() {
         </label>
         <div>
           <h3>New at level ${to}</h3>
+          ${renamed ? `<p class="hint levelup-subclass"><strong>${esc(renamed.from)}</strong> is the ${esc(RULESETS[renamed.fromRuleset].label)} name for this ${esc(className)} subclass. This sheet uses ${esc(RULESETS[renamed.toRuleset].label)}, where it is <strong>${esc(renamed.to)}</strong> — choose that on the identity card to see its features.</p>` : ''}
           ${features.length
     ? `<ul class="levelup-features">${featureListMarkup(features, 'new')}</ul>`
     : `<p class="hint">${loading ? 'Looking up your class features…' : `The SRD has nothing for ${esc(className)} at level ${to} — add anything else on the sheet.`}</p>`}
@@ -5976,6 +6000,7 @@ function renderIdentity(pb) {
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
         <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
+        ${speciesNote()}
         ${backgroundNote()}
         ${identityHomebrewNote()}
       </div>
@@ -6035,15 +6060,197 @@ function pickClass(value) {
  * Orc in, Half-Elf and Half-Orc out, because the 2024 core rules dropped them.
  * A value the list does not know is kept as an option, so switching editions or
  * opening an older import can never quietly rename anyone.
+ *
+ * Each entry carries what both printings put in a species' stat block: its
+ * walking speed, the range of its darkvision (0 for none), and the named traits
+ * with their text. The SRD prints no stat block for a homebrew species, and the
+ * sheet's own table is the one it reads, so the data files stay class-and-spell
+ * payloads.
  */
-const SRD_RACES = {
-  '2014': ['Dwarf', 'Elf', 'Halfling', 'Human', 'Dragonborn', 'Gnome', 'Half-Elf', 'Half-Orc', 'Tiefling'],
-  '2024': ['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Goliath', 'Halfling', 'Human', 'Orc', 'Tiefling'],
+const SRD_SPECIES = {
+  '2014': [
+    {
+      name: 'Dwarf', speed: 25, darkvision: 60,
+      traits: [
+        { name: 'Dwarven Resilience', text: 'You have advantage on saving throws against poison, and you have resistance against poison damage.' },
+        { name: 'Dwarven Combat Training', text: 'You have proficiency with the battleaxe, handaxe, light hammer, and warhammer.' },
+        { name: 'Tool Proficiency', text: 'You gain proficiency with the artisan’s tools of your choice: smith’s tools, brewer’s supplies, or mason’s tools.' },
+        { name: 'Stonecunning', text: 'Whenever you make an Intelligence (History) check related to the origin of stonework, you are considered proficient in the History skill and add double your proficiency bonus to the check.' },
+      ],
+    },
+    {
+      name: 'Elf', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Keen Senses', text: 'You have proficiency in the Perception skill.' },
+        { name: 'Fey Ancestry', text: 'You have advantage on saving throws against being charmed, and magic can’t put you to sleep.' },
+        { name: 'Trance', text: 'Elves don’t need to sleep. Instead they meditate deeply, remaining semiconscious, for 4 hours a day, and gain the same benefit a human does from 8 hours of sleep.' },
+      ],
+    },
+    {
+      name: 'Halfling', speed: 25, darkvision: 0,
+      traits: [
+        { name: 'Lucky', text: 'When you roll a 1 on the d20 for an attack roll, ability check, or saving throw, you can reroll the die and must use the new roll.' },
+        { name: 'Brave', text: 'You have advantage on saving throws against being frightened.' },
+        { name: 'Halfling Nimbleness', text: 'You can move through the space of any creature that is of a size larger than yours.' },
+      ],
+    },
+    { name: 'Human', speed: 30, darkvision: 0, traits: [] },
+    {
+      name: 'Dragonborn', speed: 30, darkvision: 0,
+      traits: [
+        { name: 'Draconic Ancestry', text: 'Choose one type of dragon from the Draconic Ancestry table. Your breath weapon and damage resistance are determined by the dragon type.' },
+        { name: 'Breath Weapon', text: 'As an action you exhale destructive energy in a 5 by 30 ft. line or a 15 ft. cone. Each creature there makes a Dexterity or Constitution save (DC 8 + your Constitution modifier + your proficiency bonus), taking 2d6 damage on a failure and half as much on a success — 3d6 at 6th level, 4d6 at 11th, 5d6 at 16th. Once used, you can’t use it again until you finish a short or long rest.' },
+        { name: 'Damage Resistance', text: 'You have resistance to the damage type associated with your draconic ancestry.' },
+      ],
+    },
+    {
+      name: 'Gnome', speed: 25, darkvision: 60,
+      traits: [
+        { name: 'Gnome Cunning', text: 'You have advantage on all Intelligence, Wisdom, and Charisma saving throws against magic.' },
+      ],
+    },
+    {
+      name: 'Half-Elf', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Fey Ancestry', text: 'You have advantage on saving throws against being charmed, and magic can’t put you to sleep.' },
+        { name: 'Skill Versatility', text: 'You gain proficiency in two skills of your choice.' },
+      ],
+    },
+    {
+      name: 'Half-Orc', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Menacing', text: 'You gain proficiency in the Intimidation skill.' },
+        { name: 'Relentless Endurance', text: 'When you are reduced to 0 hit points but not killed outright, you can drop to 1 hit point instead. You can’t use this feature again until you finish a long rest.' },
+        { name: 'Savage Attacks', text: 'When you score a critical hit with a melee weapon attack, you can roll one of the weapon’s damage dice one additional time and add it to the extra damage of the critical hit.' },
+      ],
+    },
+    {
+      name: 'Tiefling', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Hellish Resistance', text: 'You have resistance to fire damage.' },
+        { name: 'Infernal Legacy', text: 'You know the thaumaturgy cantrip. At 3rd level you can cast hellish rebuke as a 2nd-level spell once, and at 5th level darkness once; both return on a long rest. Charisma is your spellcasting ability for these spells.' },
+      ],
+    },
+  ],
+  '2024': [
+    {
+      name: 'Dragonborn', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Draconic Ancestry', text: 'Choose a kind of dragon from the Draconic Ancestors table; it sets your Breath Weapon’s damage type and your Damage Resistance.' },
+        { name: 'Breath Weapon', text: 'When you take the Attack action, you can replace one attack with a 15-foot Cone or a 30-foot Line. Each creature there makes a Dexterity save (DC 8 + your Constitution modifier + your Proficiency Bonus), taking 1d10 damage of your ancestry’s type on a failure and half as much on a success — 2d10 at 5th level, 3d10 at 11th, 4d10 at 17th. Uses equal your Proficiency Bonus, all back on a long rest.' },
+        { name: 'Damage Resistance', text: 'You have Resistance to the damage type determined by your Draconic Ancestry.' },
+        { name: 'Draconic Flight', text: 'At character level 5, as a Bonus Action you can sprout spectral wings for 10 minutes, giving you a Fly Speed equal to your Speed. Once used, you can’t use it again until you finish a Long Rest.' },
+      ],
+    },
+    {
+      name: 'Dwarf', speed: 30, darkvision: 120,
+      traits: [
+        { name: 'Dwarven Resilience', text: 'You have Resistance to Poison damage. You also have Advantage on saving throws you make to avoid or end the Poisoned condition.' },
+        { name: 'Dwarven Toughness', text: 'Your Hit Point maximum increases by 1, and it increases by 1 again whenever you gain a level.' },
+        { name: 'Stonecunning', text: 'As a Bonus Action, you gain Tremorsense with a range of 60 feet for 10 minutes while on or touching a stone surface. Uses equal your Proficiency Bonus, all back on a Long Rest.' },
+      ],
+    },
+    {
+      name: 'Elf', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Elven Lineage', text: 'Choose a lineage from the Elven Lineages table: you gain its level 1 benefit, then its level 3 and level 5 spells, which are always prepared and can be cast once without a slot. Intelligence, Wisdom, or Charisma is your spellcasting ability for them (choose when you pick the lineage).' },
+        { name: 'Fey Ancestry', text: 'You have Advantage on saving throws you make to avoid or end the Charmed condition.' },
+        { name: 'Keen Senses', text: 'You have proficiency in the Insight, Perception, or Survival skill.' },
+        { name: 'Trance', text: 'You don’t need to sleep, and magic can’t put you to sleep. You can finish a Long Rest in 4 hours if you spend those hours in a trancelike meditation, during which you retain consciousness.' },
+      ],
+    },
+    {
+      name: 'Gnome', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Gnomish Cunning', text: 'You have Advantage on Intelligence, Wisdom, and Charisma saving throws.' },
+        { name: 'Gnomish Lineage', text: 'Choose Forest Gnome (Minor Illusion and Speak with Animals) or Rock Gnome (Mending, Prestidigitation, and a Tiny clockwork device). Intelligence, Wisdom, or Charisma is your spellcasting ability for these spells.' },
+      ],
+    },
+    {
+      name: 'Goliath', speed: 35, darkvision: 0,
+      traits: [
+        { name: 'Giant Ancestry', text: 'Choose one supernatural boon from your giant ancestry — Cloud’s Jaunt, Fire’s Burn, Frost’s Chill, Hill’s Tumble, Stone’s Endurance, or Storm’s Thunder. Uses equal your Proficiency Bonus, all back on a Long Rest.' },
+        { name: 'Large Form', text: 'At character level 5, as a Bonus Action you can become Large for 10 minutes if you are in a big enough space, gaining Advantage on Strength checks and 10 feet of Speed. Once used, you can’t use it again until you finish a Long Rest.' },
+        { name: 'Powerful Build', text: 'You have Advantage on any ability check you make to end the Grappled condition, and you count as one size larger when determining your carrying capacity.' },
+      ],
+    },
+    {
+      name: 'Halfling', speed: 30, darkvision: 0,
+      traits: [
+        { name: 'Brave', text: 'You have Advantage on saving throws you make to avoid or end the Frightened condition.' },
+        { name: 'Halfling Nimbleness', text: 'You can move through the space of any creature that is a size larger than you, but you can’t stop in the same space.' },
+        { name: 'Luck', text: 'When you roll a 1 on the d20 of a D20 Test, you can reroll the die, and you must use the new roll.' },
+        { name: 'Naturally Stealthy', text: 'You can take the Hide action even when you are obscured only by a creature that is at least one size larger than you.' },
+      ],
+    },
+    {
+      name: 'Human', speed: 30, darkvision: 0,
+      traits: [
+        { name: 'Resourceful', text: 'You gain Heroic Inspiration whenever you finish a Long Rest.' },
+        { name: 'Skillful', text: 'You gain proficiency in one skill of your choice.' },
+        { name: 'Versatile', text: 'You gain an Origin feat of your choice. Skilled is recommended.' },
+      ],
+    },
+    {
+      name: 'Orc', speed: 30, darkvision: 120,
+      traits: [
+        { name: 'Adrenaline Rush', text: 'You can take the Dash action as a Bonus Action and gain Temporary Hit Points equal to your Proficiency Bonus. Uses equal your Proficiency Bonus, all back on a short or long rest.' },
+        { name: 'Relentless Endurance', text: 'When you are reduced to 0 Hit Points but not killed outright, you can drop to 1 Hit Point instead. Once used, you can’t do so again until you finish a Long Rest.' },
+      ],
+    },
+    {
+      name: 'Tiefling', speed: 30, darkvision: 60,
+      traits: [
+        { name: 'Fiendish Legacy', text: 'Choose a legacy from the Fiendish Legacies table: you gain its level 1 benefit, then its level 3 and level 5 spells, which are always prepared and can be cast once without a slot. Intelligence, Wisdom, or Charisma is your spellcasting ability for them (choose when you pick the legacy).' },
+      ],
+    },
+  ],
 };
+
+/** The SRD race list for an edition, in the printing's own order. */
+const SRD_RACES = Object.fromEntries(Object.entries(SRD_SPECIES)
+  .map(([edition, list]) => [edition, list.map((entry) => entry.name)]));
 
 /** The SRD race list for an edition; an unknown edition falls back to 2014. */
 function srdRaces(ruleset) {
   return SRD_RACES[ruleset] || SRD_RACES['2014'];
+}
+
+/** One species' SRD entry, or null for a homebrew or unknown name. */
+function srdSpecies(name, ruleset) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return null;
+  const table = SRD_SPECIES[ruleset] || SRD_SPECIES['2014'];
+  return table.find((entry) => entry.name.toLowerCase() === key) || null;
+}
+
+/** The walking speed a species gives, or 0 when the sheet has no SRD entry. */
+function speciesSpeed(name, ruleset) {
+  const entry = srdSpecies(name, ruleset);
+  return entry ? num(entry.speed) : 0;
+}
+
+/** "Speed 25 ft · Darkvision 60 ft" — the two numbers a species fixes. */
+function speciesStatsLine(entry) {
+  if (!entry) return '';
+  const darkvision = num(entry.darkvision);
+  return [`Speed ${num(entry.speed)} ft`, darkvision ? `Darkvision ${darkvision} ft` : '']
+    .filter(Boolean).join(' · ');
+}
+
+/**
+ * Fills the Speed box from the species while it still holds what the sheet put
+ * there — the default 30 ft or the previous species' speed. A number typed in is
+ * never overwritten, and a homebrew species supplies none.
+ */
+function applySpeciesSpeed(previousName, nextName, previousRuleset, nextRuleset, target = state) {
+  const next = speciesSpeed(nextName, nextRuleset);
+  if (!next || !isObject(target.combat)) return false;
+  const before = speciesSpeed(previousName, previousRuleset);
+  const current = num(target.combat.speed, 30);
+  if (current && current !== 30 && current !== before) return false;
+  target.combat.speed = next;
+  return true;
 }
 
 /*
@@ -6092,6 +6299,24 @@ function srdSubclasses(className, ruleset) {
   if (!wanted) return [];
   const hit = Object.keys(table).find((name) => name.toLowerCase() === wanted);
   return hit ? table[hit].slice() : [];
+}
+
+/**
+ * The other printing's name for the sheet's subclass, when the two printings
+ * spell one differently. Switching edition keeps the old name, and every
+ * tagged feature then stops matching it, so level-up can name the rename
+ * instead of quietly offering no subclass features.
+ */
+function subclassRename(className, subclass, ruleset = rulesetKey()) {
+  const here = String(ruleset || '').trim() === '2024' ? '2024' : '2014';
+  const there = here === '2024' ? '2014' : '2024';
+  const key = String(subclass || '').trim().toLowerCase();
+  if (!key) return null;
+  const other = srdSubclasses(className, there);
+  const index = other.findIndex((name) => name.toLowerCase() === key);
+  if (index < 0) return null;
+  const renamed = srdSubclasses(className, here)[index];
+  return renamed ? { from: other[index], to: renamed, fromRuleset: there, toRuleset: here } : null;
 }
 
 /*
@@ -6240,6 +6465,7 @@ function identityHomebrewNote() {
 }
 
 function pickRace(value) {
+  const previous = state.meta.race;
   if (value === '__other') {
     const entered = window.prompt('Species', String(state.meta.race || ''));
     const name = String(entered || '').trim();
@@ -6250,12 +6476,48 @@ function pickRace(value) {
       return;
     }
     chooseIdentity('species', name);
+    applySpeciesSpeedFor(previous, name);
     commit();
     return;
   }
   if (!value) return;
   chooseIdentity('species', value);
+  applySpeciesSpeedFor(previous, value);
   commit();
+}
+
+/** Fills Speed from an SRD species unless a homebrew entry of that name shadows it. */
+function applySpeciesSpeedFor(previousName, nextName) {
+  if (homebrewIdentityEntry('species', nextName)) return false;
+  return applySpeciesSpeed(previousName, nextName, rulesetKey(), rulesetKey());
+}
+
+/** The SRD species on the sheet, unless a homebrew entry of that name shadows it. */
+function sheetSpecies() {
+  const name = String(state.meta.race || '').trim();
+  if (!name || homebrewIdentityEntry('species', name)) return null;
+  return srdSpecies(name, rulesetKey());
+}
+
+/** The SRD species' speed, darkvision and trait names, under the identity block. */
+function speciesNote() {
+  const entry = sheetSpecies();
+  if (!entry) return '';
+  const traits = entry.traits.map((trait) => trait.name);
+  return `<p class="ruleset-note identity-species"><strong>${esc(entry.name)}</strong> — ${esc(speciesStatsLine(entry))}${traits.length ? ` · ${esc(traits.join(', '))}` : ' · no named traits — ability scores and languages only'}</p>`;
+}
+
+/** The chosen SRD species' traits, read from the bundled table and never edited. */
+function renderSpeciesTraits() {
+  const entry = sheetSpecies();
+  if (!entry) return '';
+  return `
+    <div class="species-traits" aria-label="${esc(entry.name)} traits">
+      <p class="species-traits-head"><strong>${esc(entry.name)}</strong> <span>${esc(speciesStatsLine(entry))}</span></p>
+      ${entry.traits.length
+    ? `<ul>${entry.traits.map((trait) => `<li><strong>${esc(trait.name)}.</strong> ${esc(trait.text)}</li>`).join('')}</ul>`
+    : '<p class="species-traits-none">No named traits in the SRD — the species grants ability scores and languages only.</p>'}
+    </div>`;
 }
 
 /** A background picker: the SRD's short list plus any value already on the sheet. */
@@ -7143,6 +7405,7 @@ function renderFeatures() {
         </div>
       </div>
       ${renderClassResources()}
+      ${renderSpeciesTraits()}
       <div class="feature-list">
         ${state.features.length ? state.features.map((feature) => {
           // A counter is opt-in, so a feature without one renders as it always did.

@@ -1069,6 +1069,27 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 .feature-head input { font-weight: 600; }
 .feature-row textarea { background: #ffffff; }
 
+/* The chosen species' SRD speed, darkvision and traits, read-only. */
+.species-traits {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border-left: 2px solid var(--text);
+  background: rgba(0, 0, 0, 0.025);
+  border-radius: 0 9px 9px 0;
+}
+.species-traits-head {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 12.5px;
+}
+.species-traits-head span { color: var(--muted); }
+.species-traits ul { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 4px; }
+.species-traits li { font-size: 12px; line-height: 1.45; }
+.species-traits-none { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+
 .feature-uses {
   display: flex;
   align-items: center;
@@ -1876,6 +1897,10 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
   .identity-grid { gap: 6pt 10pt; margin-top: 8pt; }
   .quick-stats { gap: 6pt; }
   .ruleset-note { font-size: 8pt; margin-top: 6pt; }
+  .species-traits { padding: 4pt 5pt; margin-bottom: 6pt; }
+  .species-traits-head { font-size: 8.5pt; }
+  .species-traits ul { margin-top: 3pt; gap: 2pt; }
+  .species-traits li, .species-traits-none { font-size: 7.8pt; }
   .name-input {
     font-size: 20pt;
     padding: 0 0 2pt;
