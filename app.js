@@ -16,7 +16,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.39.0';
+const APP_VERSION = '1.40.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -573,7 +573,7 @@ function defaultState() {
       skillGrants: { species: [], subclass: [], background: [] },
       toolGrants: { species: [], subclass: [], background: [] },
       languageGrants: { species: [], subclass: [], background: [] },
-      // No background until one is chosen: the SRD's list differs by edition,
+      // No background until one is chosen: the list differs by edition,
       // so a fresh sheet grants nothing rather than naming a background the
       // chosen rules do not carry.
       background: '',
@@ -652,6 +652,44 @@ function defaultState() {
     effects: [],
     notes: '',
   };
+}
+
+/**
+ * A sheet with nothing on it: no class, species, equipment or features, and a
+ * flat 10 in every ability. The guided build is the faster way to a playable
+ * character; this is the path for a homebrew class, or for someone who already
+ * has the character on paper and only wants a sheet to fill in.
+ */
+function blankState() {
+  const sheet = defaultState();
+  sheet.meta.name = '';
+  sheet.meta.className = '';
+  sheet.meta.race = '';
+  sheet.meta.subclass = '';
+  sheet.meta.background = '';
+  sheet.meta.alignment = '';
+  sheet.meta.player = '';
+  sheet.meta.campaign = '';
+  sheet.meta.xp = 0;
+  sheet.abilities = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+  ABILITIES.forEach((ability) => {
+    sheet.saveProfs[ability.key] = false;
+  });
+  SKILLS.forEach((skill) => {
+    sheet.skillProfs[skill.key] = 0;
+  });
+  sheet.combat.ac = 10;
+  sheet.combat.maxHp = 10;
+  sheet.combat.curHp = 10;
+  sheet.combat.hitDie = 'd8';
+  sheet.combat.hitDiceTotal = 1;
+  sheet.combat.hitDiceUsed = 0;
+  sheet.attacks = [];
+  sheet.inventory = [];
+  sheet.currency = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 };
+  sheet.features = [];
+  sheet.spellcasting.spells = [];
+  return sheet;
 }
 
 /** Deep-fills missing keys from the defaults so older/partial saves still work. */
@@ -940,6 +978,23 @@ function parseDice(expression) {
 const app = document.getElementById('app');
 
 let state = loadState();
+
+/**
+ * Whether this browser holds a character. A first visit has no save, so it
+ * opens on the start screen instead of on a character nobody created.
+ */
+function hasSavedSheet() {
+  try {
+    return Boolean(localStorage.getItem(STORAGE_KEY));
+  } catch (error) {
+    return false;
+  }
+}
+let hasCharacter = hasSavedSheet();
+/* "New character" pressed on a sheet: the start screen is showing, but nothing
+   has been replaced until a starting point is chosen. */
+let startPrompt = false;
+
 let restorePoints = readRestorePoints();
 let lastEditAt = Date.now();
 let lastCheckpointAt = 0;
@@ -4101,7 +4156,11 @@ function importCsv(text, filename) {
     return;
   }
 
-  const next = normalize(mergeDefaults(defaultState(), JSON.parse(JSON.stringify(state))));
+  // A CSV merges its rows onto the sheet it is given. With no character yet,
+  // that is the blank sheet rather than the prepared Fighter, and the saved
+  // sheet is untouched until the import is confirmed.
+  const base = hasCharacter ? state : blankState();
+  const next = normalize(mergeDefaults(defaultState(), JSON.parse(JSON.stringify(base))));
   const result = applyCsv(next, rows);
   if (result.error) {
     toast('Import failed', result.error);
@@ -4121,9 +4180,11 @@ function importCsv(text, filename) {
   );
   if (!confirmed) return;
 
-  pushRestorePoint('Before CSV import', state);
+  if (hasCharacter) pushRestorePoint('Before CSV import', state);
   lastEditAt = Date.now();
   state = next;
+  hasCharacter = true;
+  startPrompt = false;
   commit();
   toast('CSV imported', `${result.updated} updated · ${result.added} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`);
 }
@@ -5608,7 +5669,7 @@ function closeBuilder() {
   document.body.style.overflow = '';
   builderDraft = null;
   builderFocus = '';
-  const trigger = document.querySelector('[data-action="build-character"]');
+  const trigger = document.querySelector('[data-action="new-character"]');
   if (trigger) trigger.focus();
 }
 
@@ -5828,8 +5889,13 @@ function applyBuilder() {
   const scores = builderScores(draft);
   const hp = builderMaxHp(info.die, abilityMod(scores.con), draft.level);
   const name = draft.name.trim() || 'New Adventurer';
-  const confirmed = window.confirm(`Create ${name} — ${draft.className} ${clamp(num(draft.level, 1), 1, 20)}?\n\nThe current sheet is kept under History.`);
-  if (!confirmed) return;
+  // On the first character there is nothing to replace, so there is nothing to
+  // ask about; on a sheet the existing character is named and kept.
+  if (hasCharacter) {
+    const who = String(state.meta.name || '').trim() || 'Your current character';
+    const confirmed = window.confirm(`Create ${name} — ${draft.className} ${clamp(num(draft.level, 1), 1, 20)}?\n\n${who} is kept under History.`);
+    if (!confirmed) return;
+  }
 
   const sheet = defaultState();
   sheet.meta.name = name;
@@ -5896,10 +5962,12 @@ function applyBuilder() {
     srd: entry.feature.name,
   }));
 
-  pushRestorePoint('Before character build', state);
+  if (hasCharacter) pushRestorePoint('Before character build', state);
   lastEditAt = Date.now();
   state = sheet;
   rolls = [];
+  hasCharacter = true;
+  startPrompt = false;
   commit();
   closeBuilder();
   toast(`${name} created`, `${sheet.meta.className} ${sheet.meta.level} · ${hp} HP · ${sheet.attacks.length} attack${sheet.attacks.length === 1 ? '' : 's'}`);
@@ -6725,15 +6793,51 @@ levelOverlay.addEventListener('change', (event) => {
   renderLevelUp();
 });
 
-function newSheet() {
-  const confirmed = window.confirm('Start a new character sheet? Your current one is kept under History.');
-  if (!confirmed) return;
-  pushRestorePoint('Before new sheet', state);
+/*
+ * Starting a character is one door, whichever way it is done. The start screen
+ * is what a browser with no save opens on, and **New character** on the sheet
+ * shows the same screen without touching the saved sheet. Every path out of it
+ * — guided build, blank sheet, import — ends on the same editable sheet, so
+ * there is no separate "create mode" to be in once a character exists.
+ */
+function openStart() {
+  startPrompt = hasCharacter;
+  render();
+  window.scrollTo(0, 0);
+}
+
+function leaveStart() {
+  if (!hasCharacter) return;
+  startPrompt = false;
+  render();
+  window.scrollTo(0, 0);
+}
+
+/** Replaces the sheet with a new one; an existing character stays under History. */
+function startFromScratch(sheet, reason) {
+  if (hasCharacter) {
+    const who = String(state.meta.name || '').trim() || 'Your current character';
+    if (!window.confirm(`Start a new character? ${who} is kept under History.`)) return false;
+    pushRestorePoint(reason, state);
+  }
   lastEditAt = Date.now();
-  state = defaultState();
+  state = sheet;
   rolls = [];
+  hasCharacter = true;
+  startPrompt = false;
   commit();
-  toast('New sheet', 'Your previous sheet is available under History.');
+  return true;
+}
+
+function startBlank() {
+  if (!startFromScratch(blankState(), 'Before blank sheet')) return;
+  toast('Blank sheet', 'Fill in the identity block, then the rest of the sheet.');
+}
+
+/** Opens the file picker; nothing is replaced unless the import is confirmed. */
+function startImport() {
+  const input = document.getElementById('import-file');
+  if (input) input.click();
 }
 
 /* ------------------------------------------------------------------ */
@@ -6813,7 +6917,6 @@ function renderIdentity(pb) {
         </div>
         ${subclassNote()}
         <div class="identity-actions">
-          <button type="button" class="btn small" data-action="build-character" title="Build a character from the SRD">Build character</button>
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
         ${renderXpProgress()}
@@ -8468,6 +8571,55 @@ function renderNotes() {
     </section>`;
 }
 
+/*
+ * The start screen: the only place a character begins. It is the whole page on
+ * a first visit, and the same screen over an existing sheet when **New
+ * character** is pressed. Each path below ends on the ordinary sheet.
+ */
+function startView() {
+  const who = String(state.meta.name || '').trim() || 'this character';
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">⚔</span>
+        <div>
+          <h1>Adventurer’s Ledger</h1>
+          <p>Solo character sheet</p>
+        </div>
+      </div>
+      ${hasCharacter ? '<div class="topbar-actions"><button type="button" class="btn small" data-action="cancel-start">Back to my character</button></div>' : ''}
+    </header>
+    <main class="sheet start-sheet">
+      <section class="card start-screen" aria-label="Start a character">
+        <p class="start-eyebrow">${hasCharacter ? 'New character' : 'Start here'}</p>
+        <h2 class="start-title">${hasCharacter ? 'Start a new character' : 'Create your character'}</h2>
+        <p class="start-lead">Every character begins here, then lives on one sheet: the same cards for one you build, one you fill in yourself, and one you import. Once you start, you are editing — there is no separate create mode.</p>
+        ${hasCharacter ? `<p class="start-current"><strong>${esc(who)}</strong> stays exactly as it is until you choose a starting point, and is kept under History when you do. <button type="button" class="link-btn" data-action="cancel-start">Keep my current character</button></p>` : ''}
+        <div class="start-paths">
+          <button type="button" class="start-path" data-action="start-build">
+            <span class="start-path-head"><strong>Guided build</strong><span class="start-path-tag">Five steps</span></span>
+            <span>Class and level, ability scores, skills, kit, review — a playable sheet at the end.</span>
+          </button>
+          <button type="button" class="start-path" data-action="start-blank">
+            <span class="start-path-head"><strong>Blank sheet</strong></span>
+            <span>Empty fields to fill in yourself, for a homebrew class or a character already written down.</span>
+          </button>
+          <button type="button" class="start-path" data-action="start-import">
+            <span class="start-path-head"><strong>Import a sheet</strong></span>
+            <span>A JSON backup or a CSV from this sheet. Rows a CSV does not mention are kept.</span>
+          </button>
+        </div>
+      </section>
+      <footer class="footer">
+        <span>${hasCharacter ? 'Your current character is saved in this browser.' : 'Nothing is saved until you choose where to begin.'}</span>
+        <span>SRD 5.1 &amp; 5.2 data © Wizards of the Coast, CC BY 4.0.</span>
+        <span>Built for a lone adventurer.</span>
+        <span class="footer-version" title="Adventurer’s Ledger version">v${APP_VERSION}</span>
+      </footer>
+      <input type="file" id="import-file" accept="application/json,.json,text/csv,.csv" hidden>
+    </main>`;
+}
+
 function view() {
   const pb = profBonus(state.meta.level);
   return `
@@ -8491,7 +8643,7 @@ function view() {
           title="Import or export homebrew spells, weapons, armour, items, class features, species and subclasses">Homebrew</button>
         <button type="button" class="btn small" data-action="import"
           title="Import a JSON backup, or a CSV of inventory, attacks, spells, tools and languages">Import</button>
-        <button type="button" class="btn small" data-action="new-sheet">New sheet</button>
+        <button type="button" class="btn small" data-action="new-character" title="Start a new character: guided build, blank sheet or import">New character</button>
       </div>
     </header>
     <main class="sheet">
@@ -8573,7 +8725,7 @@ function render() {
   const isNewRow = Boolean(pendingFocus);
   pendingFocus = null;
 
-  app.innerHTML = view();
+  app.innerHTML = hasCharacter && !startPrompt ? view() : startView();
 
   if (!requested) return;
   const target = Array.from(app.querySelectorAll('[data-focus-key]'))
@@ -8701,8 +8853,20 @@ app.addEventListener('click', (event) => {
     case 'build-abilities':
       openBuild();
       break;
-    case 'build-character':
+    case 'new-character':
+      openStart();
+      break;
+    case 'cancel-start':
+      leaveStart();
+      break;
+    case 'start-build':
       openBuilder();
+      break;
+    case 'start-blank':
+      startBlank();
+      break;
+    case 'start-import':
+      startImport();
       break;
     case 'add-row':
       addRow(list);
@@ -8902,9 +9066,6 @@ app.addEventListener('click', (event) => {
     case 'homebrew':
       openHomebrew();
       break;
-    case 'new-sheet':
-      newSheet();
-      break;
     default:
       break;
   }
@@ -8961,10 +9122,15 @@ document.addEventListener('change', (event) => {
     const carriedNote = carriedHomebrew.entries.length
       ? `\n\n${carriedHomebrew.entries.length} homebrew ${carriedHomebrew.entries.length === 1 ? 'entry' : 'entries'} will join your library.`
       : '';
-    if (!window.confirm(`Import ${who}? Your current sheet is kept under History.${carriedNote}`)) return;
-    pushRestorePoint('Before import', state);
+    const question = hasCharacter
+      ? `Import ${who}? Your current sheet is kept under History.${carriedNote}`
+      : `Import ${who}?${carriedNote}`;
+    if (!window.confirm(question)) return;
+    if (hasCharacter) pushRestorePoint('Before import', state);
     lastEditAt = Date.now();
     state = normalize(mergeDefaults(defaultState(), imported));
+    hasCharacter = true;
+    startPrompt = false;
     let mergedHomebrew = null;
     if (carriedHomebrew.entries.length) {
       mergedHomebrew = mergeHomebrewEntries(homebrew.entries, carriedHomebrew.entries);

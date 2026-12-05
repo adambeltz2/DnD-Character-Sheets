@@ -113,6 +113,7 @@ const functions = [
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
   'conditionDisadvantage', 'conditionAdvantage', 'conditionAutoFail',
+  'emptySlots', 'defaultState', 'blankState',
 ];
 
 const code = [
@@ -155,6 +156,7 @@ const code = [
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
+  '  emptySlots, defaultState, blankState,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -2145,6 +2147,28 @@ api.setState({ abilities: {}, skillProfs: {}, meta: { level: 1, ruleset: '2014' 
 eq('2014 calls it Inspiration', api.inspirationLabel(), 'Inspiration');
 api.setState({ abilities: {}, skillProfs: {}, meta: { level: 1, ruleset: '2024' } });
 eq('2024 calls it Heroic Inspiration', api.inspirationLabel(), 'Heroic Inspiration');
+
+/* ---------------------------------------------------------------- */
+/* Starting a character                                               */
+/* ---------------------------------------------------------------- */
+
+const blank = api.blankState();
+eq('a blank sheet names no class', blank.meta.className, '');
+eq('a blank sheet names no species', blank.meta.race, '');
+eq('a blank sheet names no subclass', blank.meta.subclass, '');
+eq('a blank sheet names no background', blank.meta.background, '');
+eq('a blank sheet starts at level 1', blank.meta.level, 1);
+eq('a blank sheet starts every ability at 10', JSON.stringify(blank.abilities), '{"str":10,"dex":10,"con":10,"int":10,"wis":10,"cha":10}');
+eq('a blank sheet has no attacks', blank.attacks.length, 0);
+eq('a blank sheet has no inventory', blank.inventory.length, 0);
+eq('a blank sheet has no features', blank.features.length, 0);
+eq('a blank sheet has no spells', blank.spellcasting.spells.length, 0);
+eq('a blank sheet has no skill proficiencies', api.SKILLS.every((skill) => blank.skillProfs[skill.key] === 0), true);
+eq('a blank sheet has no save proficiencies', api.ABILITIES.every((ability) => blank.saveProfs[ability.key] === false), true);
+eq('a blank sheet has 10 HP', [blank.combat.curHp, blank.combat.maxHp].join('/'), '10/10');
+eq('a blank sheet is still a legal sheet to normalize', JSON.stringify(api.normalize(blank).meta).length > 0, true);
+eq('the prepared default sheet is unchanged', api.defaultState().meta.className, 'Fighter');
+eq('the prepared default sheet still has its kit', api.defaultState().inventory.length, 3);
 
 /* ---------------------------------------------------------------- */
 /* Report                                                            */
