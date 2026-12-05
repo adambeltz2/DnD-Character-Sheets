@@ -19,6 +19,8 @@ const source = fs.readFileSync(appPath, 'utf8');
 // The species-choice data is a page script, so the tests load it the same way.
 const originsSource = fs.readFileSync(path.join(__dirname, '..', 'srd-origins.js'), 'utf8')
   .replace('window.SRD_ORIGINS', 'globalThis.SRD_ORIGINS');
+const itemsSource = fs.readFileSync(path.join(__dirname, '..', 'srd-items.js'), 'utf8')
+  .replace('window.SRD_ITEMS', 'globalThis.SRD_ITEMS');
 
 /* ---------------------------------------------------------------- */
 /* Reading the real implementations out of app.js                     */
@@ -82,13 +84,13 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
-  'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014'];
+  'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'abilityLabel', 'asiGains', 'asiOverCap', 'asiSummary', 'isAsiFeature',
   'originGains', 'builderScores', 'speciesChoices', 'speciesChoice', 'speciesChoiceAsi', 'speciesChoiceLabel',
-  'masteryAllowance', 'masteredCount', 'subclassLevel',
+  'masteryAllowance', 'masteredCount', 'subclassLevel', 'xpProgress', 'inspirationLabel', 'itemsData',
   'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'srdSubclasses', 'subclassRename',
@@ -114,7 +116,9 @@ const functions = [
 ];
 
 const code = [
+  'global.window = global;',
   originsSource,
+  itemsSource,
   ...constants.map((name) => declaration(`const ${name} =`)),
   ...functions.map((name) => functionDeclaration(name)),
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
@@ -127,6 +131,7 @@ const code = [
     'hitDieFaces, hitDieAverage, levelUpHp, abilityLabel, asiGains, asiOverCap, asiSummary, isAsiFeature,',
   '  originGains, builderScores, SPECIES_ASI_2014, speciesChoices, speciesChoice, speciesChoiceAsi, speciesChoiceLabel,',
   '  masteryAllowance, masteredCount, subclassLevel, WEAPON_MASTERY, SUBCLASS_LEVEL_2014,',
+  '  XP_THRESHOLDS, xpProgress, inspirationLabel, itemsData,',
   '  featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
@@ -2092,6 +2097,37 @@ eq('a 2014 wizard gets its subclass at 2nd', api.subclassLevel('Wizard', '2014')
 eq('a 2014 fighter gets its subclass at 3rd', api.subclassLevel('Fighter', '2014'), 3);
 eq('every 2024 class gets its subclass at 3rd', api.subclassLevel('Cleric', '2024'), 3);
 eq('an unknown class falls back to 3rd', api.subclassLevel('Gunslinger', '2014'), 3);
+
+/* ---------------------------------------------------------------- */
+/* Magic items, experience and inspiration                            */
+/* ---------------------------------------------------------------- */
+
+eq('the 2014 magic-item library has 362 entries', api.itemsData().length, 362);
+api.setState({ abilities: {}, skillProfs: {}, meta: { level: 1, ruleset: '2024' } });
+eq('the 2024 magic-item library has 262 entries', api.itemsData().length, 262);
+const adamantine = api.itemsData().find((item) => item.name === 'Adamantine Armor');
+eq('Adamantine Armor is armor', adamantine.type, 'Armor');
+eq('Adamantine Armor is uncommon', adamantine.rarity, 'Uncommon');
+eq('Adamantine Armor needs no attunement', adamantine.attunement, false);
+ok('Adamantine Armor carries its printed text', /critical hit against you becomes a normal hit/i.test(adamantine.desc));
+eq('the 2024 healing potions vary by rarity', api.itemsData().find((item) => item.name === 'Potions of Healing').rarity, 'Rarity Varies');
+eq('the 2014 cloak of protection needs attunement', api.itemsData().find((item) => item.name === 'Cloak of Protection').attunement, true);
+eq('the 2014 ring of invisibility needs attunement', api.itemsData().find((item) => item.name === 'Ring of Invisibility').attunement, true);
+
+eq('the XP table starts at 0', api.XP_THRESHOLDS[0], 0);
+eq('level 2 begins at 300 XP', api.XP_THRESHOLDS[1], 300);
+eq('level 5 begins at 6,500 XP', api.XP_THRESHOLDS[4], 6500);
+eq('level 20 begins at 355,000 XP', api.XP_THRESHOLDS[19], 355000);
+eq('the XP table is ascending', api.XP_THRESHOLDS.every((value, index, all) => index === 0 || value > all[index - 1]), true);
+eq('halfway to level 2 is 150 / 300', JSON.stringify(api.xpProgress(1, 150)), '{"base":0,"next":300,"into":150,"need":300,"pct":50,"atMax":false,"enough":false}');
+eq('XP below the level floor does not go negative', api.xpProgress(5, 100).into, 0);
+eq('enough XP for the next level is flagged', api.xpProgress(2, 900).enough, true);
+eq('a 20th-level sheet is at the top', api.xpProgress(20, 400000).atMax, true);
+
+api.setState({ abilities: {}, skillProfs: {}, meta: { level: 1, ruleset: '2014' } });
+eq('2014 calls it Inspiration', api.inspirationLabel(), 'Inspiration');
+api.setState({ abilities: {}, skillProfs: {}, meta: { level: 1, ruleset: '2024' } });
+eq('2024 calls it Heroic Inspiration', api.inspirationLabel(), 'Heroic Inspiration');
 
 /* ---------------------------------------------------------------- */
 /* Report                                                            */

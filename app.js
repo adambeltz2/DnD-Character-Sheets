@@ -6,12 +6,17 @@
    ========================================================= */
 
 const STORAGE_KEY = 'solo-dnd-sheet-v1';
+const LAST_EXPORT_KEY = 'solo-dnd-sheet-last-export';
+const BACKUP_DAYS = 14;
+let backupDismissed = false;
+let externalChange = false;
+let saveFailed = false;
 const HISTORY_KEY = 'solo-dnd-sheet-history-v1';
 const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.37.0';
+const APP_VERSION = '1.38.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -212,6 +217,35 @@ const CONDITIONS = [
     rolls: { autoFailSaves: ['str', 'dex'] },
   },
 ];
+
+/* The experience needed for each level, the same table in both printings. */
+const XP_THRESHOLDS = [
+  0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
+  85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000,
+];
+
+/** How far the sheet's XP has climbed inside its level, and what comes next. */
+function xpProgress(level, xp) {
+  const lvl = clamp(Math.round(num(level, 1)), 1, 20);
+  const points = Math.max(0, Math.round(num(xp)));
+  if (lvl >= 20) {
+    return { base: XP_THRESHOLDS[19], next: null, into: 0, need: 0, pct: 100, atMax: true, enough: false };
+  }
+  const base = XP_THRESHOLDS[lvl - 1];
+  const next = XP_THRESHOLDS[lvl];
+  const span = next - base;
+  const into = clamp(points - base, 0, span);
+  return {
+    base, next, into, need: span,
+    pct: span > 0 ? Math.round((into / span) * 100) : 0,
+    atMax: false,
+    enough: points >= next,
+  };
+}
+
+function inspirationLabel() {
+  return rulesetKey() === '2024' ? 'Heroic Inspiration' : 'Inspiration';
+}
 
 const RULESETS = {
   '2014': {
@@ -479,6 +513,7 @@ const SRD_TABS = [
   { key: 'weapons', label: 'Weapons' },
   { key: 'armor', label: 'Armor' },
   { key: 'gear', label: 'Gear' },
+  { key: 'items', label: 'Magic items' },
   { key: 'features', label: 'Features' },
   { key: 'feats', label: 'Feats' },
   { key: 'species', label: 'Species' },
@@ -652,6 +687,9 @@ function normalize(sheet) {
   // is then legal no matter where the sheet came from.
   sheet.meta.level = clamp(Math.round(num(sheet.meta.level, 1)), 1, 20);
   sheet.meta.subclass = String(sheet.meta.subclass || '');
+  sheet.meta.xp = Math.max(0, Math.round(num(sheet.meta.xp)));
+  // Inspiration is one flag: held or not. Every older sheet reads as not held.
+  sheet.meta.inspiration = sheet.meta.inspiration === true;
   // Only known skills are kept, so a hand-edited save cannot point a grant at
   // a key that would never render.
   const skillGrantList = (value) => (Array.isArray(value) ? value : [])
@@ -778,6 +816,8 @@ function normalize(sheet) {
   sheet.inventory.forEach((item) => {
     if (!item || typeof item !== 'object') return;
     if (item.attuned !== true) delete item.attuned;
+    if (typeof item.notes === 'string' && item.notes.trim()) item.notes = item.notes.slice(0, 3000);
+    else delete item.notes;
   });
   if (!Array.isArray(sheet.features)) sheet.features = [];
   // Uses are opt-in: a feature with no counter stays exactly the row it was.
@@ -954,10 +994,13 @@ function saveNow() {
   try {
     checkpointBeforeWrite();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    saveFailed = false;
     setSaveBadge('Saved', false);
   } catch (error) {
     console.warn('Could not save sheet:', error);
+    saveFailed = true;
     setSaveBadge('Save failed', false);
+    toast('Could not save', 'Browser storage is full. Export JSON before closing this tab.');
   }
 }
 
@@ -1166,6 +1209,8 @@ let srdTriggerTab = 'spells';
 let srdQuery = '';
 let srdFailed = false;
 let srdVisible = [];
+/* Spell filters are a view, not sheet state, so they are not saved or exported. */
+const spellFilter = { query: '', level: 'all', ritual: false, concentration: false };
 // Tracked while the bundled weapons are fetched for the attack rows, so a
 // failed fetch does not retry on every render.
 let srdWeaponsLoading = false;
@@ -1173,6 +1218,29 @@ const srdWeaponsFailed = new Set();
 
 function srdData() {
   return (window.SRD && window.SRD[rulesetKey()]) || null;
+}
+
+/** Magic items are their own file, fetched only when that library tab opens. */
+function itemsData() {
+  return (window.SRD_ITEMS && window.SRD_ITEMS[rulesetKey()]) || null;
+}
+
+const itemsLoads = {};
+function loadItemsData(edition = rulesetKey()) {
+  if (window.SRD_ITEMS && window.SRD_ITEMS[edition]) return Promise.resolve(true);
+  if (!itemsLoads[edition]) {
+    itemsLoads[edition] = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'srd-items.js';
+      script.onload = () => resolve(true);
+      script.onerror = () => reject(new Error('Could not load srd-items.js'));
+      document.head.append(script);
+    }).catch((error) => {
+      delete itemsLoads[edition];
+      throw error;
+    });
+  }
+  return itemsLoads[edition];
 }
 
 /**
@@ -1254,6 +1322,7 @@ function srdMatches(item) {
   const haystack = [
     item.name, item.desc, item.category, item.prerequisite, item.className, item.school, item.dtype,
     item.mastery, item.time, item.range, item.duration, item.contents,
+    item.rarity, item.type, item.attunement ? 'requires attunement' : '',
     (item.classes || []).join(' '), (item.props || []).join(' '),
   ].join(' ').toLowerCase();
   return terms.every((term) => haystack.includes(term));
@@ -1310,6 +1379,10 @@ function srdRow(item, index) {
     meta = [item.category, formatCost(item.cost), item.weight ? `${item.weight} lb` : ''].filter(Boolean).join(' · ');
     extra = item.contents ? `Contains ${item.contents}` : '';
     actions = addButton('pack', 'Add to pack');
+  } else if (srdTab === 'items') {
+    meta = [item.type, item.rarity, item.attunement ? 'requires attunement' : 'no attunement']
+      .filter(Boolean).join(' · ');
+    actions = addButton('magic', 'Add to pack');
   } else if (srdTab === 'feats') {
     meta = featMetaLine(item);
     actions = addButton('feat', 'Add feat');
@@ -1346,15 +1419,16 @@ function renderSrdList() {
   const list = document.getElementById('srd-list');
   if (!list) return;
   const count = document.getElementById('srd-count');
-  const data = srdData();
+  const data = srdTab === 'items' ? itemsData() : srdData();
   // Species and subclasses are homebrew-only tabs, so they still list even if
   // the edition's data file has not loaded (or could not).
   const localBrew = homebrewTabEntries(srdTab);
 
   if (!data && !localBrew.length) {
     srdVisible = [];
+    const file = srdTab === 'items' ? 'srd-items.js' : RULESETS[rulesetKey()].file;
     list.innerHTML = srdFailed
-      ? `<li class="srd-empty">Could not load ${esc(RULESETS[rulesetKey()].file)}. Check that it sits next to index.html, then reopen this panel.</li>`
+      ? `<li class="srd-empty">Could not load ${esc(file)}. Check that it sits next to index.html, then reopen this panel.</li>`
       : '<li class="srd-empty">Loading the SRD library…</li>';
     if (count) count.textContent = '';
     return;
@@ -1384,8 +1458,10 @@ function startSrdLoad() {
   const edition = rulesetKey();
   srdFailed = false;
   renderSrdList();
-  if (srdData()) return;
-  loadSrdData()
+  const loaded = srdTab === 'items' ? itemsData() : srdData();
+  if (loaded) return;
+  const load = srdTab === 'items' ? loadItemsData(edition) : loadSrdData(edition);
+  load
     .then(() => {
       if (edition === rulesetKey()) renderSrdList();
     })
@@ -1433,6 +1509,14 @@ function srdCopyRow(mode, item) {
   if (mode === 'pack') {
     return { id: uid(), name: item.name, qty: num(item.qty, 1) || 1, weight: num(item.weight), srd: item.name };
   }
+  if (mode === 'magic') {
+    // Magic items usually weigh nothing, so the description matters more than
+    // a weight; it travels with the copy and opens under the row.
+    return {
+      id: uid(), name: item.name, qty: 1, weight: 0, attuned: false,
+      notes: item.desc || '', srd: item.name,
+    };
+  }
   if (mode === 'feature') {
     const notes = [item.className && `${item.className} ${item.level}`.trim(), item.desc].filter(Boolean).join(' · ');
     return { id: uid(), name: item.name, notes, srd: item.name };
@@ -1475,7 +1559,7 @@ function addFromSrd(mode, item) {
   if (!row) return;
   if (mode === 'spell') state.spellcasting.spells.push(row);
   else if (mode === 'attack') state.attacks.push(row);
-  else if (mode === 'pack') state.inventory.push(row);
+  else if (mode === 'pack' || mode === 'magic') state.inventory.push(row);
   else if (mode === 'feature' || mode === 'feat') state.features.push(row);
   commit();
   toast(`${item.name} added`, 'It is a copy — edit it on the sheet and your homebrew wins.');
@@ -2064,7 +2148,7 @@ function homebrewTabEntries(tab) {
 }
 
 function libraryEntries(tab) {
-  const srd = (srdData() && srdData()[tab]) || [];
+  const srd = tab === 'items' ? (itemsData() || []) : ((srdData() && srdData()[tab]) || []);
   const brew = homebrewTabEntries(tab);
   if (!brew.length) return srd;
   const names = new Set(brew.map((entry) => String(entry.name || '').trim().toLowerCase()));
@@ -3691,9 +3775,75 @@ function exportSheet() {
   const carried = payload.homebrew ? payload.homebrew.length : 0;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const filename = downloadBlob(`${fileSlug()}-sheet-${dateStamp()}.json`, blob);
+  markExported();
   toast('Sheet exported', carried
     ? `${filename} · ${carried} homebrew ${carried === 1 ? 'entry' : 'entries'} included`
     : filename);
+  render();
+}
+
+function lastExportAt() {
+  try {
+    return num(localStorage.getItem(LAST_EXPORT_KEY));
+  } catch (error) {
+    return 0;
+  }
+}
+
+function markExported() {
+  try {
+    localStorage.setItem(LAST_EXPORT_KEY, String(Date.now()));
+  } catch (error) {
+    /* A full store is already reported by the save badge. */
+  }
+}
+
+/** A sheet worth reminding about: the reader has made it their own. */
+function sheetStarted() {
+  const meta = state.meta;
+  return Boolean(
+    String(meta.name || '').trim() && String(meta.name).trim() !== 'New Adventurer'
+    || num(meta.level, 1) > 1
+    || num(meta.xp) > 0
+    || String(meta.subclass || '').trim()
+    || String(state.notes || '').trim()
+  );
+}
+
+function backupDue() {
+  if (!sheetStarted() || backupDismissed) return false;
+  const last = lastExportAt();
+  return !last || Date.now() - last > BACKUP_DAYS * 86400000;
+}
+
+/** One banner for the two things a browser save cannot do by itself. */
+function renderSafetyBanner() {
+  if (externalChange) {
+    return `
+      <div class="safety-banner" role="status">
+        <div>
+          <strong>This sheet changed in another tab.</strong>
+          <span class="hint">This tab is out of date. Load the other version, or keep editing here and this tab's next save wins.</span>
+        </div>
+        <div class="safety-actions">
+          <button type="button" class="btn small" data-action="safety-load">Load other version</button>
+          <button type="button" class="link-btn" data-action="safety-dismiss">Keep this tab</button>
+        </div>
+      </div>`;
+  }
+  if (!backupDue()) return '';
+  const last = lastExportAt();
+  return `
+      <div class="safety-banner" role="status">
+        <div>
+          <strong>${last ? `Last backup ${esc(timeAgo(last))}.` : 'No backup yet.'}</strong>
+          <span class="hint">A browser profile can be cleared. Export JSON keeps the whole sheet, homebrew included.</span>
+        </div>
+        <div class="safety-actions">
+          <button type="button" class="btn small" data-action="export">Export JSON</button>
+          <button type="button" class="link-btn" data-action="safety-dismiss">Later</button>
+        </div>
+      </div>`;
 }
 
 /* CSV export: one row per item, filtered by the Type column. */
@@ -6559,6 +6709,28 @@ function newSheet() {
 /* Views                                                              */
 /* ------------------------------------------------------------------ */
 
+/** The XP bar toward the next level; the level itself stays a reader's choice. */
+function renderXpProgress() {
+  const meta = state.meta;
+  const progress = xpProgress(meta.level, meta.xp);
+  const level = clamp(Math.round(num(meta.level, 1)), 1, 20);
+  const detail = progress.atMax
+    ? 'Maximum level'
+    : progress.enough
+      ? `Enough XP for level ${level + 1}`
+      : `${Number(progress.into).toLocaleString()} / ${Number(progress.need).toLocaleString()} XP to level ${level + 1}`;
+  return `
+        <div class="xp-progress${progress.enough ? ' is-ready' : ''}">
+          <div class="xp-progress-head">
+            <span class="label">Experience</span>
+            <span class="hint">${esc(detail)}</span>
+          </div>
+          <div class="xp-bar" role="img" aria-label="${esc(detail)}">
+            <div class="xp-fill" style="width:${progress.pct}%"></div>
+          </div>
+        </div>`;
+}
+
 function renderIdentity(pb) {
   const dexMod = abilityMod(state.abilities.dex);
   const passive = 10 + skillBonus(SKILLS.find((skill) => skill.key === 'perception'));
@@ -6612,6 +6784,7 @@ function renderIdentity(pb) {
           <button type="button" class="btn small" data-action="build-character" title="Build a character from the SRD">Build character</button>
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
         </div>
+        ${renderXpProgress()}
         <p class="ruleset-note">${esc(RULESETS[rulesetKey()].note)}</p>
         ${speciesNote()}
         ${backgroundNote()}
@@ -7360,6 +7533,13 @@ function renderSkills() {
         <span>○ none</span><span>● proficient</span><span>★ expertise</span>
         <span>Shift-click advantage · Alt-click disadvantage</span>
       </div>
+      <details class="passive-scores">
+        <summary>Passive scores</summary>
+        <div class="passive-grid">
+          ${SKILLS.map((skill) => `<span class="passive-score"><span>${skill.label}</span><strong>${10 + skillBonus(skill)}</strong></span>`).join('')}
+        </div>
+        <p class="hint">10 + the skill's bonus. Advantage adds 5 and disadvantage subtracts 5.</p>
+      </details>
     </section>`;
 }
 
@@ -7722,6 +7902,16 @@ function renderCombat(pb) {
         <h2>Combat</h2>
         <span class="hint">Level ${clamp(num(state.meta.level, 1), 1, 20)} · Proficiency ${fmt(pb)}</span>
       </div>
+      <div class="inspiration-row">
+        <button type="button" class="condition-chip${state.meta.inspiration ? ' on' : ''}" data-action="toggle-inspiration"
+          aria-pressed="${Boolean(state.meta.inspiration)}"
+          title="${state.meta.inspiration ? 'Spend it: reroll one d20 (2024) or take it as the DM granted it (2014)' : 'Mark that the character holds inspiration'}">
+          ${esc(inspirationLabel())}
+        </button>
+        <span class="hint">${state.meta.inspiration
+          ? (rulesetKey() === '2024' ? 'Held — click to spend it on a reroll.' : 'Held — click to clear it once used.')
+          : 'Click to mark it held.'}</span>
+      </div>
       <div class="combat-grid">
         <label class="field"><span class="label">Armor Class</span>
           <input type="number" min="0" data-path="combat.ac" data-focus-key="combat.ac" value="${esc(combat.ac)}" aria-label="Armor class">
@@ -7925,6 +8115,41 @@ function renderAttacks() {
     </section>`;
 }
 
+function spellFilterActive() {
+  return Boolean(spellFilter.query.trim() || spellFilter.level !== 'all' || spellFilter.ritual || spellFilter.concentration);
+}
+
+/** A row matches the filters by its name and, when it is an SRD copy, its printed tags. */
+function spellFilterMatches(entry) {
+  const known = spellForRow(entry);
+  if (spellFilter.level !== 'all' && num(entry.level) !== num(spellFilter.level)) return false;
+  if (spellFilter.ritual && !(known && known.ritual)) return false;
+  if (spellFilter.concentration && !(known && known.concentration)) return false;
+  const terms = spellFilter.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const haystack = [entry.name, known && known.school, known && known.desc,
+    known && (known.classes || []).join(' ')].filter(Boolean).join(' ').toLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
+function renderSpellFilters(shown, total) {
+  const levelOptions = [['all', 'All levels'], ['0', 'Cantrips'], ...Array.from({ length: 9 }, (_, index) => [String(index + 1), `Level ${index + 1}`])];
+  return `
+      <div class="spell-filters">
+        <input type="search" data-spell-filter="query" data-focus-key="spell-filter-query"
+          value="${esc(spellFilter.query)}" placeholder="Filter spells…" aria-label="Filter the spell list" autocomplete="off">
+        <select data-spell-filter="level" aria-label="Filter by spell level">
+          ${levelOptions.map(([value, label]) => `<option value="${value}" ${spellFilter.level === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+        <button type="button" class="chip${spellFilter.ritual ? ' active' : ''}" data-spell-filter="ritual"
+          aria-pressed="${spellFilter.ritual}" title="Only spells with the ritual tag">Ritual</button>
+        <button type="button" class="chip${spellFilter.concentration ? ' active' : ''}" data-spell-filter="concentration"
+          aria-pressed="${spellFilter.concentration}" title="Only spells that need concentration">Concentration</button>
+        ${spellFilterActive() ? '<button type="button" class="link-btn" data-action="clear-spell-filter">Clear</button>' : ''}
+        <span class="hint">${shown} of ${total}</span>
+      </div>`;
+}
+
 function renderSpells() {
   const spell = spellStats();
   const casting = state.spellcasting;
@@ -7938,6 +8163,7 @@ function renderSpells() {
   const counted = limit ? spellCount(casting.spells, limit.kind) : null;
   const spellsOver = Boolean(limit && counted.chosen > limit.max);
   const cantripsOver = Boolean(limit && limit.cantrips > 0 && counted.cantrips > limit.cantrips);
+  const shownSpells = casting.spells.filter(spellFilterMatches);
 
   return `
     <section class="card" aria-label="Spellcasting">
@@ -7961,6 +8187,7 @@ function renderSpells() {
           <span>${limit.kind === 'known' ? 'Known' : 'Prepared'}: <strong>${counted.chosen}</strong> / ${limit.max}${spellsOver ? ' — over the limit' : ''}</span>
           ${limit.cantrips ? `<span>Cantrips: <strong>${counted.cantrips}</strong> / ${limit.cantrips}${cantripsOver ? ' — over the limit' : ''}</span>` : ''}
         </div>` : ''}
+      ${casting.spells.length ? renderSpellFilters(shownSpells.length, casting.spells.length) : ''}
 
       <div class="slots">
         ${casting.slots.map((slot, index) => {
@@ -7999,7 +8226,7 @@ function renderSpells() {
       </div>
 
       <div class="spell-list">
-        ${casting.spells.length ? casting.spells.map((entry) => {
+        ${shownSpells.length ? shownSpells.map((entry) => {
           const known = spellForRow(entry);
           const stat = known ? spellStatLine(known) : '';
           return `
@@ -8020,7 +8247,7 @@ function renderSpells() {
           </div>
           ${stat ? `<p class="spell-detail" title="${esc(known.desc || '')}">${esc(stat)}</p>` : ''}
           </div>`;
-        }).join('') : '<p class="empty">No spells yet.</p>'}
+        }).join('') : `<p class="empty">${casting.spells.length ? 'No spells match these filters.' : 'No spells yet.'}</p>`}
       </div>
       <button type="button" class="btn small" data-action="add-row" data-list="spells">+ Add spell</button>
     </section>`;
@@ -8040,6 +8267,7 @@ function renderInventory() {
         <div class="head-actions">
           <span class="hint">${state.inventory.length} item${state.inventory.length === 1 ? '' : 's'}</span>
           <button type="button" class="mini-btn" data-action="open-srd" data-tab="gear" title="Add equipment from the SRD">SRD</button>
+          <button type="button" class="mini-btn" data-action="open-srd" data-tab="items" title="Add a magic item from the SRD">Magic items</button>
         </div>
       </div>
       <div class="inv-summary ${over || tooManyAttuned ? 'over' : ''}">
@@ -8049,6 +8277,7 @@ function renderInventory() {
       </div>
       <div class="item-list">
         ${state.inventory.length ? state.inventory.map((item) => `
+          <div class="item-entry">
           <div class="item-row${item.srd ? ' is-srd' : ''}">
             <input type="checkbox" class="check item-attuned" data-list="inventory" data-id="${item.id}"
               data-field="attuned" data-focus-key="item-${item.id}-attuned"
@@ -8066,6 +8295,8 @@ function renderInventory() {
                 ${num(item.qty) > 0 ? '' : 'disabled'} title="Use one — an arrow, a potion, a charge">−1</button>
               <button type="button" class="icon-btn" data-action="remove-row" data-list="inventory" data-id="${item.id}" aria-label="Remove item">×</button>
             </div>
+          </div>
+          ${item.notes ? `<details class="item-detail"><summary>Description</summary><p>${esc(item.notes)}</p></details>` : ''}
           </div>`).join('') : '<p class="empty">Your pack is empty.</p>'}
       </div>
       <button type="button" class="btn small" data-action="add-row" data-list="inventory">+ Add item</button>
@@ -8211,6 +8442,7 @@ function view() {
       </div>
     </header>
     <main class="sheet">
+      ${renderSafetyBanner()}
       ${renderIdentity(pb)}
       <div class="columns">
         <div class="col">
@@ -8331,6 +8563,11 @@ app.addEventListener('input', (event) => {
     if (dc) dc.textContent = `CON save DC ${concentrationSaveDC(concentrationDamage)}`;
     return;
   }
+  if (target.dataset && target.dataset.spellFilter === 'query') {
+    spellFilter.query = target.value;
+    render();
+    return;
+  }
   if (target.tagName === 'SELECT' || target.type === 'checkbox') return;
   handleField(target);
 });
@@ -8361,11 +8598,25 @@ app.addEventListener('change', (event) => {
     pickSubclass(target.value);
     return;
   }
+  if (target.dataset && target.dataset.spellFilter === 'level') {
+    spellFilter.level = target.value;
+    render();
+    return;
+  }
   if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;
   handleField(target);
 });
 
 app.addEventListener('click', (event) => {
+  const filterChip = event.target.closest('button[data-spell-filter]');
+  if (filterChip) {
+    const key = filterChip.dataset.spellFilter;
+    if (key === 'ritual' || key === 'concentration') {
+      spellFilter[key] = !spellFilter[key];
+      render();
+    }
+    return;
+  }
   const trigger = event.target.closest('[data-action]');
   if (!trigger) return;
   const { action, list, id, ability, skill, level, index, expr, resource } = trigger.dataset;
@@ -8535,6 +8786,21 @@ app.addEventListener('click', (event) => {
     case 'toggle-condition':
       toggleCondition(String(trigger.dataset.key || ''));
       break;
+    case 'toggle-inspiration':
+      state.meta.inspiration = state.meta.inspiration !== true;
+      commit();
+      toast(state.meta.inspiration ? `${inspirationLabel()} gained` : `${inspirationLabel()} spent`,
+        state.meta.inspiration
+          ? (rulesetKey() === '2024' ? 'Reroll one d20 when you need it.' : 'Use it on one attack roll, ability check or saving throw.')
+          : 'Mark it again when the table grants another.');
+      break;
+    case 'clear-spell-filter':
+      spellFilter.query = '';
+      spellFilter.level = 'all';
+      spellFilter.ritual = false;
+      spellFilter.concentration = false;
+      render();
+      break;
     case 'concentration-end':
       if (clearConcentration(state)) {
         concentrationDamage = '';
@@ -8557,6 +8823,21 @@ app.addEventListener('click', (event) => {
     case 'export':
       exportSheet();
       break;
+    case 'safety-dismiss':
+      if (externalChange) externalChange = false;
+      else backupDismissed = true;
+      render();
+      break;
+    case 'safety-load': {
+      const next = loadState();
+      pushRestorePoint('Before loading the other tab', state);
+      lastEditAt = Date.now();
+      state = next;
+      externalChange = false;
+      commit();
+      toast('Other version loaded', 'This tab now matches the other tab. The old version is under History.');
+      break;
+    }
     case 'export-csv':
       exportCsv();
       break;
@@ -8581,6 +8862,19 @@ window.addEventListener('pagehide', () => {
   clearTimeout(saveTimer);
   saveTimer = null;
   saveNow();
+});
+
+/* Another tab is the one writer this page cannot see, so it is warned about. */
+window.addEventListener('storage', (event) => {
+  if (event.key !== STORAGE_KEY || !event.newValue) return;
+  externalChange = true;
+  render();
+});
+
+window.addEventListener('beforeunload', (event) => {
+  if (!saveTimer && !saveFailed) return;
+  event.preventDefault();
+  event.returnValue = '';
 });
 
 document.addEventListener('change', (event) => {

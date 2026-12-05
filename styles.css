@@ -1127,6 +1127,84 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
 .mini-btn.on { border-color: var(--gold); color: var(--gold-soft); font-weight: 600; }
 
+/* ----------------------------- experience ----------------------------- */
+
+.xp-progress { margin: 10px 0 2px; }
+.xp-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.xp-progress-head .hint { margin: 0; }
+.xp-bar {
+  height: 6px;
+  margin-top: 5px;
+  overflow: hidden;
+  background: var(--border-soft);
+  border-radius: 999px;
+}
+.xp-fill { height: 100%; width: 0; background: var(--gold); border-radius: inherit; transition: width 180ms ease; }
+.xp-progress.is-ready .xp-fill { background: var(--green, #3f7a4f); }
+
+/* ----------------------------- inspiration ----------------------------- */
+
+.inspiration-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 12px;
+}
+.inspiration-row .hint { margin: 0; }
+
+/* ----------------------------- passives ----------------------------- */
+
+.passive-scores { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border-soft); }
+.passive-scores summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.passive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 3px 10px;
+  margin-top: 7px;
+}
+.passive-score { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
+.passive-score strong { font-variant-numeric: tabular-nums; }
+.passive-scores .hint { margin: 7px 0 0; }
+
+/* ----------------------------- spell filters ----------------------------- */
+
+.spell-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 2px;
+}
+.spell-filters input[type="search"] { flex: 1 1 150px; min-width: 120px; }
+.spell-filters select { flex: 0 1 120px; }
+.spell-filters .hint { margin: 0 0 0 auto; }
+
+/* ----------------------------- item descriptions ----------------------------- */
+
+.item-entry + .item-entry { margin-top: 2px; }
+.item-detail { margin: -2px 0 7px 26px; }
+.item-detail summary { cursor: pointer; font-size: 11px; color: var(--muted); }
+.item-detail p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; white-space: pre-line; }
+
+/* ----------------------------- save safety ----------------------------- */
+
+.safety-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 13px;
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  background: rgba(180, 140, 40, 0.07);
+}
+.safety-banner > div:first-child { display: grid; gap: 2px; }
+.safety-banner .hint { margin: 0; max-width: 70ch; }
+.safety-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
 .feature-uses {
   display: flex;
   align-items: center;
@@ -1914,6 +1992,9 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 }
 
 @media print {
+  .safety-banner { display: none; }
+  .passive-scores { display: none; }
+  .spell-filters { display: none; }
   /* No paper size: print on whatever the printer is loaded with. */
   @page { margin: 12mm 11mm; }
 
