@@ -16,7 +16,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.38.0';
+const APP_VERSION = '1.39.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1540,6 +1540,8 @@ function addFromSrd(mode, item) {
     return;
   }
   if (mode === 'subclass') {
+    const timing = subclassTiming(state.meta.className, state.meta.level, rulesetKey());
+    if (!timing.ready && !window.confirm(`${item.name}: ${timing.note}\n\nChoose it anyway?`)) return;
     const entry = chooseIdentity('subclass', item.name, item);
     const skills = entrySkillLabels(entry);
     const mismatch = item.className
@@ -4486,6 +4488,32 @@ function subclassLevel(className, ruleset) {
   return found ? SUBCLASS_LEVEL_2014[found] : 3;
 }
 
+/** 1st, 2nd, 3rd … for the level a class names its subclass. */
+function ordinal(value) {
+  const n = Math.round(num(value));
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  return `${n}${suffix}`;
+}
+
+/*
+ * Whether the sheet's level has reached the subclass its class grants. The
+ * picker waits until then — a 5.1 fighter has no Champion at 1st — while the
+ * three 5.1 classes that choose at 1st (cleric, sorcerer, warlock) stay open
+ * from the first level, and every 5.2.1 class waits for 3rd.
+ */
+function subclassTiming(className, level, ruleset) {
+  const at = subclassLevel(className, ruleset);
+  const here = clamp(num(level, 1), 1, 20);
+  const name = String(className || '').trim() || 'This class';
+  return {
+    at,
+    level: here,
+    ready: here >= at,
+    note: here >= at ? '' : `${name} chooses its subclass at ${ordinal(at)} level.`,
+  };
+}
+
 /*
  * Weapon Mastery (2024). Five classes choose a number of weapons whose mastery
  * properties they can use; only the barbarian and fighter print further
@@ -5183,6 +5211,8 @@ function builderBackgroundOptions(draft) {
 /** The homebrew subclasses for a draft's class, keeping a typed value. */
 function builderSubclassOptions(draft) {
   const current = String(draft.subclass || '').trim();
+  const timing = subclassTiming(draft.className, draft.level, draft.ruleset);
+  if (!timing.ready && !current) return `<option value="">— at ${esc(ordinal(timing.at))} level —</option>`;
   const names = subclassNames(draft.className, draft.ruleset);
   const options = !current || names.includes(current) ? names : [...names, current];
   return `<option value="" ${current ? '' : 'selected'}>— none —</option>`
@@ -5248,7 +5278,7 @@ function builderCharacterStep(draft) {
         </select>
       </label>
       <label class="field"><span class="label">Subclass</span>
-        <select data-builder-field="subclass" aria-label="Subclass">
+        <select data-builder-field="subclass" aria-label="Subclass"${subclassTiming(draft.className, draft.level, draft.ruleset).ready || String(draft.subclass || '').trim() ? '' : ' disabled'}>
           ${builderSubclassOptions(draft)}
         </select>
       </label>
@@ -5261,6 +5291,7 @@ function builderCharacterStep(draft) {
         </select>
       </label>
     </div>
+    ${subclassTiming(draft.className, draft.level, draft.ruleset).ready ? '' : `<p class="hint builder-subclass-note">${esc(subclassTiming(draft.className, draft.level, draft.ruleset).note)}</p>`}
     ${builderSpeciesNote(draft)}
     <section class="builder-section">
       <h3>Class</h3>
@@ -6780,6 +6811,7 @@ function renderIdentity(pb) {
             </select>
           </label>
         </div>
+        ${subclassNote()}
         <div class="identity-actions">
           <button type="button" class="btn small" data-action="build-character" title="Build a character from the SRD">Build character</button>
           <button type="button" class="btn small" data-action="level-up">${levelUpLabel(meta)}</button>
@@ -7248,8 +7280,18 @@ function racePicker(meta) {
 
 function subclassPicker(meta) {
   const current = String(meta.subclass || '').trim();
+  const timing = subclassTiming(meta.className, meta.level, rulesetKey());
   const names = subclassNames(meta.className);
   const options = !current || names.includes(current) ? names : [...names, current];
+  // Before the level that grants the subclass there is nothing to choose, so
+  // the field waits rather than collecting a subclass early. A value already
+  // recorded stays editable, so it can be kept or cleared instead of being
+  // locked behind a disabled field.
+  if (!timing.ready && !current) {
+    return `<select data-subclass-picker data-focus-key="meta.subclass" aria-label="Subclass" disabled>
+      <option value="">— at ${esc(ordinal(timing.at))} level —</option>
+    </select>`;
+  }
   return `<select data-subclass-picker data-focus-key="meta.subclass" aria-label="Subclass">
     <option value="" ${current ? '' : 'selected'}>— none —</option>
     ${options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')}
@@ -7272,6 +7314,17 @@ function pickSubclass(value) {
   }
   chooseIdentity('subclass', value || '');
   commit();
+}
+
+/** The line under the identity grid while the subclass level is still ahead. */
+function subclassNote() {
+  const meta = state.meta;
+  const timing = subclassTiming(meta.className, meta.level, rulesetKey());
+  if (timing.ready) return '';
+  const chosen = String(meta.subclass || '').trim();
+  return `<p class="hint subclass-note">${chosen
+    ? `${esc(chosen)} is granted at ${esc(ordinal(timing.at))} level, and this sheet is ${esc(ordinal(timing.level))}. Its features are not offered until then.`
+    : esc(timing.note)}</p>`;
 }
 
 /** The description of a homebrew species or subclass chosen on this sheet. */

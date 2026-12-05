@@ -90,7 +90,7 @@ const functions = [
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
   'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'abilityLabel', 'asiGains', 'asiOverCap', 'asiSummary', 'isAsiFeature',
   'originGains', 'builderScores', 'speciesChoices', 'speciesChoice', 'speciesChoiceAsi', 'speciesChoiceLabel',
-  'masteryAllowance', 'masteredCount', 'subclassLevel', 'xpProgress', 'inspirationLabel', 'itemsData',
+  'masteryAllowance', 'masteredCount', 'subclassLevel', 'ordinal', 'subclassTiming', 'xpProgress', 'inspirationLabel', 'itemsData',
   'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'srdSubclasses', 'subclassRename',
@@ -130,7 +130,7 @@ const code = [
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
     'hitDieFaces, hitDieAverage, levelUpHp, abilityLabel, asiGains, asiOverCap, asiSummary, isAsiFeature,',
   '  originGains, builderScores, SPECIES_ASI_2014, speciesChoices, speciesChoice, speciesChoiceAsi, speciesChoiceLabel,',
-  '  masteryAllowance, masteredCount, subclassLevel, WEAPON_MASTERY, SUBCLASS_LEVEL_2014,',
+  '  masteryAllowance, masteredCount, subclassLevel, ordinal, subclassTiming, WEAPON_MASTERY, SUBCLASS_LEVEL_2014,',
   '  XP_THRESHOLDS, xpProgress, inspirationLabel, itemsData,',
   '  featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
@@ -2097,6 +2097,23 @@ eq('a 2014 wizard gets its subclass at 2nd', api.subclassLevel('Wizard', '2014')
 eq('a 2014 fighter gets its subclass at 3rd', api.subclassLevel('Fighter', '2014'), 3);
 eq('every 2024 class gets its subclass at 3rd', api.subclassLevel('Cleric', '2024'), 3);
 eq('an unknown class falls back to 3rd', api.subclassLevel('Gunslinger', '2014'), 3);
+
+// The picker opens on the level that grants the subclass, not before.
+const timing = api.subclassTiming;
+eq('a 2014 warlock patron is due at 1st', timing('Warlock', 1, '2014').ready, true);
+eq('a due subclass carries no note', timing('Warlock', 1, '2014').note, '');
+eq('a 2014 sorcerer origin is due at 1st', timing('Sorcerer', 1, '2014').ready, true);
+eq('a 2014 fighter waits for 3rd', timing('Fighter', 2, '2014').ready, false);
+eq('the waiting note names the level', timing('Fighter', 2, '2014').note, 'Fighter chooses its subclass at 3rd level.');
+eq('a 2014 wizard waits out 1st', timing('Wizard', 1, '2014').ready, false);
+eq('a 2014 wizard is ready at 2nd', timing('Wizard', 2, '2014').ready, true);
+eq('5.5e waits for 3rd even for a warlock', timing('Warlock', 2, '2024').ready, false);
+eq('5.5e is ready at 3rd', timing('Warlock', 3, '2024').ready, true);
+eq('a homebrew class waits for 3rd', timing('Tinker', 2, '2014').ready, false);
+eq('a blank class still names a level', timing('', 1, '2014').note, 'This class chooses its subclass at 3rd level.');
+eq('a low level is clamped to 1st', timing('Fighter', 0, '2014').level, 1);
+eq('ordinals read 1st through 23rd', [1, 2, 3, 4, 11, 12, 13, 21, 22, 23].map(api.ordinal).join(','),
+  '1st,2nd,3rd,4th,11th,12th,13th,21st,22nd,23rd');
 
 /* ---------------------------------------------------------------- */
 /* Magic items, experience and inspiration                            */
