@@ -84,7 +84,8 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
-  'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS'];
+  'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
+  'STORAGE_KEY', 'HISTORY_KEY'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -113,7 +114,8 @@ const functions = [
   'srdRaces', 'srdBackgrounds', 'srdBackground',
   'conditionKeys', 'concentrationSpell', 'concentrationSaveDC', 'clearConcentration',
   'conditionDisadvantage', 'conditionAdvantage', 'conditionAutoFail',
-  'emptySlots', 'defaultState', 'blankState',
+  'emptySlots', 'defaultState', 'blankState', 'mergeDefaults',
+  'hasSavedSheet', 'readRestorePoints', 'adoptSavedCharacter',
 ];
 
 const code = [
@@ -122,7 +124,15 @@ const code = [
   itemsSource,
   ...constants.map((name) => declaration(`const ${name} =`)),
   ...functions.map((name) => functionDeclaration(name)),
+  // A minimal stand-in for the browser's store, so adoption can be tested.
+  'global.localStorage = {',
+  '  data: {},',
+  '  getItem(key) { return Object.prototype.hasOwnProperty.call(this.data, key) ? this.data[key] : null; },',
+  '  setItem(key, value) { this.data[key] = String(value); },',
+  '};',
   'let state = { abilities: {}, skillProfs: {}, meta: { level: 1 } };',
+  'let hasCharacter = false;',
+  'let restorePoints = [];',
   'const api = {',
   '  num, clamp, uid, isObject, ABILITIES, SKILLS, RULESETS, abilityMod, profBonus, skillBonus, normalize, fmt, CONDITIONS,',
   '  CLASS_BUILD, BUILDER_SCORES, SRD_RACES, SRD_ALIGNMENTS, FEATURE_NAME_ALIASES,',
@@ -156,7 +166,11 @@ const code = [
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
-  '  emptySlots, defaultState, blankState,',
+  '  emptySlots, defaultState, blankState, mergeDefaults,',
+  '  STORAGE_KEY, HISTORY_KEY, hasSavedSheet, readRestorePoints, adoptSavedCharacter,',
+  '  getState: () => state,',
+  '  setHasCharacter: (next) => { hasCharacter = next; },',
+  '  getHasCharacter: () => hasCharacter,',
   '  setState: (next) => { state = next; },',
   '};',
   'api;',
@@ -2169,6 +2183,37 @@ eq('a blank sheet has 10 HP', [blank.combat.curHp, blank.combat.maxHp].join('/')
 eq('a blank sheet is still a legal sheet to normalize', JSON.stringify(api.normalize(blank).meta).length > 0, true);
 eq('the prepared default sheet is unchanged', api.defaultState().meta.className, 'Fighter');
 eq('the prepared default sheet still has its kit', api.defaultState().inventory.length, 3);
+
+/* ---------------------------------------------------------------- */
+/* A second tab's character, and the start screen                     */
+/* ---------------------------------------------------------------- */
+
+eq('a tab with nothing saved has nothing to adopt', api.adoptSavedCharacter(), false);
+eq('and still has no character', api.getHasCharacter(), false);
+
+// Another tab creates the first character while this one is on the start screen.
+localStorage.setItem(api.STORAGE_KEY, JSON.stringify({
+  meta: { name: 'From Tab A', className: 'Rogue', level: 3 },
+}));
+eq('a sheet saved by another tab is noticed', api.hasSavedSheet(), true);
+eq('and adopted before anything can replace it', api.adoptSavedCharacter(), true);
+eq('the start screen now has a character to protect', api.getHasCharacter(), true);
+eq('the adopted character is the one the other tab made', api.getState().meta.name, 'From Tab A');
+eq('the adopted class comes with it', api.getState().meta.className, 'Rogue');
+eq('the adopted level comes with it', api.getState().meta.level, 3);
+eq('a full sheet is filled in from the defaults', api.getState().combat.curHp, 12);
+eq('adopting a second time changes nothing', api.adoptSavedCharacter(), false);
+
+// A tab that already holds a character is the sheet's own warning, not this.
+api.setHasCharacter(true);
+eq('a tab showing a character does not adopt', api.adoptSavedCharacter(), false);
+eq('and leaves that character alone', api.getState().meta.name, 'From Tab A');
+
+// With no save anywhere, a new sheet still needs no confirmation.
+localStorage.data = {};
+api.setHasCharacter(false);
+eq('a cleared browser has nothing to adopt', api.adoptSavedCharacter(), false);
+eq('and no character to protect', api.getHasCharacter(), false);
 
 /* ---------------------------------------------------------------- */
 /* Report                                                            */

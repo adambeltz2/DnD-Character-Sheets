@@ -16,7 +16,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.40.0';
+const APP_VERSION = '1.40.1';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -994,6 +994,29 @@ let hasCharacter = hasSavedSheet();
 /* "New character" pressed on a sheet: the start screen is showing, but nothing
    has been replaced until a starting point is chosen. */
 let startPrompt = false;
+/* A sheet another tab saved while this one sat on the start screen. */
+let otherTabSheet = false;
+
+/**
+ * A second tab can create the character while this one is still on the start
+ * screen. A save this tab has not seen is adopted before anything replaces it,
+ * so starting a new character asks first and keeps that one under History
+ * instead of quietly overwriting it. Returns true when a save was adopted.
+ */
+function adoptSavedCharacter() {
+  if (hasCharacter || !hasSavedSheet()) return false;
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  } catch (error) {
+    return false;
+  }
+  state = normalize(mergeDefaults(defaultState(), saved));
+  hasCharacter = true;
+  // The other tab has been writing here, so take its restore points as well.
+  restorePoints = readRestorePoints();
+  return true;
+}
 
 let restorePoints = readRestorePoints();
 let lastEditAt = Date.now();
@@ -4157,8 +4180,10 @@ function importCsv(text, filename) {
   }
 
   // A CSV merges its rows onto the sheet it is given. With no character yet,
-  // that is the blank sheet rather than the prepared Fighter, and the saved
-  // sheet is untouched until the import is confirmed.
+  // that is the blank sheet rather than the prepared Fighter, and neither the
+  // saved sheet nor one another tab just created is touched before the import
+  // is confirmed.
+  adoptSavedCharacter();
   const base = hasCharacter ? state : blankState();
   const next = normalize(mergeDefaults(defaultState(), JSON.parse(JSON.stringify(base))));
   const result = applyCsv(next, rows);
@@ -5870,6 +5895,9 @@ function updateBuilderStatus() {
 function applyBuilder() {
   const draft = builderDraft;
   if (!draft) return;
+  // A character saved by another tab while this draft was open is still on the
+  // sheet: creating this one replaces it, so it is named and kept.
+  adoptSavedCharacter();
   if (!buildValid(draft.abilities)) {
     toast('Fix the ability scores', buildError(draft.abilities));
     return;
@@ -6802,6 +6830,7 @@ levelOverlay.addEventListener('change', (event) => {
  */
 function openStart() {
   startPrompt = hasCharacter;
+  otherTabSheet = false;
   render();
   window.scrollTo(0, 0);
 }
@@ -6809,12 +6838,17 @@ function openStart() {
 function leaveStart() {
   if (!hasCharacter) return;
   startPrompt = false;
+  otherTabSheet = false;
   render();
   window.scrollTo(0, 0);
 }
 
 /** Replaces the sheet with a new one; an existing character stays under History. */
 function startFromScratch(sheet, reason) {
+  // The start screen may have been open while another tab made the first
+  // character; adopting it here is what turns the silent overwrite into a
+  // question and a History entry.
+  adoptSavedCharacter();
   if (hasCharacter) {
     const who = String(state.meta.name || '').trim() || 'Your current character';
     if (!window.confirm(`Start a new character? ${who} is kept under History.`)) return false;
@@ -8579,7 +8613,7 @@ function renderNotes() {
 function startView() {
   const who = String(state.meta.name || '').trim() || 'this character';
   return `
-    <header class="topbar">
+    <header class="topbar start-topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">⚔</span>
         <div>
@@ -8594,7 +8628,11 @@ function startView() {
         <p class="start-eyebrow">${hasCharacter ? 'New character' : 'Start here'}</p>
         <h2 class="start-title">${hasCharacter ? 'Start a new character' : 'Create your character'}</h2>
         <p class="start-lead">Every character begins here, then lives on one sheet: the same cards for one you build, one you fill in yourself, and one you import. Once you start, you are editing — there is no separate create mode.</p>
-        ${hasCharacter ? `<p class="start-current"><strong>${esc(who)}</strong> stays exactly as it is until you choose a starting point, and is kept under History when you do. <button type="button" class="link-btn" data-action="cancel-start">Keep my current character</button></p>` : ''}
+        ${otherTabSheet
+          ? `<p class="start-notice" role="status">Another tab saved <strong>${esc(who)}</strong> while this screen was open. It is loaded here now, so opening it and starting a new character are both safe: the start asks first and keeps it under History. <button type="button" class="link-btn" data-action="cancel-start">Open it</button></p>`
+          : hasCharacter
+            ? `<p class="start-current"><strong>${esc(who)}</strong> stays exactly as it is until you choose a starting point, and is kept under History when you do. <button type="button" class="link-btn" data-action="cancel-start">Keep my current character</button></p>`
+            : ''}
         <div class="start-paths">
           <button type="button" class="start-path" data-action="start-build">
             <span class="start-path-head"><strong>Guided build</strong><span class="start-path-tag">Five steps</span></span>
@@ -9081,6 +9119,22 @@ window.addEventListener('pagehide', () => {
 /* Another tab is the one writer this page cannot see, so it is warned about. */
 window.addEventListener('storage', (event) => {
   if (event.key !== STORAGE_KEY || !event.newValue) return;
+  // A character created in another tab while this one sat on the start screen
+  // is adopted before anything can replace it, and the start screen says so.
+  if (adoptSavedCharacter()) {
+    startPrompt = true;
+    otherTabSheet = true;
+    render();
+    return;
+  }
+  // The adopted copy is on the start screen, so it follows the tab that is
+  // still editing it: a name typed after the first save shows up here too.
+  if (startPrompt && otherTabSheet) {
+    state = loadState();
+    restorePoints = readRestorePoints();
+    render();
+    return;
+  }
   externalChange = true;
   render();
 });
@@ -9122,10 +9176,11 @@ document.addEventListener('change', (event) => {
     const carriedNote = carriedHomebrew.entries.length
       ? `\n\n${carriedHomebrew.entries.length} homebrew ${carriedHomebrew.entries.length === 1 ? 'entry' : 'entries'} will join your library.`
       : '';
-    const question = hasCharacter
-      ? `Import ${who}? Your current sheet is kept under History.${carriedNote}`
-      : `Import ${who}?${carriedNote}`;
-    if (!window.confirm(question)) return;
+    adoptSavedCharacter();
+    const confirmed = hasCharacter
+      ? window.confirm(`Import ${who}? Your current sheet is kept under History.${carriedNote}`)
+      : window.confirm(`Import ${who}?${carriedNote}`);
+    if (!confirmed) return;
     if (hasCharacter) pushRestorePoint('Before import', state);
     lastEditAt = Date.now();
     state = normalize(mergeDefaults(defaultState(), imported));

@@ -1882,12 +1882,31 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 
 .start-sheet { align-content: start; }
 
+/* The start header has one action, so it keeps its own width instead of the
+   sheet toolbar's five-column grid at narrow widths. */
+.start-topbar { row-gap: 10px; }
+.start-topbar .topbar-actions { display: flex; width: auto; margin-left: auto; }
+.start-topbar .btn { white-space: nowrap; }
+
 .start-screen { max-width: 720px; margin: 0 auto; padding: clamp(20px, 4vw, 34px); }
 .start-eyebrow { margin: 0 0 6px; font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold-soft); }
 .start-title { margin: 0; font-size: clamp(22px, 4vw, 30px); }
 .start-lead,
 .start-current { margin: 10px 0 0; max-width: 62ch; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
 .start-current .link-btn { margin-left: 4px; }
+
+.start-notice {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--gold-dim);
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--gold);
+  border-radius: 8px;
+}
 
 .start-paths { display: grid; gap: 10px; margin-top: 22px; }
 .start-path {
