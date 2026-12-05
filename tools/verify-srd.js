@@ -22,6 +22,10 @@ const CLASSES = [
   'Paladin', 'Ranger', 'Rogue', 'Sorcerer', 'Warlock', 'Wizard',
 ];
 
+/** Names compared without case, padding or the curly apostrophes in the PDFs. */
+const nameKey = (value) => String(value || '').toLowerCase()
+  .replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+
 // Ability Score Improvement levels per class, by edition (SRD 5.1 / 5.2.1).
 const ASI_LEVELS = {
   2014: {
@@ -313,6 +317,112 @@ function checkGear(edition, gear) {
   });
 }
 
+// Every subclass feature in both printings, as name@level under the subclass
+// that owns it, read from the subclass sections of SRD 5.1 and 5.2.1. Option
+// rows — a dragon ancestor, the Hunter's picks — are listed because the data
+// carries them as rows of their own. The app hides a tagged row unless the
+// sheet chose that subclass, so a wrong or missing tag changes what level-up
+// and the builder offer. Rows not named here must carry no tag at all.
+const SUBCLASS_FEATURES = {
+  2014: {
+    Barbarian: { 'Path of the Berserker': ['Frenzy@3', 'Mindless Rage@6', 'Intimidating Presence@10', 'Retaliation@14'] },
+    Bard: { 'College of Lore': ['Bonus Proficiencies@3', 'Cutting Words@3', 'Additional Magical Secrets@6', 'Peerless Skill@14'] },
+    Cleric: {
+      'Life Domain': [
+        'Bonus Proficiency@1', 'Disciple of Life@1', 'Domain Spells@1', 'Domain Spells@3', 'Domain Spells@5',
+        'Domain Spells@7', 'Domain Spells@9', 'Channel Divinity: Preserve Life@2', 'Blessed Healer@6',
+        'Divine Strike@8', 'Supreme Healing@17',
+      ],
+    },
+    Druid: {
+      'Circle of the Land': [
+        'Circle of the Land@2', 'Circle of the Land: Arctic@2', 'Circle of the Land: Coast@2',
+        'Circle of the Land: Desert@2', 'Circle of the Land: Forest@2', 'Circle of the Land: Grassland@2',
+        'Circle of the Land: Mountain@2', 'Circle of the Land: Swamp@2', 'Bonus Cantrip@2', 'Natural Recovery@2',
+        'Circle Spells@3', 'Circle Spells@5', 'Circle Spells@7', 'Circle Spells@9',
+        "Land's Stride@6", "Nature's Ward@10", "Nature's Sanctuary@14",
+      ],
+    },
+    Fighter: {
+      Champion: [
+        'Improved Critical@3', 'Remarkable Athlete@7', 'Additional Fighting Style@10',
+        'Superior Critical@15', 'Survivor@18',
+      ],
+    },
+    Monk: { 'Way of the Open Hand': ['Open Hand Technique@3', 'Wholeness of Body@6', 'Tranquility@11', 'Quivering Palm@17'] },
+    Paladin: {
+      'Oath of Devotion': [
+        'Channel Divinity: Sacred Weapon@3', 'Channel Divinity: Turn the Unholy@3', 'Oath Spells@3',
+        'Aura of Devotion@7', 'Purity of Spirit@15', 'Holy Nimbus@20',
+      ],
+    },
+    Ranger: {
+      Hunter: [
+        "Hunter's Prey@3", "Hunter's Prey: Colossus Slayer@3", "Hunter's Prey: Giant Killer@3",
+        "Hunter's Prey: Horde Breaker@3", 'Defensive Tactics@7', 'Defensive Tactics: Escape the Horde@7',
+        'Defensive Tactics: Multiattack Defense@7', 'Defensive Tactics: Steel Will@7', 'Multiattack@11',
+        'Multiattack: Volley@11', 'Multiattack: Whirlwind Attack@11', "Superior Hunter's Defense@15",
+        "Superior Hunter's Defense: Evasion@15", "Superior Hunter's Defense: Stand Against the Tide@15",
+        "Superior Hunter's Defense: Uncanny Dodge@15",
+      ],
+    },
+    Rogue: { Thief: ['Fast Hands@3', 'Second-Story Work@3', 'Supreme Sneak@9', 'Use Magic Device@13', "Thief's Reflexes@17"] },
+    Sorcerer: {
+      'Draconic Bloodline': [
+        'Dragon Ancestor@1', 'Dragon Ancestor: Black - Acid Damage@1', 'Dragon Ancestor: Blue - Lightning Damage@1',
+        'Dragon Ancestor: Brass - Fire Damage@1', 'Dragon Ancestor: Bronze - Lightning Damage@1',
+        'Dragon Ancestor: Copper - Acid Damage@1', 'Dragon Ancestor: Gold - Fire Damage@1',
+        'Dragon Ancestor: Green - Poison Damage@1', 'Dragon Ancestor: Red - Fire Damage@1',
+        'Dragon Ancestor: Silver - Cold Damage@1', 'Dragon Ancestor: White - Cold Damage@1',
+        'Draconic Resilience@1', 'Elemental Affinity@6', 'Dragon Wings@14', 'Draconic Presence@18',
+      ],
+    },
+    Warlock: { 'The Fiend': ["Dark One's Blessing@1", "Dark One's Own Luck@6", 'Fiendish Resilience@10', 'Hurl Through Hell@14'] },
+    Wizard: {
+      'School of Evocation': [
+        'Evocation Savant@2', 'Sculpt Spells@2', 'Potent Cantrip@6', 'Empowered Evocation@10', 'Overchannel@14',
+      ],
+    },
+  },
+  2024: {
+    Barbarian: { 'Path of the Berserker': ['Frenzy@3', 'Mindless Rage@6', 'Retaliation@10', 'Intimidating Presence@14'] },
+    Bard: { 'College of Lore': ['Bonus Proficiencies@3', 'Cutting Words@3', 'Magical Discoveries@6', 'Peerless Skill@14'] },
+    Cleric: {
+      'Life Domain': ['Disciple of Life@3', 'Life Domain Spells@3', 'Preserve Life@3', 'Blessed Healer@6', 'Supreme Healing@17'],
+    },
+    Druid: {
+      'Circle of the Land': [
+        'Circle of the Land Spells@3', "Land's Aid@3", 'Natural Recovery@6', "Nature's Ward@10", "Nature's Sanctuary@14",
+      ],
+    },
+    Fighter: {
+      Champion: [
+        'Improved Critical@3', 'Remarkable Athlete@3', 'Additional Fighting Style@7', 'Heroic Warrior@10',
+        'Superior Critical@15', 'Survivor@18',
+      ],
+    },
+    Monk: { 'Warrior of the Open Hand': ['Open Hand Technique@3', 'Wholeness of Body@6', 'Fleet Step@11', 'Quivering Palm@17'] },
+    Paladin: {
+      'Oath of Devotion': [
+        'Oath of Devotion Spells@3', 'Sacred Weapon@3', 'Aura of Devotion@7', 'Smite of Protection@15', 'Holy Nimbus@20',
+      ],
+    },
+    Ranger: {
+      Hunter: ["Hunter's Lore@3", "Hunter's Prey@3", 'Defensive Tactics@7', "Superior Hunter's Prey@11", "Superior Hunter's Defense@15"],
+    },
+    Rogue: { Thief: ['Fast Hands@3', 'Second-Story Work@3', 'Supreme Sneak@9', 'Use Magic Device@13', "Thief's Reflexes@17"] },
+    Sorcerer: {
+      'Draconic Sorcery': ['Draconic Resilience@3', 'Draconic Spells@3', 'Elemental Affinity@6', 'Dragon Wings@14', 'Dragon Companion@18'],
+    },
+    Warlock: {
+      'Fiend Patron': ["Dark One's Blessing@3", 'Fiend Spells@3', "Dark One's Own Luck@6", 'Fiendish Resilience@10', 'Hurl Through Hell@14'],
+    },
+    Wizard: {
+      Evoker: ['Evocation Savant@3', 'Potent Cantrip@3', 'Sculpt Spells@6', 'Empowered Evocation@10', 'Overchannel@14'],
+    },
+  },
+};
+
 function checkFeatures(edition, features) {
   const seen = new Set();
   features.forEach((feature, index) => {
@@ -348,6 +458,39 @@ function checkFeatures(edition, features) {
         if (!hit) fail(`${edition} features`, `missing ${className} ${name} at level ${level}`);
       }
     }
+  }
+
+  // The subclass tags: every listed feature carries the right owner, and
+  // nothing else carries one.
+  const expectedTags = new Map();
+  for (const [className, bySubclass] of Object.entries(SUBCLASS_FEATURES[edition])) {
+    for (const [subclass, entries] of Object.entries(bySubclass)) {
+      for (const entry of entries) {
+        const cut = entry.lastIndexOf('@');
+        const name = entry.slice(0, cut);
+        const level = Number(entry.slice(cut + 1));
+        expectedTags.set(`${className}|${nameKey(name)}|${level}`, subclass);
+      }
+    }
+  }
+  const seenTags = new Set();
+  features.forEach((feature, index) => {
+    if (feature.subclass === undefined) return;
+    const where = `${edition} features[${index}] ${feature.name || '(unnamed)'}`;
+    if (!isText(feature.subclass)) {
+      fail(where, 'subclass must be a non-empty string');
+      return;
+    }
+    const key = `${feature.className}|${nameKey(feature.name)}|${feature.level}`;
+    const owner = expectedTags.get(key);
+    if (!owner) fail(where, `unexpected subclass tag ${JSON.stringify(feature.subclass)}`);
+    else if (nameKey(owner) !== nameKey(feature.subclass)) fail(where, `tagged ${feature.subclass}, expected ${owner}`);
+    seenTags.add(key);
+  });
+  for (const [key, subclass] of expectedTags) {
+    if (seenTags.has(key)) continue;
+    const [className, name, level] = key.split('|');
+    fail(`${edition} features`, `${className} ${name} at level ${level} is not tagged ${subclass}`);
   }
 }
 

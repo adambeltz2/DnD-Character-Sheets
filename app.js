@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.31.0';
+const APP_VERSION = '1.32.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1305,7 +1305,7 @@ function srdRow(item, index) {
     extra = skills.length ? `Skills: ${skills.join(', ')}` : '';
     actions = addButton('subclass', 'Use subclass');
   } else {
-    meta = [item.className && `${item.className}${item.level ? ` ${item.level}` : ''}`, 'Class feature']
+    meta = [item.className && `${item.className}${item.level ? ` ${item.level}` : ''}`, item.subclass || 'Class feature']
       .filter(Boolean).join(' · ');
     actions = addButton('feature', 'Add feature');
   }
@@ -4767,7 +4767,7 @@ function builderBackgroundOptions(draft) {
 /** The homebrew subclasses for a draft's class, keeping a typed value. */
 function builderSubclassOptions(draft) {
   const current = String(draft.subclass || '').trim();
-  const names = subclassNames(draft.className);
+  const names = subclassNames(draft.className, draft.ruleset);
   const options = !current || names.includes(current) ? names : [...names, current];
   return `<option value="" ${current ? '' : 'selected'}>— none —</option>`
     + options.map((name) => `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`).join('')
@@ -4994,20 +4994,23 @@ function builderFeatureSection(draft) {
       ${draft.features.length ? `<div class="builder-picks">${draft.features.map((entry, index) => `
         <label class="builder-pick builder-feature">
           <input type="checkbox" data-builder-feature="${index}" ${entry.on ? 'checked' : ''} aria-label="${esc(entry.feature.name)}">
-          <span class="builder-pick-name"><strong>${esc(entry.feature.name)}</strong><small>Level ${num(entry.feature.level)} · ${esc(String(entry.feature.desc || '').slice(0, 120))}${String(entry.feature.desc || '').length > 120 ? '…' : ''}</small></span>
+          <span class="builder-pick-name"><strong>${esc(entry.feature.name)}</strong><small>Level ${num(entry.feature.level)}${entry.feature.subclass ? ` · ${esc(entry.feature.subclass)}` : ''} · ${esc(String(entry.feature.desc || '').slice(0, 120))}${String(entry.feature.desc || '').length > 120 ? '…' : ''}</small></span>
         </label>`).join('')}</div>`
     : '<p class="hint">No class features at or below this level in the SRD.</p>'}
-      <p class="hint">Subclass features sit in this list too — untick any you have not taken.</p>
+      <p class="hint">${String(draft.subclass || '').trim()
+    ? `Subclass features are limited to ${esc(String(draft.subclass).trim())} — untick any you have not taken.`
+    : 'Subclass features appear here once a subclass is chosen in step 1.'}</p>
     </section>`;
 }
 
 function builderKitStep(draft) {
   const data = builderData();
-  const key = `${draft.className}|${draft.level}|${draft.ruleset}`;
+  const key = `${draft.className}|${draft.level}|${draft.ruleset}|${draft.subclass || ''}`;
   if (draft.featureKey !== key) {
     draft.featureKey = key;
     draft.features = data
-      ? classFeaturesUpTo(featureLibrary(data.features), draft.className, draft.level).map((feature) => ({ feature, on: true }))
+      ? classFeaturesUpTo(featureLibrary(data.features), draft.className, draft.level, draft.subclass)
+        .map((feature) => ({ feature, on: true }))
       : [];
   }
   const info = classBuild(draft.className);
@@ -5395,7 +5398,8 @@ function applyBuilder() {
   sheet.features = draft.features.filter((entry) => entry.on).map((entry) => ({
     id: uid(),
     name: entry.feature.name,
-    notes: [`${entry.feature.className} ${entry.feature.level}`.trim(), entry.feature.desc].filter(Boolean).join(' · '),
+    notes: [`${entry.feature.className} ${entry.feature.level}`.trim(), entry.feature.subclass, entry.feature.desc]
+      .filter(Boolean).join(' · '),
     srd: entry.feature.name,
   }));
 
@@ -5592,20 +5596,36 @@ function levelUpHp(die, conModifier) {
   return Math.max(1, hitDieAverage(die) + Math.round(num(conModifier)));
 }
 
-/** The SRD class features for one class at one level. */
-function classFeaturesAt(features, className, level) {
+/**
+ * Whether a feature belongs to the subclass the sheet picked. A feature with no
+ * subclass is the class's own and always applies; a feature tagged with one is
+ * offered only to that subclass, so a Champion is not offered another
+ * archetype's features. A homebrew subclass matches none of the SRD's tags.
+ */
+function featureInSubclass(feature, subclass) {
+  const own = String((feature || {}).subclass || '').trim().toLowerCase();
+  if (!own) return true;
+  const chosen = String(subclass || '').trim().toLowerCase();
+  return !!chosen && own === chosen;
+}
+
+/** The SRD class features for one class at one level, minus other subclasses'. */
+function classFeaturesAt(features, className, level, subclass) {
   const wanted = String(className || '').trim().toLowerCase();
   if (!wanted) return [];
   return (features || []).filter((feature) => String(feature.className || '').trim().toLowerCase() === wanted
-    && num(feature.level) === num(level));
+    && num(feature.level) === num(level)
+    && featureInSubclass(feature, subclass));
 }
 
 /** Every SRD feature for one class at or below a level, oldest first. */
-function classFeaturesUpTo(features, className, level) {
+function classFeaturesUpTo(features, className, level, subclass) {
   const wanted = String(className || '').trim().toLowerCase();
   if (!wanted) return [];
   return (features || [])
-    .filter((feature) => String(feature.className || '').trim().toLowerCase() === wanted && num(feature.level) <= num(level))
+    .filter((feature) => String(feature.className || '').trim().toLowerCase() === wanted
+      && num(feature.level) <= num(level)
+      && featureInSubclass(feature, subclass))
     .sort((a, b) => num(a.level) - num(b.level) || String(a.name).localeCompare(String(b.name)));
 }
 
@@ -5657,7 +5677,7 @@ function featureGroupKey(name) {
   return cut > 0 ? key.slice(0, cut).trim() : key;
 }
 
-function missingClassFeatures(features, className, level, known) {
+function missingClassFeatures(features, className, level, known, subclass) {
   const seen = new Set();
   (known || []).forEach((name) => {
     const key = featureMatchKey(name);
@@ -5666,7 +5686,7 @@ function missingClassFeatures(features, className, level, known) {
     if (group) seen.add(group);
   });
   const missing = [];
-  classFeaturesUpTo(features, className, level).forEach((feature) => {
+  classFeaturesUpTo(features, className, level, subclass).forEach((feature) => {
     const key = featureMatchKey(feature.name);
     const group = featureGroupKey(feature.name);
     if (!key || seen.has(key) || seen.has(group)) return;
@@ -5693,7 +5713,7 @@ function featureListMarkup(list, group) {
       <label>
         <input type="checkbox" data-level-feature="${group}:${index}" checked>
         <span>
-          <strong>${esc(feature.name)}${group === 'catchup' ? ` <span class="levelup-level">L${num(feature.level)}</span>` : ''}</strong>
+          <strong>${esc(feature.name)}${feature.subclass ? ` <span class="levelup-level">${esc(feature.subclass)}</span>` : ''}${group === 'catchup' ? ` <span class="levelup-level">L${num(feature.level)}</span>` : ''}</strong>
           <p>${esc(String(feature.desc || '').slice(0, 240))}${String(feature.desc || '').length > 240 ? '…' : ''}</p>
         </span>
       </label>
@@ -5712,6 +5732,7 @@ function renderLevelUp() {
   const before = profBonus(from);
   const after = profBonus(to);
   const className = String(state.meta.className || '').trim() || 'your class';
+  const subclass = String(state.meta.subclass || '').trim();
   const hasAsi = features.some((feature) => /ability score improvement/i.test(feature.name));
   const diceNow = num(state.combat.hitDiceTotal);
   const diceNext = hitDiceForLevel(to);
@@ -5730,7 +5751,7 @@ function renderLevelUp() {
       <div class="history-head">
         <div>
           <h2 id="levelup-title">Level up</h2>
-          <p class="hint">${esc(className)} ${from} → ${to} · ${esc(RULESETS[rulesetKey()].label)}</p>
+          <p class="hint">${esc(className)}${subclass ? ` · ${esc(subclass)}` : ''} ${from} → ${to} · ${esc(RULESETS[rulesetKey()].label)}</p>
         </div>
         <button type="button" class="icon-btn" data-level-action="close" aria-label="Close level up">×</button>
       </div>
@@ -5752,6 +5773,8 @@ function renderLevelUp() {
           ${features.length
     ? `<ul class="levelup-features">${featureListMarkup(features, 'new')}</ul>`
     : `<p class="hint">${loading ? 'Looking up your class features…' : `The SRD has nothing for ${esc(className)} at level ${to} — add anything else on the sheet.`}</p>`}
+          ${!subclass && !loading && srdSubclasses(className, rulesetKey()).length
+    ? '<p class="hint">Subclass features need a subclass chosen on the identity card.</p>' : ''}
           ${hasAsi ? '<p class="levelup-note">Ability Score Improvement: raise two abilities by 1, or one by 2, in Ability Scores.</p>' : ''}
         </div>
         ${missing.length
@@ -5792,7 +5815,7 @@ function openLevelUp() {
     const data = srdData();
     if (!levelDraft) return;
     const libraryFeatures = featureLibrary(data ? data.features : []);
-    levelDraft.features = classFeaturesAt(libraryFeatures, state.meta.className, levelDraft.to);
+    levelDraft.features = classFeaturesAt(libraryFeatures, state.meta.className, levelDraft.to, state.meta.subclass);
     // Anything the sheet already records — by SRD tag or typed name — is not a gap.
     // Features arriving at the new level count as known so they are never listed twice.
     const known = [];
@@ -5801,7 +5824,7 @@ function openLevelUp() {
       if (feature.name) known.push(feature.name);
     });
     levelDraft.features.forEach((feature) => known.push(feature.name));
-    levelDraft.missing = missingClassFeatures(libraryFeatures, state.meta.className, levelDraft.from, known);
+    levelDraft.missing = missingClassFeatures(libraryFeatures, state.meta.className, levelDraft.from, known, state.meta.subclass);
     levelDraft.loading = false;
     if (!levelOverlay.hidden) renderLevelUp();
   }).catch(() => {
@@ -5857,7 +5880,8 @@ function applyLevelUp() {
     state.features.push({
       id: uid(),
       name: feature.name,
-      notes: [`${feature.className} ${feature.level}`.trim(), feature.desc].filter(Boolean).join(' · '),
+      notes: [`${feature.className} ${feature.level}`.trim(), feature.subclass, feature.desc]
+        .filter(Boolean).join(' · '),
       srd: feature.name,
     });
   });
@@ -6023,6 +6047,54 @@ function srdRaces(ruleset) {
 }
 
 /*
+ * The subclass each SRD class ships in each printing. Both documents carry
+ * exactly one per class, and several were renamed between them — the Way of the
+ * Open Hand is the Warrior of the Open Hand in 5.2.1, Draconic Bloodline is
+ * Draconic Sorcery, the Fiend is the Fiend Patron — so the picker follows the
+ * edition on the sheet. The feature rows carry the same names, which is how
+ * level-up and the builder know which ones belong to the chosen subclass.
+ */
+const SRD_SUBCLASSES = {
+  '2014': {
+    Barbarian: ['Path of the Berserker'],
+    Bard: ['College of Lore'],
+    Cleric: ['Life Domain'],
+    Druid: ['Circle of the Land'],
+    Fighter: ['Champion'],
+    Monk: ['Way of the Open Hand'],
+    Paladin: ['Oath of Devotion'],
+    Ranger: ['Hunter'],
+    Rogue: ['Thief'],
+    Sorcerer: ['Draconic Bloodline'],
+    Warlock: ['The Fiend'],
+    Wizard: ['School of Evocation'],
+  },
+  '2024': {
+    Barbarian: ['Path of the Berserker'],
+    Bard: ['College of Lore'],
+    Cleric: ['Life Domain'],
+    Druid: ['Circle of the Land'],
+    Fighter: ['Champion'],
+    Monk: ['Warrior of the Open Hand'],
+    Paladin: ['Oath of Devotion'],
+    Ranger: ['Hunter'],
+    Rogue: ['Thief'],
+    Sorcerer: ['Draconic Sorcery'],
+    Warlock: ['Fiend Patron'],
+    Wizard: ['Evoker'],
+  },
+};
+
+/** The SRD subclasses one class carries in an edition; none for a homebrew class. */
+function srdSubclasses(className, ruleset) {
+  const table = SRD_SUBCLASSES[ruleset] || SRD_SUBCLASSES['2014'];
+  const wanted = String(className || '').trim().toLowerCase();
+  if (!wanted) return [];
+  const hit = Object.keys(table).find((name) => name.toLowerCase() === wanted);
+  return hit ? table[hit].slice() : [];
+}
+
+/*
  * The backgrounds the SRD actually ships, with the proficiencies each grants.
  * SRD 5.1 carries one (Acolyte); SRD 5.2.1 carries four. A 2024 background also
  * grants an origin feat and equipment, which the sheet leaves on the feature
@@ -6091,8 +6163,11 @@ function homebrewSubclasses(className) {
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
 }
 
-function subclassNames(className) {
-  return homebrewSubclasses(className).map((entry) => String(entry.name || '').trim()).filter(Boolean);
+/** The subclass names to offer: the SRD's for the edition, plus homebrew ones. */
+function subclassNames(className, ruleset = rulesetKey()) {
+  const brew = homebrewSubclasses(className).map((entry) => String(entry.name || '').trim()).filter(Boolean);
+  const brewKeys = new Set(brew.map((name) => name.toLowerCase()));
+  return [...brew, ...srdSubclasses(className, ruleset).filter((name) => !brewKeys.has(name.toLowerCase()))];
 }
 
 function racePicker(meta) {

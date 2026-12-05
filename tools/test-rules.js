@@ -78,12 +78,14 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
-  'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS'];
+  'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
+  'SRD_SUBCLASSES'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
-  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'classFeaturesAt',
+  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
+  'srdSubclasses',
   'featureUsesShort', 'shortRest',
   'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
@@ -112,8 +114,9 @@ const code = [
   '  SRD_BACKGROUNDS, SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
-  '  hitDieFaces, hitDieAverage, levelUpHp, classFeaturesAt,',
+  '  hitDieFaces, hitDieAverage, levelUpHp, featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
+  '  srdSubclasses, SRD_SUBCLASSES,',
   '  featureUsesShort, shortRest,',
   '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
   '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, SPELL_CANTRIPS, SPELL_LIMITS,',
@@ -475,6 +478,47 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('an empty class matches nothing', api.classFeaturesAt(features, '', 5).length, 0);
   eq('an unknown class matches nothing', api.classFeaturesAt(features, 'Wizard', 5).length, 0);
   eq('a level with nothing new is empty', api.classFeaturesAt(features, 'Fighter', 3).length, 0);
+
+  // Subclass features are tagged with the subclass their printing gives them,
+  // so a sheet only meets the ones its own subclass grants.
+  const subclassed = [
+    { name: 'Frenzy', className: 'Barbarian', level: 3, subclass: 'Path of the Berserker' },
+    { name: 'Primal Path', className: 'Barbarian', level: 3 },
+    { name: 'Improved Critical', className: 'Fighter', level: 3, subclass: 'Champion' },
+    { name: 'Extra Attack', className: 'Fighter', level: 5 },
+  ];
+  const namesOfSubclass = (list) => list.map((f) => f.name).join(',');
+  eq('the chosen subclass gets its features',
+    namesOfSubclass(api.classFeaturesAt(subclassed, 'Barbarian', 3, 'Path of the Berserker')), 'Frenzy,Primal Path');
+  eq('another subclass does not',
+    namesOfSubclass(api.classFeaturesAt(subclassed, 'Barbarian', 3, 'Harbour Warden')), 'Primal Path');
+  eq('no subclass chosen leaves the class features',
+    namesOfSubclass(api.classFeaturesAt(subclassed, 'Barbarian', 3, '')), 'Primal Path');
+  eq('subclass matching ignores case and padding',
+    api.classFeaturesAt(subclassed, 'Barbarian', 3, '  path OF the berserker ').length, 2);
+  eq('up-to keeps the chosen subclass only',
+    namesOfSubclass(api.classFeaturesUpTo(subclassed, 'Fighter', 5, 'Champion')), 'Improved Critical,Extra Attack');
+  eq('up-to keeps every class feature for another subclass',
+    namesOfSubclass(api.classFeaturesUpTo(subclassed, 'Fighter', 5, 'Harbour Warden')), 'Extra Attack');
+  eq('a feature with no subclass passes any choice', api.featureInSubclass({ name: 'Rage' }, 'Champion'), true);
+  eq('a feature with a subclass needs the same one', api.featureInSubclass({ subclass: 'Champion' }, 'champion'), true);
+  eq('a homebrew subclass matches no SRD subclass', api.featureInSubclass({ subclass: 'Champion' }, 'Harbour Warden'), false);
+  eq('a blank subclass matches no SRD subclass', api.featureInSubclass({ subclass: 'Champion' }, ''), false);
+  eq('catch-up skips another subclass',
+    namesOfSubclass(api.missingClassFeatures(subclassed, 'Fighter', 5, [], 'Harbour Warden')), 'Extra Attack');
+  eq('catch-up includes the chosen subclass',
+    namesOfSubclass(api.missingClassFeatures(subclassed, 'Fighter', 5, [], 'Champion')), 'Improved Critical,Extra Attack');
+  eq('a recorded subclass feature is not missing',
+    namesOfSubclass(api.missingClassFeatures(subclassed, 'Fighter', 5, ['Improved Critical'], 'Champion')), 'Extra Attack');
+
+  // The subclass names follow the printing on the sheet.
+  eq('2014 names the monk tradition', api.srdSubclasses('Monk', '2014').join(','), 'Way of the Open Hand');
+  eq('2024 renames it', api.srdSubclasses('Monk', '2024').join(','), 'Warrior of the Open Hand');
+  eq('each class has one subclass per edition', Object.keys(api.SRD_SUBCLASSES['2014']).length, 12);
+  eq('the 2024 list is complete too', Object.keys(api.SRD_SUBCLASSES['2024']).length, 12);
+  eq('a homebrew class has no SRD subclass', api.srdSubclasses('Tinker', '2014').length, 0);
+  eq('a blank class has no SRD subclass', api.srdSubclasses('', '2014').length, 0);
+  eq('an unknown edition falls back to 2014', api.srdSubclasses('Wizard', '1999').join(','), 'School of Evocation');
 
   eq('level 1 needs one hit die', api.hitDiceForLevel(1), 1);
   eq('level 5 needs five hit dice', api.hitDiceForLevel(5), 5);
