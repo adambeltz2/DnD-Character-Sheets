@@ -1602,6 +1602,31 @@ textarea { resize: vertical; min-height: 60px; line-height: 1.55; }
 
 .levelup-note { margin: 10px 0 0; font-size: 12px; color: var(--gold); }
 
+.levelup-asi {
+  margin-top: 12px;
+  padding: 10px 11px;
+  background: rgba(0, 0, 0, 0.025);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+.levelup-asi h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold-soft);
+}
+.levelup-asi .hint { margin: 4px 0 0; }
+.levelup-asi-modes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.levelup-asi-picks { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 8px; }
+.levelup-asi-picks label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.levelup-asi-picks select { min-width: 132px; }
+.levelup-asi-error { color: #000000; font-weight: 600; }
+.levelup-asi-summary { margin: 6px 0 0; font-size: 12px; color: var(--gold); }
+
+.levelup-spells { margin: 0; }
+
 .levelup-fix { margin: -6px 0 0; }
 
 .levelup-catchup .levelup-features { max-height: 26vh; }

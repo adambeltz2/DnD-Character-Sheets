@@ -83,7 +83,8 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
-  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'featureInSubclass', 'classFeaturesAt',
+  'hitDieFaces', 'hitDieAverage', 'levelUpHp', 'abilityLabel', 'asiGains', 'asiOverCap', 'asiSummary',
+  'featureInSubclass', 'classFeaturesAt',
   'classFeaturesUpTo', 'featureNameKey', 'featureMatchKey', 'featureGroupKey', 'missingClassFeatures', 'hitDiceForLevel',
   'srdSubclasses', 'subclassRename',
   'srdSpecies', 'speciesSpeed', 'speciesStatsLine', 'applySpeciesSpeed',
@@ -91,6 +92,7 @@ const functions = [
   'featureUsesShort', 'shortRest',
   'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
+  'spellAllowanceChange',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
   'standardArrayFor', 'buildDraftScores', 'buildValid', 'buildOverBudget', 'buildDraftFor',
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
@@ -116,13 +118,15 @@ const code = [
   '  SRD_BACKGROUNDS, SLOT_TABLES, PACT_SLOT_COUNTS, CLASS_CASTER, DEATH_SAVE_TARGET,',
   '  POINT_BUY_TOTAL, POINT_BUY_MIN, POINT_BUY_MAX, POINT_BUY_COSTS, STANDARD_ARRAY,',
   '  exhaustionPenalty, exhaustionDisadvantage, d20Modifier, rulesetKey, resolveRollMode, pickKept,',
-  '  hitDieFaces, hitDieAverage, levelUpHp, featureInSubclass, classFeaturesAt,',
+    'hitDieFaces, hitDieAverage, levelUpHp, abilityLabel, asiGains, asiOverCap, asiSummary,',
+  '  featureInSubclass, classFeaturesAt,',
   '  classFeaturesUpTo, featureNameKey, featureMatchKey, featureGroupKey, missingClassFeatures, hitDiceForLevel,',
   '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
   '  featMetaLine, featNotes,',
   '  featureUsesShort, shortRest,',
   '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
-  '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, SPELL_CANTRIPS, SPELL_LIMITS,',
+  '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, spellAllowanceChange,',
+  '  SPELL_CANTRIPS, SPELL_LIMITS,',
   '  pointBuyCost, pointBuySpent, pointBuyValid, standardArrayValid, abilityScoreList,',
   '  standardArrayFor, buildDraftScores, buildValid, buildOverBudget, buildDraftFor,',
     'attackBonusNumber, attackTotal, withFlatBonus, critFormula, builderMaxHp, armorClassValue,',
@@ -1883,7 +1887,9 @@ eq('2014 druid prepares WIS modifier + level', limit('Druid', 7, '2014', 2).max,
 eq('2014 wizard prepares INT modifier + level', limit('Wizard', 3, '2014', 4).max, 7);
 eq('2014 paladin prepares CHA modifier + whole level', limit('Paladin', 4, '2014', 3).max, 5);
 eq('2014 paladin adds half its level, rounded down', limit('Paladin', 7, '2014', 0).max, 3);
-eq('2014 paladin still prepares one with a penalty', limit('Paladin', 1, '2014', -2).max, 1);
+eq('2014 paladin has no spells at 1st level', limit('Paladin', 1, '2014', 3).max, 0);
+eq('2014 paladin still prepares one with a penalty at 2nd level', limit('Paladin', 2, '2014', -2).max, 1);
+eq('2014 paladin prepares CHA modifier + half level at 2nd', limit('Paladin', 2, '2014', 2).max, 3);
 eq('2014 paladin at 20th with CHA +5', limit('Paladin', 20, '2014', 5).max, 15);
 eq('2014 ranger knows its spells rather than preparing them', limit('Ranger', 9, '2014').kind, 'known');
 eq('2014 ranger has no cantrip allowance', limit('Ranger', 9, '2014').cantrips, 0);
@@ -1961,6 +1967,41 @@ eq('a missing spell list counts nothing', api.spellCount(null, 'prepared').chose
 eq('a malformed spell row is ignored', api.spellCount([null, { level: 1, prepared: true }], 'prepared').chosen, 1);
 
 /* ---------------------------------------------------------------- */
+/* Level-up: ability scores and the allowance preview                */
+/* ---------------------------------------------------------------- */
+
+const asi = (mode, first = '', second = '') => api.asiGains({ mode, first, second });
+eq('no ASI choice changes nothing', Object.keys(asi('none').gains).length, 0);
+eq('no ASI choice is not an error', asi('none').error, '');
+eq('+2 raises one ability by two', asi('one', 'str').gains.str, 2);
+eq('+2 with no ability asks for one', Boolean(asi('one').error), true);
+eq('+1 two raises both by one', JSON.stringify(asi('two', 'str', 'dex').gains), '{"str":1,"dex":1}');
+eq('+1 two with one ability asks for two', Boolean(asi('two', 'str').error), true);
+eq('+1 two cannot pick the same ability twice', Boolean(asi('two', 'str', 'str').error), true);
+eq('an unknown ASI mode applies nothing', Object.keys(asi('three', 'str').gains).length, 0);
+eq('a score at 19 would pass 20', api.asiOverCap({ str: 2 }, { str: 19 }).join(','), 'str');
+eq('a score at 18 can take +2', api.asiOverCap({ str: 2 }, { str: 18 }).length, 0);
+eq('the cap is a rules limit, not a clamp', api.asiOverCap({ dex: 1 }, { dex: 20 }).join(','), 'dex');
+eq('the ASI summary shows both scores', api.asiSummary({ str: 2, dex: 1 }, { str: 15, dex: 13 }), 'Strength 15 → 17 · Dexterity 13 → 14');
+eq('an ability name is spelled out', api.abilityLabel('wis'), 'Wisdom');
+eq('an unknown ability key stays readable', api.abilityLabel('luck'), 'LUCK');
+
+const allowance = (className, from, to, edition, nowMod = 0, nextMod = 0) => api.spellAllowanceChange(className, from, to, edition, nowMod, nextMod);
+eq('a cleric’s 4th level adds a prepared spell', allowance('Cleric', 3, 4, '2014', 3, 3).next, 7);
+eq('the preview knows the allowance it starts from', allowance('Cleric', 3, 4, '2014', 3, 3).now, 6);
+eq('the allowance label follows the class rule', allowance('Cleric', 3, 4, '2014', 3, 3).label, 'Spells prepared');
+eq('a known class says known', allowance('Bard', 3, 4, '2014').label, 'Spells known');
+eq('cantrips are previewed apart from spells', allowance('Cleric', 3, 4, '2014', 3, 3).cantripsNext, 4);
+eq('a 2024 wizard gains a prepared spell at 4th', allowance('Wizard', 3, 4, '2024', 5, 5).next, 7);
+eq('2024 ignores the ability modifier', allowance('Wizard', 3, 4, '2024', 0, 5).next, 7);
+eq('an ASI that raises WIS raises the cleric allowance', allowance('Cleric', 4, 5, '2014', 2, 3).next, 8);
+eq('a 2014 paladin’s first level has no allowance to show', allowance('Paladin', 1, 2, '2014', 2, 2).now, 0);
+eq('a 2014 paladin’s 2nd level previews its first spells', allowance('Paladin', 1, 2, '2014', 2, 2).next, 3);
+eq('a non-caster has no allowance preview', allowance('Fighter', 3, 4, '2014'), null);
+eq('a level that changes nothing is not marked changed', allowance('Cleric', 7, 7, '2014', 3, 3).changed, false);
+eq('a level that adds a spell is marked changed', allowance('Cleric', 7, 8, '2014', 3, 3).changed, true);
+
+/* ---------------------------------------------------------------- */
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
@@ -1988,5 +2029,6 @@ console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) a
 console.log('  weapon properties, spell stat lines, and spending a consumable one at a time');
   console.log('  class resources: Rage, Ki/Focus, Channel Divinity, Wild Shape, Second Wind, Action Surge, Indomitable,');
   console.log('  Bardic Inspiration, Sorcery points, Arcane Recovery and Stroke of Luck at every level of both SRDs');
-  console.log('  spells known and prepared: all eight casters at 1st, 5th, 10th, 15th and 20th of both SRDs, with');
+  console.log('  level up: ASI +2/+1 choices, cap at 20, and the prepared/known preview across a level');
+console.log('  spells known and prepared: all eight casters at 1st, 5th, 10th, 15th and 20th of both SRDs, with');
   console.log('  the 2014 ability-modifier formulas, cantrip allowances and how a spell list is counted');

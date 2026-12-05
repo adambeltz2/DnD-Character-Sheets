@@ -11,7 +11,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.34.0';
+const APP_VERSION = '1.35.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -4404,6 +4404,11 @@ function spellLimit(className, level, ruleset, abilityModifier) {
   if (!found) return null;
   const row = table[found];
   const levelIndex = clamp(Math.round(num(level, 1)), 1, 20) - 1;
+  // A 2014 paladin has no Spellcasting feature before 2nd level, so the class
+  // table gives it no allowance yet.
+  if (edition === '2014' && found === 'Paladin' && levelIndex === 0) {
+    return { kind: row.kind, max: 0, cantrips: 0 };
+  }
   const cantrips = row.cantrips ? Math.max(0, num(row.cantrips[levelIndex])) : 0;
   let max;
   if (row.list) {
@@ -4413,6 +4418,28 @@ function spellLimit(className, level, ruleset, abilityModifier) {
     max = Math.max(1, base + Math.round(num(abilityModifier)));
   }
   return { kind: row.kind, max, cantrips };
+}
+
+/**
+ * What a level costs or gains in spell allowance, for the level-up preview.
+ * The modifier is passed in because a chosen Ability Score Improvement can
+ * move a 2014 caster's allowance in the same step. Null when the class has no
+ * SRD allowance at the new level; a class that casts from 2nd level starts
+ * from zero rather than from a formula applied too early.
+ */
+function spellAllowanceChange(className, from, to, ruleset, modifierNow, modifierNext) {
+  const next = spellLimit(className, to, ruleset, modifierNext);
+  if (!next || (next.max === 0 && next.cantrips === 0)) return null;
+  const now = spellLimit(className, from, ruleset, modifierNow) || { kind: next.kind, max: 0, cantrips: 0 };
+  return {
+    kind: next.kind,
+    label: next.kind === 'known' ? 'Spells known' : 'Spells prepared',
+    now: now.max,
+    next: next.max,
+    cantripsNow: now.cantrips,
+    cantripsNext: next.cantrips,
+    changed: now.max !== next.max || now.cantrips !== next.cantrips,
+  };
 }
 
 /**
@@ -5639,6 +5666,50 @@ function levelUpHp(die, conModifier) {
   return Math.max(1, hitDieAverage(die) + Math.round(num(conModifier)));
 }
 
+/** An ability's full name, for the level-up dialog and its toasts. */
+function abilityLabel(key) {
+  const ability = ABILITIES.find((entry) => entry.key === key);
+  return ability ? ability.label : String(key || '').toUpperCase();
+}
+
+/**
+ * The score increases an Ability Score Improvement asks for: +2 to one ability,
+ * or +1 to two. A missing choice is "not now", not an error, so the dialog lets
+ * a reader apply the feature later; an incomplete choice is an error it shows
+ * before anything is written.
+ */
+function asiGains(asi) {
+  const choice = isObject(asi) ? asi : {};
+  const first = String(choice.first || '').trim();
+  const second = String(choice.second || '').trim();
+  const mode = choice.mode === 'two' ? 'two' : choice.mode === 'one' ? 'one' : 'none';
+  if (mode === 'none') return { gains: {}, error: '' };
+  if (mode === 'one') {
+    if (!first) return { gains: {}, error: 'Choose the ability to raise by 2.' };
+    return { gains: { [first]: 2 }, error: '' };
+  }
+  if (!first || !second) return { gains: {}, error: 'Choose two different abilities.' };
+  if (first === second) return { gains: {}, error: 'Choose two different abilities.' };
+  return { gains: { [first]: 1, [second]: 1 }, error: '' };
+}
+
+/** The abilities an ASI would push past 20; the class feature caps a score there. */
+function asiOverCap(gains, scores, cap = 20) {
+  return Object.keys(gains || {})
+    .filter((key) => num(scores && scores[key]) + num(gains[key]) > num(cap));
+}
+
+function asiAbilityOptions(selected) {
+  return ABILITIES.map((ability) => `<option value="${ability.key}" ${ability.key === selected ? 'selected' : ''}>${esc(ability.label)} ${num(state.abilities[ability.key])}</option>`).join('');
+}
+
+/** "Strength 15 → 17 · Dexterity 13 → 14" for the dialog and the toast. */
+function asiSummary(gains, scores) {
+  return Object.entries(gains || {})
+    .map(([key, add]) => `${abilityLabel(key)} ${num(scores && scores[key])} → ${num(scores && scores[key]) + num(add)}`)
+    .join(' · ');
+}
+
 /**
  * Whether a feature belongs to the subclass the sheet picked. A feature with no
  * subclass is the class's own and always applies; a feature tagged with one is
@@ -5789,6 +5860,17 @@ function renderLevelUp() {
   const pactNow = num((state.spellcasting.pact || {}).total);
   const pactNext = num(plan.pact.total);
   const changeLine = (now, next) => (now === next ? esc(next) : `${esc(now || '—')} → ${esc(next)}`);
+  const asi = isObject(levelDraft.asi) ? levelDraft.asi : { mode: 'none', first: '', second: '' };
+  const asiPlan = asiGains(asi);
+  const asiCap = asiOverCap(asiPlan.gains, state.abilities);
+  const asiBlocked = Boolean(asiPlan.error || asiCap.length);
+  const scoresAfter = { ...state.abilities };
+  Object.entries(asiPlan.gains).forEach(([key, add]) => { scoresAfter[key] = num(scoresAfter[key]) + add; });
+  // An ASI that raises the spellcasting ability moves a 2014 allowance too, so
+  // the preview reads the modifier the sheet would have after Apply.
+  const castingAbility = state.spellcasting.ability || 'int';
+  const allowance = spellAllowanceChange(className, from, to, rulesetKey(),
+    abilityMod(state.abilities[castingAbility]), abilityMod(scoresAfter[castingAbility]));
 
   levelOverlay.innerHTML = `
     <div class="history-panel levelup-panel" role="dialog" aria-modal="true" aria-labelledby="levelup-title">
@@ -5805,7 +5887,10 @@ function renderLevelUp() {
           <li><span>Hit dice</span><strong>${diceNow} → ${diceNext}</strong></li>
           ${slotsNext ? `<li><span>Spell slots</span><strong>${changeLine(slotsNow, slotsNext)}</strong></li>` : ''}
           ${pactNext ? `<li><span>Pact Magic</span><strong>${changeLine(pactNow, pactNext)}</strong></li>` : ''}
+          ${allowance && allowance.now !== allowance.next ? `<li><span>${esc(allowance.label)}</span><strong>${allowance.now} → ${allowance.next}</strong></li>` : ''}
+          ${allowance && allowance.cantripsNow !== allowance.cantripsNext ? `<li><span>Cantrips</span><strong>${allowance.cantripsNow} → ${allowance.cantripsNext}</strong></li>` : ''}
         </ul>
+        ${allowance && allowance.changed ? '<p class="hint levelup-spells">Pick the spells that fill the new allowance on the Spellcasting card — this dialog does not choose them.</p>' : ''}
         ${diceNow === from ? '' : `<p class="hint levelup-fix">This sheet had ${diceNow} Hit ${diceNow === 1 ? 'Die' : 'Dice'} at level ${from}; levelling sets the total to your level, ${diceNext}.</p>`}
         <label class="levelup-hp">
           <span class="label">Hit points gained</span>
@@ -5820,7 +5905,43 @@ function renderLevelUp() {
     : `<p class="hint">${loading ? 'Looking up your class features…' : `The SRD has nothing for ${esc(className)} at level ${to} — add anything else on the sheet.`}</p>`}
           ${!subclass && !loading && srdSubclasses(className, rulesetKey()).length
     ? '<p class="hint">Subclass features need a subclass chosen on the identity card.</p>' : ''}
-          ${hasAsi ? '<p class="levelup-note">Ability Score Improvement: raise two abilities by 1, or one by 2, in Ability Scores.</p>' : ''}
+          ${hasAsi ? `
+          <div class="levelup-asi">
+            <h4>Ability Score Improvement</h4>
+            <p class="hint">Raise one ability by 2, or two abilities by 1. Leave it for later to apply it on the Ability Scores card instead.</p>
+            <div class="levelup-asi-modes" role="group" aria-label="Ability Score Improvement">
+              ${[['none', 'Leave for later'], ['one', '+2 one ability'], ['two', '+1 two abilities']]
+    .map(([mode, label]) => `<button type="button" class="chip ${asi.mode === mode ? 'active' : ''}"
+                data-level-asi-mode="${mode}" aria-pressed="${asi.mode === mode}">${label}</button>`).join('')}
+            </div>
+            ${asi.mode === 'one' ? `
+              <div class="levelup-asi-picks">
+                <label>Ability
+                  <select data-level-asi="first" aria-label="Ability to raise by 2">
+                    <option value="">Choose…</option>
+                    ${asiAbilityOptions(asi.first)}
+                  </select>
+                </label>
+              </div>` : ''}
+            ${asi.mode === 'two' ? `
+              <div class="levelup-asi-picks">
+                <label>First
+                  <select data-level-asi="first" aria-label="First ability to raise by 1">
+                    <option value="">Choose…</option>
+                    ${asiAbilityOptions(asi.first)}
+                  </select>
+                </label>
+                <label>Second
+                  <select data-level-asi="second" aria-label="Second ability to raise by 1">
+                    <option value="">Choose…</option>
+                    ${asiAbilityOptions(asi.second)}
+                  </select>
+                </label>
+              </div>` : ''}
+            ${asiPlan.error ? `<p class="hint levelup-asi-error">${esc(asiPlan.error)}</p>` : ''}
+            ${asiCap.length ? `<p class="hint levelup-asi-error">${esc(asiCap.map(abilityLabel).join(', '))} would go above 20 — pick another ability.</p>` : ''}
+            ${!asiBlocked && Object.keys(asiPlan.gains).length ? `<p class="levelup-asi-summary">${esc(asiSummary(asiPlan.gains, state.abilities))}</p>` : ''}
+          </div>` : ''}
         </div>
         ${missing.length
     ? `<div class="levelup-catchup">
@@ -5832,7 +5953,7 @@ function renderLevelUp() {
       </div>
       <div class="levelup-foot">
         <button type="button" class="btn small" data-level-action="close">Cancel</button>
-        <button type="button" class="btn primary" data-level-action="apply">Level up to ${to}</button>
+        <button type="button" class="btn primary" data-level-action="apply" ${asiBlocked ? 'disabled' : ''}>Level up to ${to}</button>
       </div>
     </div>`;
 }
@@ -5850,6 +5971,7 @@ function openLevelUp() {
     hp: levelUpHp(state.combat.hitDie, abilityMod(state.abilities.con)),
     features: [],
     missing: [],
+    asi: { mode: 'none', first: '', second: '' },
     loading: true,
   };
   renderLevelUp();
@@ -5879,6 +6001,12 @@ function openLevelUp() {
   });
 }
 
+/* The HP the reader typed survives a dialog re-render, such as an ASI choice. */
+function captureLevelHp() {
+  const field = document.getElementById('levelup-hp');
+  if (field && levelDraft) levelDraft.hp = field.value;
+}
+
 function closeLevelUp() {
   if (levelOverlay.hidden) return;
   levelOverlay.hidden = true;
@@ -5905,14 +6033,29 @@ function levelUpPicked() {
 function applyLevelUp() {
   if (!levelDraft) return;
   const { to } = levelDraft;
+  const asiPlan = asiGains(levelDraft.asi);
+  if (asiPlan.error) {
+    toast('Ability Score Improvement', asiPlan.error);
+    return;
+  }
+  const overCap = asiOverCap(asiPlan.gains, state.abilities);
+  if (overCap.length) {
+    toast('Ability Score Improvement', `${overCap.map(abilityLabel).join(', ')} can’t go above 20 — lower it on the Ability Scores card, or pick another ability.`);
+    return;
+  }
   const hpField = document.getElementById('levelup-hp');
   const hp = Math.max(1, Math.round(num(hpField ? hpField.value : levelDraft.hp, levelDraft.hp)));
   const picked = levelUpPicked();
 
   pushRestorePoint('Before level up', state);
   lastEditAt = Date.now();
-  const previousRolls = { scores: state.abilities, level: state.meta.level };
+  // Copy the scores: the ASI below changes them, and the attack sync compares
+  // against what the sheet had before this level.
+  const previousRolls = { scores: { ...state.abilities }, level: state.meta.level };
   state.meta.level = to;
+  Object.entries(asiPlan.gains).forEach(([key, add]) => {
+    state.abilities[key] = num(state.abilities[key]) + add;
+  });
   state.combat.maxHp = Math.max(0, num(state.combat.maxHp) + hp);
   state.combat.curHp = Math.max(0, num(state.combat.curHp) + hp);
   if (num(state.combat.curHp) > 0) clearDeathSaves(state);
@@ -5938,12 +6081,21 @@ function applyLevelUp() {
   const slots = slotSummary(state.spellcasting.slots);
   toast(`Level ${to}`, [
     `+${hp} HP`,
+    Object.keys(asiPlan.gains).length ? asiSummary(asiPlan.gains, previousRolls.scores) : '',
     slots ? `slots ${slots}` : '',
     picked.length ? `${picked.length} feature${picked.length === 1 ? '' : 's'} added` : '',
   ].filter(Boolean).join(' · '));
 }
 
 levelOverlay.addEventListener('click', (event) => {
+  const asiMode = event.target.closest('[data-level-asi-mode]');
+  if (asiMode && levelDraft) {
+    captureLevelHp();
+    levelDraft.asi.mode = asiMode.dataset.levelAsiMode;
+    if (levelDraft.asi.mode !== 'two') levelDraft.asi.second = '';
+    renderLevelUp();
+    return;
+  }
   const action = event.target.closest('[data-level-action]');
   if (action) {
     if (action.dataset.levelAction === 'close') closeLevelUp();
@@ -5951,6 +6103,14 @@ levelOverlay.addEventListener('click', (event) => {
     return;
   }
   if (event.target === levelOverlay) closeLevelUp();
+});
+
+levelOverlay.addEventListener('change', (event) => {
+  const field = event.target.closest('[data-level-asi]');
+  if (!field || !levelDraft) return;
+  captureLevelHp();
+  levelDraft.asi[field.dataset.levelAsi] = field.value;
+  renderLevelUp();
 });
 
 function newSheet() {
@@ -7231,6 +7391,9 @@ function renderSpells() {
   const pactTotal = clamp(Math.round(num(pactSource.total)), 0, 12);
   const pact = { total: pactTotal, used: clamp(Math.round(num(pactSource.used)), 0, pactTotal) };
   const limit = spellLimit(state.meta.className, state.meta.level, rulesetKey(), abilityMod(state.abilities[casting.ability || 'int']));
+  // A class with no allowance yet — a 2014 paladin before 2nd level — shows no
+  // prepared line rather than a misleading 0 / 0.
+  const showsLimit = Boolean(limit && (limit.max > 0 || limit.cantrips > 0));
   const counted = limit ? spellCount(casting.spells, limit.kind) : null;
   const spellsOver = Boolean(limit && counted.chosen > limit.max);
   const cantripsOver = Boolean(limit && limit.cantrips > 0 && counted.cantrips > limit.cantrips);
@@ -7252,7 +7415,7 @@ function renderSpells() {
         <div><span class="label">Save DC</span><strong>${spell.dc}</strong></div>
         <div><span class="label">Attack Bonus</span><strong>${fmt(spell.attack)}</strong></div>
       </div>
-      ${limit ? `
+      ${showsLimit ? `
         <div class="spell-limit${spellsOver || cantripsOver ? ' over' : ''}">
           <span>${limit.kind === 'known' ? 'Known' : 'Prepared'}: <strong>${counted.chosen}</strong> / ${limit.max}${spellsOver ? ' — over the limit' : ''}</span>
           ${limit.cantrips ? `<span>Cantrips: <strong>${counted.cantrips}</strong> / ${limit.cantrips}${cantripsOver ? ' — over the limit' : ''}</span>` : ''}
