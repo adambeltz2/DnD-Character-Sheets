@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.44.0';
+const APP_VERSION = '1.45.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1066,6 +1066,9 @@ let lastRoll = null;
 let rollAnimates = false;
 /* Advantage applies to the next skill/save roll; the buttons re-render. */
 let rollMode = 'normal';
+/* The DC the next skill or save is read against. Typed at the table, not saved:
+   it is a target for this roll, not part of the character. */
+let rollDC = 0;
 let saveTimer = null;
 let toastTimer = null;
 let pendingFocus = null;
@@ -3223,6 +3226,9 @@ function addRoll(label, expression, detailPrefix = '') {
     label,
     expr: expression,
     total: result.total,
+    // A damage or dice roll is a number to take off or give back, so the log
+    // offers to apply it to hit points. A d20 test never does.
+    apply: true,
     detail: `${detailPrefix ? `${detailPrefix} · ` : ''}${result.parts.join(' ')} = ${result.total}`,
   });
   rolls = rolls.slice(0, 8);
@@ -3412,6 +3418,10 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
     : [d20Test(base, penalty, mode, rollDie, kind)];
   const count = results.length;
   const first = results[0];
+  // A DC reads a single skill or save against a target. Attacks are against an
+  // AC the sheet does not hold and initiative has no target, so neither takes one.
+  const dc = (kind === 'check' || kind === 'save') && count === 1
+    ? clamp(Math.round(num(rollDC)), 0, 99) : 0;
 
   lastRoll = {
     label: count > 1 ? `${label} ×${count}` : label,
@@ -3420,6 +3430,7 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
     base,
     penalty,
     total: first.total,
+    dc,
     mode,
     kind,
     attackId: opts.attackId || '',
@@ -3441,6 +3452,8 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
       expr: `${prefix}1d20${fmt(base)}`,
       total: result.total,
       detail: rollLogText(result, base, penalty),
+      dc,
+      verdict: dcVerdict(result.total, dc),
     };
   });
   rolls = [...entries, ...rolls].slice(0, 8);
@@ -7899,6 +7912,15 @@ function renderDice() {
             data-mode="${value}" data-focus-key="roll-mode-${value}" aria-pressed="${rollMode === value}">${label}</button>
         `).join('')}
       </div>
+      <div class="dice-dc">
+        <label class="roll-dc-field">
+          <span class="roll-mode-label">DC</span>
+          <input id="dice-dc" type="number" min="1" max="99" inputmode="numeric" placeholder="—"
+            value="${rollDC > 0 ? rollDC : ''}" data-focus-key="dice-dc"
+            aria-label="Check DC: the next skill or save roll is read against it">
+        </label>
+        <span class="hint">Skill and save rolls are read against this DC.</span>
+      </div>
       ${rolls.length ? `
         <ul class="roll-log">
           ${rolls.map((roll) => `
@@ -7907,6 +7929,15 @@ function renderDice() {
               <span class="roll-expr">${esc(roll.expr)}</span>
               <span class="roll-total">${roll.total}</span>
               <span class="roll-detail">${esc(roll.detail)}</span>
+              ${roll.dc ? `<span class="roll-dc${roll.verdict === 'success' ? ' is-success' : ''}">vs DC ${roll.dc} — ${roll.verdict}</span>` : ''}
+              ${roll.apply ? (roll.applied
+    ? `<span class="roll-hp is-done">Applied as ${roll.applied}</span>`
+    : `<span class="roll-hp">
+                  <button type="button" class="mini-btn" data-action="apply-hp" data-id="${roll.id}" data-kind="damage"
+                    aria-label="Take ${roll.total} off hit points as damage">− HP</button>
+                  <button type="button" class="mini-btn" data-action="apply-hp" data-id="${roll.id}" data-kind="heal"
+                    aria-label="Give ${roll.total} back as healing">+ HP</button>
+                </span>`) : ''}
             </li>`).join('')}
         </ul>
         <button type="button" class="link-btn" data-action="clear-rolls">Clear rolls</button>
@@ -8854,6 +8885,36 @@ function rollLogText(result, base, penalty) {
   return rollSumText(`d20 ${shown}`, base, penalty, result.total);
 }
 
+/** Whether a total clears the DC it was rolled against; no DC means no verdict. */
+function dcVerdict(total, dc) {
+  const target = Math.round(num(dc));
+  if (target <= 0) return '';
+  return num(total) >= target ? 'success' : 'failure';
+}
+
+/**
+ * A rolled total taken off the character: temporary hit points go first, and
+ * current HP never drops below zero. Returns the pools after the hit so the
+ * caller can write them down and say what absorbed what.
+ */
+function damageHp(combat, amount) {
+  const total = Math.max(0, Math.round(num(amount)));
+  const temp = Math.max(0, Math.round(num(combat && combat.tempHp)));
+  const cur = Math.max(0, Math.round(num(combat && combat.curHp)));
+  const absorbed = Math.min(temp, total);
+  const taken = Math.min(cur, total - absorbed);
+  return { absorbed, taken, tempHp: temp - absorbed, curHp: cur - taken };
+}
+
+/** A rolled total given back: healing stops at maximum HP and never touches temp. */
+function healHp(combat, amount) {
+  const total = Math.max(0, Math.round(num(amount)));
+  const cur = Math.max(0, Math.round(num(combat && combat.curHp)));
+  const max = Math.max(0, Math.round(num(combat && combat.maxHp)));
+  const curHp = Math.max(cur, Math.min(max, cur + total));
+  return { healed: curHp - cur, curHp };
+}
+
 /**
  * The dice the pinned card draws, in the order they were thrown, and how many
  * it leaves out. A four-attack row with advantage throws eight; the card draws
@@ -8910,8 +8971,12 @@ function renderRollCard() {
     ...results.map((result, index) => (result.note ? `${many ? `${index + 1}: ` : ''}${result.note}` : '')),
     ...conditions, ...advantages]
     .filter(Boolean).join(' · ');
+  // The DC the roll was made against, read as success or failure.
+  const dc = Math.round(num(lastRoll.dc));
+  const verdict = !autoFail && results.length === 1 ? dcVerdict(results[0].total, dc) : '';
+  const spoken = verdict ? `${readout} — ${verdict} against DC ${dc}` : readout;
   return `
-    <div class="roll-card${fresh ? ' is-rolling' : ''}" role="status" aria-live="polite" aria-label="${esc(label)}: ${esc(readout)}">
+    <div class="roll-card${fresh ? ' is-rolling' : ''}" role="status" aria-live="polite" aria-label="${esc(label)}: ${esc(spoken)}">
       <div class="roll-card-head">
         <span class="roll-card-label">${esc(label)}</span>
         <button type="button" class="icon-btn" data-action="dismiss-roll"
@@ -8924,6 +8989,7 @@ function renderRollCard() {
         <div class="roll-card-read">
           <span class="roll-card-total${many ? ' is-many' : ''}">${totalText}</span>
           <span class="roll-card-break">${autoFail ? 'no roll' : results.map(mathLine).join('')}</span>
+          ${verdict ? `<span class="roll-card-dc${verdict === 'success' ? ' is-success' : ''}">vs DC ${dc} — ${verdict}</span>` : ''}
           ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
           ${caveats.length ? `<span class="roll-card-note">${esc(caveats.join(' · '))}</span>` : ''}
         </div>
@@ -8977,6 +9043,12 @@ app.addEventListener('input', (event) => {
   const target = event.target;
   if (target.id === 'dice-input') {
     diceExpr = target.value;
+    return;
+  }
+  // The DC is read when the next roll is made, so typing one redraws nothing:
+  // the card and log keep the DC their own roll was made against.
+  if (target.id === 'dice-dc') {
+    rollDC = clamp(Math.round(num(target.value)), 0, 99);
     return;
   }
   // The damage behind a concentration save is a moment, not saved state, so it
@@ -9194,6 +9266,36 @@ app.addEventListener('click', (event) => {
     case 'resource-pip':
       clickResourcePip(String(resource || ''), num(index));
       break;
+    case 'apply-hp': {
+      const roll = rolls.find((entry) => entry.id === id);
+      if (!roll || !roll.apply || roll.applied) break;
+      const heal = trigger.dataset.kind === 'heal';
+      if (heal) {
+        const mend = healHp(state.combat, roll.total);
+        if (!mend.healed) {
+          toast('No healing applied', 'Hit points are already at their maximum.');
+          break;
+        }
+        state.combat.curHp = mend.curHp;
+        // Coming back up clears the pips that only mean anything at 0 HP.
+        clearDeathSaves(state);
+        roll.applied = 'healing';
+        commit();
+        toast(`+${mend.healed} HP`, `${mend.curHp} / ${num(state.combat.maxHp)} HP`);
+        break;
+      }
+      const hit = damageHp(state.combat, roll.total);
+      if (!hit.absorbed && !hit.taken) break;
+      state.combat.tempHp = hit.tempHp;
+      state.combat.curHp = hit.curHp;
+      roll.applied = 'damage';
+      commit();
+      toast(`−${roll.total} HP`, [
+        hit.absorbed ? `${hit.absorbed} absorbed by temporary HP` : '',
+        `${hit.curHp} / ${num(state.combat.maxHp)} HP`,
+      ].filter(Boolean).join(' · '));
+      break;
+    }
     case 'clear-rolls':
       rolls = [];
       render();

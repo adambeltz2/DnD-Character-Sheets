@@ -605,6 +605,17 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   color: var(--muted);
   margin-right: 2px;
 }
+/* The DC the next skill or save is read against: a number typed for one roll,
+   not part of the character. */
+.dice-dc { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; }
+.roll-dc-field { display: flex; align-items: center; gap: 5px; }
+.dice-dc .hint { font-size: 11px; }
+.roll-dc-field input {
+  width: 54px;
+  padding: 3px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 
 .roll-log { list-style: none; margin: 14px 0 8px; padding: 0; display: grid; gap: 6px; }
 .roll-log li {
@@ -632,6 +643,18 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   color: #6b6b6b;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+/* A DC the roll was made against, and the buttons that take the number off or
+   give it back to hit points. */
+.roll-dc { grid-column: 1 / -1; font-size: 10.5px; color: var(--muted); }
+.roll-dc.is-success { color: var(--text); font-weight: 600; }
+.roll-hp { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
+.roll-hp .mini-btn { font-size: 10.5px; padding: 3px 7px; }
+.roll-hp.is-done {
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 /* ----------------------------- combat ----------------------------- */
@@ -1366,6 +1389,9 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 }
 .roll-card-break strong { color: var(--text); font-weight: 700; }
 .roll-card-break s { opacity: 0.5; text-decoration-thickness: 1px; }
+/* The DC verdict reads under the sum; black and bold when it passed, muted when not. */
+.roll-card-dc { font-size: 11px; color: var(--muted); }
+.roll-card-dc.is-success { color: var(--text); font-weight: 600; }
 .roll-card-note { font-size: 11px; color: var(--gold); text-transform: capitalize; }
 
 /* The dice themselves: a drawn d20 with the face that came up written on it.

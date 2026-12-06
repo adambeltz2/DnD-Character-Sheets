@@ -106,7 +106,8 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
-  'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
+  'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
+  'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
@@ -171,7 +172,8 @@ const code = [
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
-  '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
+  '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
+  '  rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
@@ -406,6 +408,35 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
     api.rollLogText({ dice: [9], kept: 0, total: 1 }, 0, -8), 'd20 9 - 8 exhaustion = 1');
   eq('a roll with no modifier still ends on its total',
     api.rollLogText({ dice: [11], kept: 0, total: 11 }, 0, 0), 'd20 11 = 11');
+
+  // A DC reads a d20 total as success or failure; no DC means no verdict.
+  eq('a total at the DC succeeds', api.dcVerdict(15, 15), 'success');
+  eq('a total above the DC succeeds', api.dcVerdict(17, 15), 'success');
+  eq('a total below the DC fails', api.dcVerdict(14, 15), 'failure');
+  eq('a natural 20 still needs to clear the DC', api.dcVerdict(20, 25), 'failure');
+  eq('no DC means no verdict', api.dcVerdict(14, 0), '');
+
+  // A rolled number can be taken off the character: temporary hit points absorb
+  // it first, current HP stops at 0, and healing stops at maximum HP.
+  const hit = api.damageHp({ curHp: 30, maxHp: 44, tempHp: 5 }, 14);
+  eq('temporary HP absorbs damage first', hit.absorbed, 5);
+  eq('the rest comes off current HP', hit.taken, 9);
+  eq('current HP after the hit', hit.curHp, 21);
+  eq('temporary HP is spent', hit.tempHp, 0);
+  const throughTemp = api.damageHp({ curHp: 30, maxHp: 44, tempHp: 20 }, 14);
+  eq('temporary HP can absorb a whole hit', throughTemp.taken, 0);
+  eq('and current HP is untouched', throughTemp.curHp, 30);
+  const mortal = api.damageHp({ curHp: 4, maxHp: 44, tempHp: 0 }, 14);
+  eq('damage stops at 0 HP', mortal.curHp, 0);
+  eq('only the HP that was there is taken', mortal.taken, 4);
+  eq('a rolled zero changes nothing', api.damageHp({ curHp: 30, maxHp: 44, tempHp: 0 }, 0).curHp, 30);
+
+  const mend = api.healHp({ curHp: 40, maxHp: 44 }, 8);
+  eq('healing stops at maximum HP', mend.curHp, 44);
+  eq('the rest is wasted', mend.healed, 4);
+  eq('healing from 0 brings the character back', api.healHp({ curHp: 0, maxHp: 44 }, 8).curHp, 8);
+  eq('healing never touches temporary HP', api.healHp({ curHp: 10, maxHp: 44, tempHp: 6 }, 5).healed, 5);
+  eq('a character at full HP is not healed', api.healHp({ curHp: 44, maxHp: 44 }, 8).healed, 0);
 
   // The Dice log writes a flat bonus as its own term, and the line ends on the
   // total it adds up to.
