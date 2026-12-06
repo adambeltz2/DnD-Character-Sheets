@@ -106,7 +106,7 @@ const functions = [
   'attackBonusNumber', 'attackTotal', 'withFlatBonus', 'critFormula', 'builderMaxHp', 'armorClassValue',
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
-  'd20Test', 'attackRolls', 'rollMathText', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
+  'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
@@ -171,7 +171,7 @@ const code = [
   '  conditionKeys, concentrationSpell, concentrationSaveDC, clearConcentration, conditionDisadvantage,',
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
-  '  d20Test, attackRolls, rollMathText, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
+  '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
@@ -395,6 +395,17 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
       }
     }
   }
+
+  // A skill, save or attack roll logs one line in that same shape, ending on the
+  // total it added up to; a die advantage threw away stays in brackets.
+  eq('a skill log line ends on its total',
+    api.rollLogText({ dice: [14], kept: 0, total: 17 }, 3, 0), 'd20 14 + 3 = 17');
+  eq('an advantage log line keeps the die it threw away',
+    api.rollLogText({ dice: [7, 14], kept: 1, total: 17 }, 3, 0), 'd20 (7)/14 + 3 = 17');
+  eq('a save log line writes exhaustion out',
+    api.rollLogText({ dice: [9], kept: 0, total: 1 }, 0, -8), 'd20 9 - 8 exhaustion = 1');
+  eq('a roll with no modifier still ends on its total',
+    api.rollLogText({ dice: [11], kept: 0, total: 11 }, 0, 0), 'd20 11 = 11');
 
   // The Dice log writes a flat bonus as its own term, and the line ends on the
   // total it adds up to.

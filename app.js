@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.43.0';
+const APP_VERSION = '1.44.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3435,13 +3435,12 @@ function rollCheck(label, modifier, focusKey, opts = {}) {
 
   const prefix = mode === 'advantage' ? 'adv ' : mode === 'disadvantage' ? 'dis ' : '';
   const entries = results.map((result, index) => {
-    const shown = result.dice.map((value, at) => (at === result.kept ? `${value}` : `(${value})`)).join('/');
     return {
       id: uid(),
       label: count > 1 ? `${label} ${index + 1}` : label,
       expr: `${prefix}1d20${fmt(base)}`,
       total: result.total,
-      detail: `d20 ${shown}${base ? ` ${fmt(base)}` : ''}${penalty ? ` ${fmt(penalty)} exhaustion` : ''}`,
+      detail: rollLogText(result, base, penalty),
     };
   });
   rolls = [...entries, ...rolls].slice(0, 8);
@@ -8821,20 +8820,38 @@ function view() {
 }
 
 /**
- * The sum a pinned roll was added up from, written the way it was worked out:
- * d20 11 + 3 = 14. The kept die is the one that counted; a die thrown away by
- * advantage or disadvantage is left out of a sum it did not join.
+ * One sum written the way it was worked out -- the die, every term that moved
+ * it -- ending on the total it added up to. Shared by the pinned card and the
+ * Dice log so both lines do their arithmetic in the same order.
  */
-function rollMathText(result, base, penalty) {
+function rollSumText(dieText, base, penalty, total) {
   // `fmt` writes a modifier as one token (+3); a sum reads better with the sign
   // held away from its number, so the space goes in here.
   const term = (value) => `${fmt(value).replace(/^([-+])/, '$1 ')}`;
-  const terms = [`d20 ${result.dice[result.kept]}`];
+  const terms = [dieText];
   const modifier = Math.round(num(base));
   if (modifier) terms.push(term(modifier));
   const exhaustion = Math.round(num(penalty));
   if (exhaustion) terms.push(`${term(exhaustion)} exhaustion`);
-  return `${terms.join(' ')} = ${result.total}`;
+  return `${terms.join(' ')} = ${total}`;
+}
+
+/**
+ * The sum a pinned roll was added up from: d20 11 + 3 = 14. The kept die is the
+ * one that counted; a die thrown away by advantage or disadvantage is left out
+ * of a sum it did not join.
+ */
+function rollMathText(result, base, penalty) {
+  return rollSumText(`d20 ${result.dice[result.kept]}`, base, penalty, result.total);
+}
+
+/**
+ * The log line a d20 test writes. Unlike the card it keeps the die advantage or
+ * disadvantage threw away, in brackets, and like the card it ends on the total.
+ */
+function rollLogText(result, base, penalty) {
+  const shown = result.dice.map((value, at) => (at === result.kept ? `${value}` : `(${value})`)).join('/');
+  return rollSumText(`d20 ${shown}`, base, penalty, result.total);
 }
 
 /**
@@ -8905,7 +8922,7 @@ function renderRollCard() {
     .map((face, index) => renderDieFace(face.value, face.dropped, index)).join('')}${hiddenFaces
     ? `<span class="roll-die-more">+${hiddenFaces} more</span>` : ''}</div>`}
         <div class="roll-card-read">
-          <span class="roll-card-total">${totalText}</span>
+          <span class="roll-card-total${many ? ' is-many' : ''}">${totalText}</span>
           <span class="roll-card-break">${autoFail ? 'no roll' : results.map(mathLine).join('')}</span>
           ${notes ? `<span class="roll-card-note">${esc(notes)}</span>` : ''}
           ${caveats.length ? `<span class="roll-card-note">${esc(caveats.join(' · '))}</span>` : ''}

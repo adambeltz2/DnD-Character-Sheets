@@ -1351,7 +1351,11 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   line-height: 1;
   color: var(--gold-soft);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+/* Four attacks make four totals, and they stay on the one row: the type steps
+   down to fit rather than the last total dropping onto a second line. */
+.roll-card-total.is-many { font-size: 24px; }
 .roll-card-break {
   display: flex;
   flex-wrap: wrap;
