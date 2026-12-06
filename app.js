@@ -18,7 +18,8 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.48.0';
+const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
+const APP_VERSION = '1.49.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1109,6 +1110,14 @@ toastEl.setAttribute('aria-live', 'polite');
 document.body.append(toastEl);
 
 let saveStatus = { text: 'Ready', saving: false };
+
+/* A release installed itself under this tab. The worker takes over as soon as
+   it activates, but the page keeps running the files it loaded until someone
+   reloads, so a tab left open can sit on a build that no longer exists. */
+let updateReady = false;
+/* A worker was already in control when this page loaded. The first worker a
+   browser installs claims the page too, and that handover is not a release. */
+const hadController = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
 
 function toast(title, detail = '') {
   toastEl.innerHTML = `<strong>${esc(title)}</strong>${detail ? `<span>${esc(detail)}</span>` : ''}`;
@@ -4463,6 +4472,18 @@ function renderSafetyBanner() {
         </div>
       </div>`;
   }
+  if (updateReady) {
+    return `
+      <div class="safety-banner" role="status">
+        <div>
+          <strong>A new version is ready.</strong>
+          <span class="hint">This tab is still running the last build. Reload to pick up the release; the sheet is saved in this browser, so nothing is lost.</span>
+        </div>
+        <div class="safety-actions">
+          <button type="button" class="btn small" data-action="reload-version">Reload</button>
+        </div>
+      </div>`;
+  }
   if (!backupDue()) return '';
   const last = lastExportAt();
   return `
@@ -4476,6 +4497,45 @@ function renderSafetyBanner() {
           <button type="button" class="link-btn" data-action="safety-dismiss">Later</button>
         </div>
       </div>`;
+}
+
+/**
+ * A worker that installs over this page takes control of it as soon as it
+ * activates — it skips waiting, so a reload is never served a stale cache —
+ * and that handover is the signal a release is waiting: the page is still the
+ * build it loaded until it reloads. A tab left open for hours would otherwise
+ * never look, so the check also runs on a timer and when the tab comes back.
+ */
+function watchForUpdates() {
+  const workers = navigator.serviceWorker;
+  if (!workers) return;
+  workers.addEventListener('controllerchange', () => {
+    if (!hadController || updateReady) return;
+    updateReady = true;
+    render();
+    toast('A new version is ready', 'Reload when you reach a good stopping point.');
+  });
+  workers.ready.then((registration) => {
+    // A worker can already be waiting on a page that was open through a
+    // release, before this listener was in place.
+    if (registration.waiting && hadController && !updateReady) {
+      updateReady = true;
+      render();
+    }
+    const check = () => registration.update().catch(() => {});
+    setInterval(check, UPDATE_CHECK_INTERVAL);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) check();
+    });
+  }).catch(() => {});
+}
+
+/** Reload into the build the worker already installed, saving first. */
+function reloadForUpdate() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  saveNow();
+  location.reload();
 }
 
 /* CSV export: one row per item, filtered by the Type column. */
@@ -9586,6 +9646,9 @@ app.addEventListener('click', (event) => {
     case 'audit':
       openAudit();
       break;
+    case 'reload-version':
+      reloadForUpdate();
+      break;
     case 'build-abilities':
       openBuild();
       break;
@@ -9950,3 +10013,4 @@ document.addEventListener('change', (event) => {
 
 render();
 setSaveBadge('Ready', false);
+watchForUpdates();

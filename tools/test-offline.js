@@ -107,6 +107,18 @@ ok('another origin is left alone', /url\.origin !== self\.location\.origin/.test
 ok('both font hosts are cached', /fonts\.googleapis\.com/.test(worker) && /fonts\.gstatic\.com/.test(worker));
 ok('old caches are cleared on activate', /caches\.delete\(key\)/.test(worker));
 
+/* 6. The page notices a release installed under it and offers a reload. */
+const app = read('app.js');
+ok('the worker takes over without waiting', /self\.skipWaiting\(\)/.test(worker));
+ok('the worker claims the open pages', /self\.clients\.claim\(\)/.test(worker));
+ok('the page listens for the new worker taking over', /addEventListener\('controllerchange'/.test(app));
+ok('a first install is not treated as a release', /hadController/.test(app) && !/let hadController/.test(app));
+ok('the page offers a reload', /data-action="reload-version"/.test(app));
+ok('the reload saves before it reloads', /function reloadForUpdate\(\)[\s\S]{0,120}saveNow\(\)[\s\S]{0,80}location\.reload\(\)/.test(app));
+ok('the page asks the browser to check for an update', /registration\.update\(\)/.test(app));
+ok('a tab left open keeps looking', /setInterval\(check, UPDATE_CHECK_INTERVAL\)/.test(app) && /visibilitychange/.test(app));
+ok('the banner says a release is waiting', /A new version is ready/.test(app));
+
 if (failures.length) {
   console.error(`FAIL — ${failures.length} of ${checks} checks failed\n`);
   for (const failure of failures) console.error(`  - ${failure}`);
