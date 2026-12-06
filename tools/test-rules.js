@@ -107,7 +107,7 @@ const functions = [
   'weaponForAttack', 'attackProficient', 'attackDerivation', 'attackMatches', 'syncedAttacks', 'attackDrift',
   'attunedCount', 'attunementOver', 'attackCount',
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
-  'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
+  'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
@@ -173,7 +173,7 @@ const code = [
     'conditionAdvantage, conditionAutoFail, ATTUNEMENT_LIMIT, attunedCount, attunementOver,',
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
-  '  rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
+  '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
@@ -437,6 +437,29 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
   eq('healing from 0 brings the character back', api.healHp({ curHp: 0, maxHp: 44 }, 8).curHp, 8);
   eq('healing never touches temporary HP', api.healHp({ curHp: 10, maxHp: 44, tempHp: 6 }, 5).healed, 5);
   eq('a character at full HP is not healed', api.healHp({ curHp: 44, maxHp: 44 }, 8).healed, 0);
+
+  // A printed duration is what the round timer starts with.
+  eq('a minute is ten rounds', api.durationRounds('up to 1 minute'), 10);
+  eq('ten minutes is a hundred rounds', api.durationRounds('10 minutes'), 100);
+  eq('an hour is six hundred rounds', api.durationRounds('1 hour'), 600);
+  eq('a round is one round', api.durationRounds('1 round'), 1);
+  eq('instantaneous has no timer', api.durationRounds('Instantaneous'), 0);
+  eq('until dispelled has no timer', api.durationRounds('Until dispelled'), 0);
+  eq('a special duration has no timer', api.durationRounds('Special'), 0);
+  eq('no printed duration means no timer', api.durationRounds(''), 0);
+
+  // Casting spends the lowest slot that can pay for the spell.
+  const caster = { spellcasting: { slots: [{ total: 2, used: 2 }, { total: 1, used: 0 }], pact: { total: 0, used: 0 } } };
+  eq('a spell takes the lowest free slot at or above its level', api.castSlotFor(caster, 1).level, 2);
+  eq('and reports an ordinary slot', api.castSlotFor(caster, 1).kind, 'slot');
+  eq('a free slot at its own level is used first',
+    api.castSlotFor({ spellcasting: { slots: [{ total: 2, used: 0 }, { total: 1, used: 0 }] } }, 1).level, 1);
+  eq('no slot high enough means no cast', api.castSlotFor(caster, 3), null);
+  eq('a cantrip spends nothing', api.castSlotFor(caster, 0), null);
+  const warlock = { spellcasting: { slots: [], pact: { total: 2, used: 0 } } };
+  eq('a warlock pays with a Pact slot', api.castSlotFor(warlock, 2, 3).kind, 'pact');
+  eq('a Pact slot too low for the spell is no slot', api.castSlotFor(warlock, 4, 3), null);
+  eq('a spent Pact slot is no slot', api.castSlotFor({ spellcasting: { slots: [], pact: { total: 1, used: 1 } } }, 1, 3), null);
 
   // The Dice log writes a flat bonus as its own term, and the line ends on the
   // total it adds up to.

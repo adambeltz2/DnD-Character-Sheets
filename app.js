@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.45.0';
+const APP_VERSION = '1.46.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1798,15 +1798,59 @@ srdOverlay.addEventListener('click', (event) => {
   if (event.target === srdOverlay) closeSrd();
 });
 
+/** True while a dialog or the SRD library is covering the sheet. */
+function sheetOverlayOpen() {
+  return [asiOverlay, builderOverlay, buildOverlay, levelOverlay, homebrewOverlay, srdOverlay, historyOverlay]
+    .some((overlay) => overlay && !overlay.hidden);
+}
+
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return;
-  if (!asiOverlay.hidden) closeAsiDialog();
-  else if (!builderOverlay.hidden) closeBuilder();
-  else if (!buildOverlay.hidden) closeBuild();
-  else if (!levelOverlay.hidden) closeLevelUp();
-  else if (!homebrewOverlay.hidden) closeHomebrew();
-  else if (!srdOverlay.hidden) closeSrd();
-  else if (!historyOverlay.hidden) closeHistory();
+  if (event.key === 'Escape') {
+    if (!asiOverlay.hidden) closeAsiDialog();
+    else if (!builderOverlay.hidden) closeBuilder();
+    else if (!buildOverlay.hidden) closeBuild();
+    else if (!levelOverlay.hidden) closeLevelUp();
+    else if (!homebrewOverlay.hidden) closeHomebrew();
+    else if (!srdOverlay.hidden) closeSrd();
+    else if (!historyOverlay.hidden) closeHistory();
+    return;
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  // Arrow keys walk the skill list: eighteen rows is the one list too long to
+  // tab through at the table.
+  const skill = target && target.closest ? target.closest('[data-action="roll-skill"]') : null;
+  if (skill && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    const list = Array.from(document.querySelectorAll('[data-action="roll-skill"]'));
+    const at = list.indexOf(skill);
+    const to = list[clamp(at + (event.key === 'ArrowDown' ? 1 : -1), 0, list.length - 1)];
+    if (to && to !== skill) {
+      event.preventDefault();
+      to.focus();
+    }
+    return;
+  }
+  // Never take a key from a field being typed in, from a dialog, or from the
+  // start screen, where the sheet does not exist yet.
+  if (!target || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
+  if (sheetOverlayOpen() || !hasCharacter || startPrompt) return;
+  if (event.key === '/') {
+    const input = document.getElementById('dice-input');
+    if (!input) return;
+    event.preventDefault();
+    input.focus();
+    input.select();
+    return;
+  }
+  if (event.key === 'i' || event.key === 'I') {
+    event.preventDefault();
+    rollInitiative();
+    return;
+  }
+  if (event.key === '?') {
+    event.preventDefault();
+    toast('Keyboard shortcuts', '/ dice formula · i initiative · ↑ ↓ move through skills · Shift-click advantage');
+  }
 });
 
 /* ------------------------------------------------------------------ */
@@ -3200,6 +3244,119 @@ function spellStatLine(spell) {
     duration ? `${duration}${spell.concentration ? ' (concentration)' : ''}` : '',
     spell.ritual ? 'ritual' : '',
   ].filter(Boolean).join(' · ');
+}
+
+/**
+ * The printed tags casting needs: whether the spell must be concentrated on and
+ * how long it runs. An SRD row carries them in the bundled data; a homebrew row
+ * carries the same fields in the library. A hand-typed name has neither.
+ */
+function spellCastMeta(entry) {
+  const srd = spellForRow(entry);
+  const source = srd || homebrewIdentityEntry('spell', entry && entry.name);
+  if (!isObject(source)) return { concentration: false, duration: '' };
+  return {
+    concentration: Boolean(source.concentration),
+    duration: String(source.duration || '').trim(),
+  };
+}
+
+/**
+ * How many rounds a printed duration lasts, for the round timer. Instantaneous,
+ * permanent and open-ended durations return 0, because there is nothing to
+ * count down.
+ */
+function durationRounds(text) {
+  const raw = String(text || '').toLowerCase();
+  if (!raw || /instant|dispelled|permanent|special|until/.test(raw)) return 0;
+  const match = raw.match(/(\d+)\s*(round|minute|hour|day)/);
+  if (!match) return 0;
+  const each = { round: 1, minute: 10, hour: 600, day: 14400 }[match[2]];
+  return Math.round(num(match[1], 1) * each);
+}
+
+/**
+ * The slot a spell of this level spends: the lowest ordinary slot at or above
+ * it that is still free, or a Pact slot when that is high enough. Null means
+ * there is nothing left to spend, and a cantrip spends nothing at all.
+ */
+function castSlotFor(sheet, level, pactLevel = 0) {
+  const want = clamp(Math.round(num(level)), 0, 9);
+  if (!want) return null;
+  const casting = isObject(sheet) && isObject(sheet.spellcasting) ? sheet.spellcasting : {};
+  const slots = Array.isArray(casting.slots) ? casting.slots : [];
+  for (let index = want - 1; index < slots.length; index += 1) {
+    const slot = slots[index];
+    if (isObject(slot) && num(slot.used) < num(slot.total)) {
+      return { kind: 'slot', index, level: index + 1 };
+    }
+  }
+  const pact = casting.pact;
+  if (isObject(pact) && num(pact.used) < num(pact.total) && num(pactLevel) >= want) {
+    return { kind: 'pact', index: -1, level: Math.round(num(pactLevel)) };
+  }
+  return null;
+}
+
+/**
+ * Casting a spell is the bookkeeping a table forgets: one slot spent, the
+ * concentration line set, and its duration started on the round timer. The
+ * prepared tick is a record, not a gate, so an unticked spell still casts.
+ */
+async function castSpell(id) {
+  const entry = state.spellcasting.spells.find((spell) => spell.id === id);
+  if (!entry) return;
+  const level = clamp(Math.round(num(entry.level)), 0, 9);
+  const name = String(entry.name || '').trim() || 'Spell';
+  // Concentration and duration are printed in the bundled SRD data, which is
+  // fetched on demand. Wait for it, so the first cast is not half-done.
+  if (entry.srd && !spellForRow(entry)) {
+    try {
+      await loadSrdData(rulesetKey());
+    } catch (error) {
+      /* The slot is still spent; only the printed tags are missing. */
+    }
+    if (!state.spellcasting.spells.includes(entry)) return;
+  }
+  const meta = spellCastMeta(entry);
+  const slot = level ? castSlotFor(state, level, pactSlotLevel(state.meta.level)) : null;
+  if (level && !slot) {
+    toast('No spell slot left', `${name} needs a level ${level} slot.`);
+    return;
+  }
+  const notes = [];
+  if (!slot) {
+    notes.push('cantrip — no slot spent');
+  } else {
+    if (slot.kind === 'pact') state.spellcasting.pact.used = num(state.spellcasting.pact.used) + 1;
+    else state.spellcasting.slots[slot.index].used = num(state.spellcasting.slots[slot.index].used) + 1;
+    notes.push(slot.kind === 'pact' ? `Pact slot spent (level ${slot.level})` : `Level ${slot.level} slot spent`);
+    if (slot.level > level) notes.push(`upcast from level ${level}`);
+  }
+  state.effects = Array.isArray(state.effects) ? state.effects : [];
+  if (meta.concentration) {
+    const held = concentrationSpell(state.combat);
+    // A second concentration spell ends the first, so its timer ends with it.
+    if (held && held !== name) {
+      state.effects = state.effects
+        .filter((effect) => String(effect.name || '').toLowerCase() !== held.toLowerCase());
+    }
+    state.combat.concentration = { spell: name };
+    concentrationDamage = '';
+    notes.push(held && held !== name ? `concentration, replacing ${held}` : 'concentration');
+  }
+  const rounds = durationRounds(meta.duration);
+  if (rounds > 0 && rounds <= EFFECT_ROUNDS_MAX) {
+    // Casting the same spell again resets its timer instead of stacking one.
+    const same = state.effects.find((effect) => String(effect.name || '').toLowerCase() === name.toLowerCase());
+    if (same) same.rounds = rounds;
+    else state.effects.push({ id: uid(), name, rounds });
+    notes.push(`${rounds} round${rounds === 1 ? '' : 's'} on the timer${same ? ', reset' : ''}`);
+  } else if (meta.duration) {
+    notes.push(meta.duration);
+  }
+  commit();
+  toast(`${name} cast`, notes.filter(Boolean).join(' · '));
 }
 
 /**
@@ -8568,7 +8725,12 @@ function renderSpells() {
                 <option value="${level}" ${num(entry.level) === level ? 'selected' : ''}>Level ${level}</option>
               `).join('')}
             </select>
-            <button type="button" class="icon-btn" data-action="remove-row" data-list="spells" data-id="${entry.id}" aria-label="Remove spell">×</button>
+            <div class="row-actions">
+              <button type="button" class="mini-btn" data-action="cast-spell" data-id="${entry.id}"
+                title="Spend a slot, hold concentration and start the duration"
+                aria-label="Cast ${esc(entry.name || 'spell')}">cast</button>
+              <button type="button" class="icon-btn" data-action="remove-row" data-list="spells" data-id="${entry.id}" aria-label="Remove spell">×</button>
+            </div>
           </div>
           ${stat ? `<p class="spell-detail" title="${esc(known.desc || '')}">${esc(stat)}</p>` : ''}
           </div>`;
@@ -9190,6 +9352,9 @@ app.addEventListener('click', (event) => {
     }
     case 'slot-pip':
       clickSlotPip(num(level), num(index));
+      break;
+    case 'cast-spell':
+      castSpell(id);
       break;
     case 'roll-death-save':
       rollDeathSave();
