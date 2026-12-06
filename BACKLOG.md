@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.48.0 | Dice grammar takes keep-highest and drop-lowest (`4d6kh3`, `2d20kh1`, `4d6dl1`, `kl`/`dh`) |
 | 1.47.0 | Read-only **Audit** panel: every warning the sheet can produce, in one list, each linking to its card |
 | 1.46.0 | `cast` on each spell row: spends the slot, sets concentration, starts the duration; keyboard shortcuts and a skip link |
 | 1.45.0 | A DC reads a skill or save as success/failure on the card and log; `− HP` / `+ HP` applies a rolled number, temp HP first |
@@ -26,19 +27,7 @@ changing the code.
 
 ## Next
 
-### 1. Dice grammar: keep highest, drop lowest (S)
-
-**Why.** The Dice card is the free-form tool, but the two most common free-form
-rolls in the edition cannot be typed: 4d6-drop-lowest for ability scores and
-2d20-keep-highest for advantage outside a skill or save.
-
-**Done when.** `parseDice` accepts `4d6kh3`, `2d20kh1`, `4d6dl1` (and `kl`/`dh`
-spellings), logs the kept dice solid and the discarded ones in brackets the way
-the advantage card does, and `tools/test-rules.js` covers the arithmetic,
-including a keep count larger than the dice thrown. Everything the current
-grammar accepts still parses identically.
-
-### 2. New-version prompt (S)
+### 1. New-version prompt (S)
 
 **Why.** The service worker is keyed by version but a tab can keep running an
 older build after a release — it happened repeatedly while verifying 1.43–1.46
@@ -51,7 +40,7 @@ by bumping the version in a local copy, loading the page, and seeing the prompt.
 
 **Notes.** Do not reload automatically: the sheet may have unsaved input.
 
-### 3. Session journal (M)
+### 2. Session journal (M)
 
 **Why.** The roll log holds eight lines and is cleared; rests, level-ups and HP
 changes leave no trace. A table wants a recap at the start of the next session,
@@ -63,7 +52,7 @@ capped (oldest dropped) and can be printed and cleared, with clearing kept
 separate from the roll log. Storage size is checked with a long session so a
 campaign cannot fill the store.
 
-### 4. Mobile pass for the pinned card (S)
+### 3. Mobile pass for the pinned card (S)
 
 **Why.** The card is fixed at bottom-right, 330px wide. On a phone it covers the
 roll button that produced it, and the sheet is most likely to be read on a phone
@@ -74,7 +63,7 @@ at a table.
 and the log's `− HP` / `+ HP` buttons keep their 44px touch target. Checked at
 360, 414 and 768px wide.
 
-### 5. Print pack: spells and features on their own page (M)
+### 4. Print pack: spells and features on their own page (M)
 
 **Why.** A filled caster's spell list and features run past the two-column sheet;
 the printed page is where a table actually reads them.

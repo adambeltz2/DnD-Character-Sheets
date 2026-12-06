@@ -231,6 +231,27 @@ function ok(label, condition, detail = '') {
   if (!condition) failures.push(`${label}${detail ? `\n    ${detail}` : ''}`);
 }
 
+/**
+ * Reads a dice part back out of a log line: its keep/drop modifier, the faces
+ * thrown and which of them the total kept. A bracketed face was left out.
+ */
+function diceBreakdown(text) {
+  const match = String(text).match(/^(−?)(\d+)d(\d+)(k[hl]\d+|d[hl]\d+)? \[(.+)\]$/);
+  if (!match) return null;
+  const dice = match[5].split(', ').map((face) => {
+    const dropped = face.startsWith('(');
+    return { value: Number(dropped ? face.slice(1, -1) : face), kept: !dropped };
+  });
+  return {
+    negative: match[1] === '−',
+    count: Number(match[2]),
+    faces: Number(match[3]),
+    modifier: match[4] || '',
+    dice,
+    keptTotal: dice.filter((die) => die.kept).reduce((sum, die) => sum + die.value, 0),
+  };
+}
+
 /* ---------------------------------------------------------------- */
 /* 1. Every skill x level x score x rank                              */
 /* ---------------------------------------------------------------- */
@@ -471,6 +492,77 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
     eq('the log line adds up to its total', Number(logDice[1]) + Number(logDice[2]) + 3, logRoll.total);
   }
   eq('a negative flat modifier is spaced too', api.parseDice('d20-1').parts[1], '− 1');
+
+  // Keep-highest and drop-lowest: 4d6-drop-lowest for ability scores and 2d20
+  // keep-highest for advantage, typed by hand.
+  const kh = api.parseDice('4d6kh3');
+  const khRead = diceBreakdown(kh.parts[0]);
+  ok('4d6kh3 parses', Boolean(khRead), kh.parts[0]);
+  eq('4d6kh3 throws four dice', khRead.dice.length, 4);
+  eq('4d6kh3 keeps three of them', khRead.dice.filter((die) => die.kept).length, 3);
+  eq('4d6kh3 totals only the kept dice', kh.total, khRead.keptTotal);
+  eq('the roll echoes the modifier it was given', khRead.modifier, 'kh3');
+
+  const adv = api.parseDice('2d20kh1');
+  const advRead = diceBreakdown(adv.parts[0]);
+  eq('2d20kh1 throws two dice', advRead.dice.length, 2);
+  eq('2d20kh1 keeps the higher one', adv.total, Math.max(...advRead.dice.map((die) => die.value)));
+  eq('2d20kh1 brackets the other', advRead.dice.filter((die) => !die.kept).length, 1);
+
+  const kl = api.parseDice('4d6kl3');
+  const klRead = diceBreakdown(kl.parts[0]);
+  const klValues = klRead.dice.map((die) => die.value).sort((a, b) => a - b);
+  eq('4d6kl3 keeps the three lowest', kl.total, klValues[0] + klValues[1] + klValues[2]);
+
+  const dl = api.parseDice('4d6dl1');
+  const dlRead = diceBreakdown(dl.parts[0]);
+  eq('4d6dl1 drops one die', dlRead.dice.filter((die) => !die.kept).length, 1);
+  eq('4d6dl1 drops the lowest',
+    dl.total, dlRead.dice.reduce((sum, die) => sum + die.value, 0) - Math.min(...dlRead.dice.map((die) => die.value)));
+  eq('4d6dl1 totals the three that stand', dl.total, dlRead.keptTotal);
+
+  const dh = api.parseDice('4d6dh2');
+  const dhRead = diceBreakdown(dh.parts[0]);
+  const dhValues = dhRead.dice.map((die) => die.value).sort((a, b) => a - b);
+  eq('4d6dh2 drops the two highest', dh.total, dhValues[0] + dhValues[1]);
+
+  // A keep count larger than the dice thrown keeps all of them rather than
+  // refusing the roll; a drop count that large leaves nothing.
+  const greedy = api.parseDice('4d6kh9');
+  const greedyRead = diceBreakdown(greedy.parts[0]);
+  eq('keeping more dice than were thrown keeps them all',
+    greedyRead.dice.filter((die) => !die.kept).length, 0);
+  eq('and still totals every die it threw',
+    greedy.total, greedyRead.dice.reduce((sum, die) => sum + die.value, 0));
+  const barren = api.parseDice('4d6dl9');
+  eq('dropping more dice than were thrown keeps none', barren.total, 0);
+  eq('and brackets every one', diceBreakdown(barren.parts[0]).dice.filter((die) => die.kept).length, 0);
+
+  eq('a flat bonus still rides after a kept roll', api.parseDice('4d6kh3+3').parts[1], '+ 3');
+  const subtracted = api.parseDice('-2d6kh1');
+  ok('a kept roll can be subtracted', subtracted.total < 0, String(subtracted.total));
+  eq('and writes its sign on the term', subtracted.parts[0].startsWith('−2d6kh1 ['), true);
+  eq('spacing and case are ignored inside a modifier',
+    diceBreakdown(api.parseDice(' 4D6 KH3 ').parts[0]).modifier, 'kh3');
+
+  // Everything the grammar took before the modifier still parses the same way.
+  const both = api.parseDice('1d4+1d6-2');
+  const firstRead = diceBreakdown(both.parts[0]);
+  const secondRead = diceBreakdown(both.parts[1]);
+  eq('two dice terms still make three parts', both.parts.length, 3);
+  eq('each dice term still holds its one die',
+    `${firstRead.dice.length},${secondRead.dice.length}`, '1,1');
+  eq('the old total is still every die minus the penalty',
+    both.total, firstRead.keptTotal + secondRead.keptTotal - 2);
+  eq('a bare number is still a total', api.parseDice('3').total, 3);
+  eq('a bare number still writes as a modifier', api.parseDice('3').parts[0], '+ 3');
+  eq('a lone die still writes as one die', /^1d20 \[\d+\]$/.test(api.parseDice('d20').parts[0]), true);
+  eq('a leading plus is still allowed', api.parseDice('+2d8').parts[0].startsWith('2d8 ['), true);
+  eq('a keep of one on a lone die still works', api.parseDice('d20kh1').total >= 1, true);
+  eq('a keep without its side is refused', api.parseDice('4d6k3'), null);
+  eq('a keep with no dice is refused', api.parseDice('kh3'), null);
+  eq('junk after a modifier is refused', api.parseDice('4d6kh3x'), null);
+  eq('a one-sided die is still refused', api.parseDice('1d1'), null);
 
   // The pinned card caps its dice: a four-attack row with advantage throws
   // eight, and drawing them all would build a wall in the corner.

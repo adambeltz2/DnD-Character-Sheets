@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.47.0';
+const APP_VERSION = '1.48.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -942,7 +942,10 @@ function parseDice(expression) {
   const cleaned = String(expression || '').trim().toLowerCase().replace(/\s+/g, '');
   if (!cleaned) return null;
 
-  const pattern = /([+-]?)(?:(\d*)d(\d+)|(\d+))/g;
+  // A dice term is `4d6`, optionally followed by a keep or drop count: `kh3`
+  // keeps the three highest, `kl1` the lowest, `dh2` drops the two highest and
+  // `dl1` the lowest. That is 4d6-drop-lowest and 2d20 advantage typed by hand.
+  const pattern = /([+-]?)(?:(\d*)d(\d+)(?:k([hl])(\d+)|d([hl])(\d+))?|(\d+))/g;
   let match;
   let total = 0;
   let cursor = 0;
@@ -959,13 +962,32 @@ function parseDice(expression) {
       const count = clamp(match[2] === '' ? 1 : num(match[2]), 1, 100);
       const faces = num(match[3]);
       if (faces < 2) return null;
+      const keep = Boolean(match[4]);
+      const mode = match[4] || match[6];
+      const amount = num(match[4] ? match[5] : match[7]);
+      const modifier = mode ? `${keep ? 'k' : 'd'}${mode}${match[4] ? match[5] : match[7]}` : '';
       const rolls = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * faces));
-      const sum = rolls.reduce((acc, roll) => acc + roll, 0);
+      // The dice the modifier names, counted from the end it names. A count
+      // past the dice thrown takes every die, so a typo still adds up instead
+      // of refusing the roll.
+      let kept = rolls.map(() => true);
+      if (mode) {
+        const high = mode === 'h';
+        const order = rolls.map((value, at) => at)
+          .sort((a, b) => (high ? rolls[b] - rolls[a] : rolls[a] - rolls[b]) || a - b);
+        const affected = Math.min(Math.max(0, Math.round(amount)), count);
+        kept = rolls.map(() => !keep);
+        order.slice(0, affected).forEach((at) => { kept[at] = keep; });
+      }
+      const sum = rolls.reduce((acc, roll, at) => acc + (kept[at] ? roll : 0), 0);
       total += sign * sum;
-      parts.push(`${sign < 0 ? '−' : ''}${count}d${faces} [${rolls.join(', ')}]`);
+      // A die the total left out is bracketed, the way the advantage card
+      // writes the one it threw away.
+      const shown = rolls.map((roll, at) => (kept[at] ? `${roll}` : `(${roll})`)).join(', ');
+      parts.push(`${sign < 0 ? '−' : ''}${count}d${faces}${modifier} [${shown}]`);
       matched = true;
     } else {
-      const value = num(match[4]);
+      const value = num(match[8]);
       total += sign * value;
       parts.push(`${sign < 0 ? '−' : '+'} ${value}`);
       matched = true;
@@ -8306,7 +8328,7 @@ function renderDice() {
     <section class="card" aria-label="Dice roller">
       <div class="card-head">
         <h2>Dice</h2>
-        <span class="hint">Try 2d6+3, d20, 4d4</span>
+        <span class="hint">Try 2d6+3, 4d6kh3, 2d20kh1</span>
       </div>
       <div class="dice-controls">
         <input class="dice-input" id="dice-input" type="text" value="${esc(diceExpr)}"
