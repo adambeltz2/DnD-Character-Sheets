@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.47.0 | Read-only **Audit** panel: every warning the sheet can produce, in one list, each linking to its card |
 | 1.46.0 | `cast` on each spell row: spends the slot, sets concentration, starts the duration; keyboard shortcuts and a skip link |
 | 1.45.0 | A DC reads a skill or save as success/failure on the card and log; `− HP` / `+ HP` applies a rolled number, temp HP first |
 | 1.44.0 | Four attack totals stay on one row; every d20 log line ends on its total |
@@ -25,25 +26,7 @@ changing the code.
 
 ## Next
 
-### 1. Sheet audit panel (S)
-
-**Why.** Over-attunement, slots above the class table, attack rows drifted from
-your scores, missing class features and an over-full spell list each exist as
-their own warning somewhere on the sheet and are invisible until you look at
-that card. One list of what the sheet thinks is wrong is a five-second check
-before a session instead of a surprise mid-fight.
-
-**Done when.** A panel (or a toolbar button opening one) lists every warning the
-existing helpers already produce — `attunementOver`, `attackDrift`,
-`missingClassFeatures`, `spellCount` vs `spellLimit`, slots vs `slotPlan` — and
-each line links to or names the card it came from. Empty state says the sheet is
-clean. `tools/test-rules.js` covers the collection function against a sheet with
-several faults and one with none.
-
-**Notes.** This is a read-only view: it must not fix anything by itself, so it
-can reuse the existing helpers without new rules.
-
-### 2. Dice grammar: keep highest, drop lowest (S)
+### 1. Dice grammar: keep highest, drop lowest (S)
 
 **Why.** The Dice card is the free-form tool, but the two most common free-form
 rolls in the edition cannot be typed: 4d6-drop-lowest for ability scores and
@@ -55,7 +38,7 @@ the advantage card does, and `tools/test-rules.js` covers the arithmetic,
 including a keep count larger than the dice thrown. Everything the current
 grammar accepts still parses identically.
 
-### 3. New-version prompt (S)
+### 2. New-version prompt (S)
 
 **Why.** The service worker is keyed by version but a tab can keep running an
 older build after a release — it happened repeatedly while verifying 1.43–1.46
@@ -68,7 +51,7 @@ by bumping the version in a local copy, loading the page, and seeing the prompt.
 
 **Notes.** Do not reload automatically: the sheet may have unsaved input.
 
-### 4. Session journal (M)
+### 3. Session journal (M)
 
 **Why.** The roll log holds eight lines and is cleared; rests, level-ups and HP
 changes leave no trace. A table wants a recap at the start of the next session,
@@ -80,7 +63,7 @@ capped (oldest dropped) and can be printed and cleared, with clearing kept
 separate from the roll log. Storage size is checked with a long session so a
 campaign cannot fill the store.
 
-### 5. Mobile pass for the pinned card (S)
+### 4. Mobile pass for the pinned card (S)
 
 **Why.** The card is fixed at bottom-right, 330px wide. On a phone it covers the
 roll button that produced it, and the sheet is most likely to be read on a phone
@@ -91,7 +74,7 @@ at a table.
 and the log's `− HP` / `+ HP` buttons keep their 44px touch target. Checked at
 360, 414 and 768px wide.
 
-### 6. Print pack: spells and features on their own page (M)
+### 5. Print pack: spells and features on their own page (M)
 
 **Why.** A filled caster's spell list and features run past the two-column sheet;
 the printed page is where a table actually reads them.

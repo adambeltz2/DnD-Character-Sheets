@@ -1526,6 +1526,36 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   white-space: nowrap;
 }
 
+/* The sheet audit: the same overlay as History, one line per finding. A heavier
+   left edge marks the ones that stop play, a thin one the notes. */
+.audit-panel { width: min(620px, 100%); }
+.audit-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.audit-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-left-width: 4px;
+  border-radius: 10px;
+}
+.audit-item.is-critical { border-left-color: var(--border); }
+.audit-item.is-warning { border-left-color: rgba(0, 0, 0, 0.5); }
+.audit-item.is-note { border-left-color: var(--border-soft); }
+.audit-meta { display: grid; gap: 2px; min-width: 0; }
+.audit-meta strong { font-size: 13.5px; font-weight: 600; }
+.audit-meta span { font-size: 11.5px; color: var(--muted); }
+.audit-item .btn { flex: none; }
+/* On a phone the card button goes under the text rather than squeezing it. */
+@media (max-width: 560px) {
+  .audit-item { grid-template-columns: minmax(0, 1fr); }
+  .audit-item .btn { justify-self: start; }
+}
+
+/* The card a finding points at, ringed for a moment after the jump. */
+.card.is-pointed { outline: 2px solid var(--text); outline-offset: 3px; }
+
 /* ----------------------------- SRD library ----------------------------- */
 
 .srd-overlay {

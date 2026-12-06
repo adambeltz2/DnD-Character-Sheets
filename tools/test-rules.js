@@ -85,7 +85,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
-  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX'];
+  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -98,7 +98,7 @@ const functions = [
   'srdSpecies', 'speciesSpeed', 'speciesStatsLine', 'applySpeciesSpeed',
   'featMetaLine', 'featNotes',
   'featureUsesShort', 'shortRest',
-  'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter',
+  'lifeState', 'clearDeathSaves', 'recordDeathSave', 'stabilizeCharacter', 'acPartsOf', 'acPartsTotal', 'sheetAudit',
   'casterTable', 'slotProposal', 'slotSummary', 'slotPlan', 'applySlotProposal', 'spellLimit', 'spellCount',
   'spellAllowanceChange', 'maxSpellLevel', 'spellLevelWarning', 'pactSlotLevel',
   'pointBuyCost', 'pointBuySpent', 'pointBuyValid', 'standardArrayValid', 'abilityScoreList',
@@ -159,7 +159,7 @@ const code = [
   '  srdSubclasses, SRD_SUBCLASSES, subclassRename, SRD_SPECIES, srdSpecies, speciesSpeed, speciesStatsLine, applySpeciesSpeed,',
   '  featMetaLine, featNotes,',
   '  featureUsesShort, shortRest,',
-  '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter,',
+  '  lifeState, clearDeathSaves, recordDeathSave, stabilizeCharacter, AC_PARTS, acPartsOf, acPartsTotal, sheetAudit,',
   '  casterTable, slotProposal, slotSummary, slotPlan, applySlotProposal, spellLimit, spellCount, spellAllowanceChange,',
   '  maxSpellLevel, spellLevelWarning, pactSlotLevel,',
   '  SPELL_CANTRIPS, SPELL_LIMITS,',
@@ -491,7 +491,146 @@ eq('proficiency bonus at level 99 is clamped', api.profBonus(99), 6);
 }
 
 /* ---------------------------------------------------------------- */
-/* 6. normalize() keeps out-of-range values inside the rules          */
+/* 6. the sheet audit: one list of what the sheet thinks is wrong     */
+/* ---------------------------------------------------------------- */
+
+/** A sheet that should audit clean: level 5 Fighter, full HP, no kit. */
+function auditFixture(mutate) {
+  const sheet = {
+    meta: {
+      name: 'Audit', className: 'Fighter', level: 5, race: 'Human', background: '',
+      alignment: '', xp: 0, player: '', campaign: '', ruleset: '2024',
+    },
+    abilities: { str: 16, dex: 14, con: 14, int: 10, wis: 12, cha: 8 },
+    skillProfs: {},
+    combat: {
+      ac: 16, curHp: 44, maxHp: 44, tempHp: 0, hitDiceTotal: 5, hitDiceUsed: 0,
+      exhaustion: 0, speed: 30, initiativeBonus: 0, deathSaves: { successes: 0, failures: 0 },
+    },
+    attacks: [],
+    inventory: [],
+    features: [],
+    tools: [],
+    languages: [],
+    spellcasting: {
+      ability: 'int',
+      slots: Array.from({ length: 9 }, () => ({ total: 0, used: 0 })),
+      pact: { total: 0, used: 0 },
+      spells: [],
+    },
+    effects: [],
+    notes: '',
+  };
+  if (mutate) mutate(sheet);
+  return sheet;
+}
+
+const auditKeys = (sheet, options = {}) => api.sheetAudit(sheet, options).map((item) => item.key);
+const auditItem = (sheet, key, options = {}) => api.sheetAudit(sheet, options).find((item) => item.key === key);
+
+const cleanAudit = auditFixture();
+eq('a clean sheet audits clean', auditKeys(cleanAudit).length, 0);
+const cleanBefore = JSON.stringify(cleanAudit);
+api.sheetAudit(cleanAudit, { ruleset: '2024' });
+eq('the audit never writes to the sheet', JSON.stringify(cleanAudit), cleanBefore);
+
+eq('HP above the maximum is flagged',
+  Boolean(auditItem(auditFixture((s) => { s.combat.curHp = 50; }), 'hp-over-max')), true);
+eq('and the finding names the card',
+  auditItem(auditFixture((s) => { s.combat.curHp = 50; }), 'hp-over-max').card, 'Combat');
+
+const dying = auditFixture((s) => { s.combat.curHp = 0; s.combat.deathSaves = { successes: 0, failures: 1 }; });
+eq('a dying character is critical', auditItem(dying, 'hp-dying').severity, 'critical');
+eq('and it is the first thing listed', api.sheetAudit(dying)[0].key, 'hp-dying');
+eq('the failure count is named', auditItem(dying, 'hp-dying').detail, '1 death save failure recorded.');
+eq('a dead character says so',
+  auditItem(auditFixture((s) => { s.combat.curHp = 0; s.combat.deathSaves = { successes: 0, failures: 3 }; }), 'hp-dead').label,
+  'Dead at 0 HP');
+eq('death saves left at full HP are flagged',
+  Boolean(auditItem(auditFixture((s) => { s.combat.curHp = 20; s.combat.deathSaves = { successes: 1, failures: 0 }; }), 'hp-stale-death-saves')), true);
+
+eq('Hit Dice that do not match the level are flagged',
+  Boolean(auditItem(auditFixture((s) => { s.combat.hitDiceTotal = 3; }), 'hit-dice')), true);
+eq('AC parts that do not add up are flagged',
+  auditItem(auditFixture((s) => { s.combat.acParts = { armor: 14, shield: 2, dex: 1, other: 0 }; }), 'ac-parts').detail,
+  'The parts add to 17; the AC box says 16.');
+eq('plain AC with no breakdown is not flagged',
+  auditKeys(auditFixture()).includes('ac-parts'), false);
+
+eq('carrying more than the capacity is flagged',
+  Boolean(auditItem(auditFixture((s) => { s.inventory = [{ name: 'Anvil', qty: 3, weight: 100 }]; }), 'carry')), true);
+eq('four attuned items are flagged',
+  auditItem(auditFixture((s) => {
+    s.inventory = [1, 2, 3, 4].map((n) => ({ id: `i${n}`, name: `Ring ${n}`, qty: 1, weight: 0, attuned: true }));
+  }), 'attunement').detail, '4 attuned; 3 is the limit.');
+
+eq('an attack row that drifted from the scores is flagged',
+  Boolean(auditItem(auditFixture((s) => {
+    s.attacks = [{ id: 'a1', name: 'Longsword', bonus: '+1', damage: '1d8+1' }];
+  }), 'attack-a1', { weapons: [{ name: 'Longsword', dmg: '1d8', range: 'Melee' }] })), true);
+eq('and the numbers it should carry are shown',
+  auditItem(auditFixture((s) => {
+    s.attacks = [{ id: 'a1', name: 'Longsword', bonus: '+1', damage: '1d8+1' }];
+  }), 'attack-a1', { weapons: [{ name: 'Longsword', dmg: '1d8', range: 'Melee' }] }).detail,
+  '+1 / 1d8+1 → +6 / 1d8+3.');
+eq('an attack row without its weapon is not flagged',
+  auditKeys(auditFixture((s) => {
+    s.attacks = [{ id: 'a1', name: 'Spell attack', bonus: '+5', damage: '2d6' }];
+  }), { weapons: [] }).length, 0);
+
+const wizard = (mutate) => auditFixture((s) => {
+  s.meta.className = 'Wizard';
+  s.meta.level = 1;
+  s.combat.hitDiceTotal = 1;
+  s.spellcasting.slots[0] = { total: 2, used: 0 };
+  mutate(s);
+});
+eq('a spell list over the allowance is flagged',
+  auditItem(wizard((s) => {
+    s.spellcasting.spells = [1, 2, 3, 4, 5].map((n) => ({ id: `s${n}`, name: `Spell ${n}`, level: 1, prepared: true }));
+  }), 'spells-over', { ruleset: '2024' }).detail, '5 prepared of 4.');
+eq('cantrips over their allowance are flagged',
+  auditItem(wizard((s) => {
+    s.spellcasting.spells = [1, 2, 3, 4].map((n) => ({ id: `c${n}`, name: `Cantrip ${n}`, level: 0 }));
+  }), 'cantrips-over', { ruleset: '2024' }).detail, '4 of 3.');
+eq('a spell above the class slots is flagged',
+  auditItem(wizard((s) => {
+    s.spellcasting.spells = [{ id: 's5', name: 'Fireball', level: 3, prepared: true }];
+  }), 'spell-s5', { ruleset: '2024' }).label, 'Fireball is above your slots');
+eq('a spell level the class cannot cast yet is explained',
+  auditItem(wizard((s) => {
+    s.spellcasting.spells = [{ id: 's5', name: 'Fireball', level: 3, prepared: true }];
+  }), 'spell-s5', { ruleset: '2024' }).detail, 'A level 1 Wizard has no spell slots above level 1.');
+eq('a slot total above the class table is noted',
+  auditItem(wizard((s) => { s.spellcasting.slots[0] = { total: 4, used: 0 }; }), 'slots-1', { ruleset: '2024' }).severity, 'note');
+eq('a 2014 class with no allowance yet shows no spell warning',
+  auditKeys(auditFixture((s) => {
+    s.meta.className = 'Paladin';
+    s.meta.level = 1;
+    s.combat.hitDiceTotal = 1;
+    s.spellcasting.spells = [{ id: 'p1', name: 'Bless', level: 1, prepared: true }];
+  }), { ruleset: '2014' }).filter((key) => key.startsWith('spells-')).length, 0);
+
+eq('a missing class feature is named',
+  auditItem(auditFixture(), 'features-missing', { missingFeatures: ['Extra Attack'] }).label,
+  '1 class feature not on the sheet');
+eq('a missing feature points at the features card',
+  auditItem(auditFixture(), 'features-missing', { missingFeatures: ['Extra Attack'] }).card, 'Features and traits');
+eq('several missing features become one finding',
+  auditItem(auditFixture(), 'features-missing', { missingFeatures: ['Rage', 'Reckless Attack', 'Danger Sense', 'Fast Movement', 'Feral Instinct'] }).detail,
+  'Rage, Reckless Attack, Danger Sense, Fast Movement and 1 more.');
+eq('a class with no table is not held to slot totals',
+  auditKeys(auditFixture((s) => { s.spellcasting.slots[0] = { total: 3, used: 0 }; })).length, 0);
+eq('notes sort after warnings and criticals',
+  api.sheetAudit(auditFixture((s) => {
+    s.combat.curHp = 0;
+    s.combat.deathSaves = { successes: 0, failures: 1 };
+    s.inventory = [{ name: 'Anvil', qty: 3, weight: 100 }];
+  }), { missingFeatures: ['Extra Attack'] }).map((item) => item.severity).join(),
+  'critical,warning,note');
+
+/* ---------------------------------------------------------------- */
+/* 7. normalize() keeps out-of-range values inside the rules          */
 /* ---------------------------------------------------------------- */
 
 function fixture() {

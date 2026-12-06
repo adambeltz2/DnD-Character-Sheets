@@ -18,7 +18,7 @@ const HISTORY_LIMIT = 20;
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
-const APP_VERSION = '1.46.0';
+const APP_VERSION = '1.47.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1291,6 +1291,107 @@ function sheetSummary(sheet) {
   return `${name} · level ${level}${className ? ` ${className}` : ''}`;
 }
 
+const auditOverlay = document.createElement('div');
+auditOverlay.className = 'history-overlay';
+auditOverlay.hidden = true;
+document.body.append(auditOverlay);
+
+/** The audit for the sheet on screen: the sheet, its weapons and its missing class features. */
+function currentAudit() {
+  const data = srdData();
+  const known = (Array.isArray(state.features) ? state.features : []).map((feature) => feature.name);
+  return sheetAudit(state, {
+    ruleset: rulesetKey(),
+    weapons: sheetWeapons(),
+    missingFeatures: data
+      ? missingClassFeatures(data.features || [], state.meta.className, state.meta.level, known, state.meta.subclass)
+      : [],
+  });
+}
+
+function renderAuditPanel() {
+  const findings = currentAudit();
+  auditOverlay.innerHTML = `
+    <div class="history-panel audit-panel" role="dialog" aria-modal="true" aria-labelledby="audit-title">
+      <div class="history-head">
+        <div>
+          <h2 id="audit-title">Sheet audit</h2>
+          <p class="hint">${findings.length
+            ? `${findings.length} thing${findings.length === 1 ? '' : 's'} to look at. Nothing here is changed for you.`
+            : 'Nothing to flag: the sheet agrees with itself and the SRD tables.'}</p>
+        </div>
+        <button type="button" class="icon-btn" data-audit-action="close" aria-label="Close sheet audit">×</button>
+      </div>
+      ${findings.length
+        ? `<ul class="audit-list">${findings.map((item) => `
+            <li class="audit-item is-${item.severity}">
+              <div class="audit-meta">
+                <strong>${esc(item.label)}</strong>
+                <span>${esc(item.detail)}</span>
+              </div>
+              <button type="button" class="btn small" data-audit-action="go" data-card="${esc(item.card)}"
+                aria-label="Go to the ${esc(item.card)} card">${esc(item.card)}</button>
+            </li>`).join('')}</ul>`
+        : '<p class="empty">No warnings.</p>'}
+    </div>`;
+}
+
+/**
+ * Opening the audit loads the class data first, because the features a class
+ * gains are what the catch-up part of the audit is made of.
+ */
+async function openAudit() {
+  if (state.meta.className && !srdData()) {
+    try {
+      await loadSrdData(rulesetKey());
+    } catch (error) {
+      /* Audit what can be audited without the library. */
+    }
+  }
+  renderAuditPanel();
+  auditOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  auditOverlay.querySelector('[data-audit-action="close"]').focus();
+}
+
+function hideAudit() {
+  if (auditOverlay.hidden) return;
+  auditOverlay.hidden = true;
+  document.body.style.overflow = '';
+}
+
+function closeAudit() {
+  hideAudit();
+  const trigger = document.querySelector('[data-action="audit"]');
+  if (trigger) trigger.focus();
+}
+
+/** Scroll the named card into view and ring it, so the finding has a place. */
+function jumpToCard(label) {
+  const card = Array.from(document.querySelectorAll('#app section.card'))
+    .find((section) => section.getAttribute('aria-label') === label);
+  if (!card) return;
+  card.scrollIntoView({ block: 'center' });
+  card.setAttribute('tabindex', '-1');
+  card.focus({ preventScroll: true });
+  card.classList.add('is-pointed');
+  setTimeout(() => card.classList.remove('is-pointed'), 1800);
+}
+
+auditOverlay.addEventListener('click', (event) => {
+  const action = event.target.closest('[data-audit-action]');
+  if (action) {
+    if (action.dataset.auditAction === 'close') closeAudit();
+    else if (action.dataset.auditAction === 'go') {
+      const card = action.dataset.card;
+      hideAudit();
+      jumpToCard(card);
+    }
+    return;
+  }
+  if (event.target === auditOverlay) closeAudit();
+});
+
 const historyOverlay = document.createElement('div');
 historyOverlay.className = 'history-overlay';
 historyOverlay.hidden = true;
@@ -1800,7 +1901,7 @@ srdOverlay.addEventListener('click', (event) => {
 
 /** True while a dialog or the SRD library is covering the sheet. */
 function sheetOverlayOpen() {
-  return [asiOverlay, builderOverlay, buildOverlay, levelOverlay, homebrewOverlay, srdOverlay, historyOverlay]
+  return [asiOverlay, builderOverlay, buildOverlay, levelOverlay, homebrewOverlay, srdOverlay, historyOverlay, auditOverlay]
     .some((overlay) => overlay && !overlay.hidden);
 }
 
@@ -1813,6 +1914,7 @@ document.addEventListener('keydown', (event) => {
     else if (!homebrewOverlay.hidden) closeHomebrew();
     else if (!srdOverlay.hidden) closeSrd();
     else if (!historyOverlay.hidden) closeHistory();
+    else if (!auditOverlay.hidden) closeAudit();
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -3891,6 +3993,160 @@ function lifeState(combat) {
 function clearDeathSaves(sheet) {
   if (!isObject(sheet) || !isObject(sheet.combat)) return;
   sheet.combat.deathSaves = { successes: 0, failures: 0 };
+}
+
+/* ------------------------------------------------------------------ */
+/* Sheet audit                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Everything the sheet can tell is wrong with it, gathered in one list so it
+ * can be read before a session instead of found mid-fight. Read-only: each
+ * finding names the card it came from, and nothing here writes to the sheet.
+ *
+ * `weapons` is the SRD weapon list (homebrew included) for attack drift, and
+ * `missingFeatures` comes from the caller because the class data is loaded on
+ * demand. A finding is `critical` when the character is out of the fight,
+ * `warning` when a rule or a table disagrees, and `note` when it is worth
+ * knowing but not wrong.
+ */
+function sheetAudit(sheet, options) {
+  const findings = [];
+  if (!isObject(sheet)) return findings;
+  const settings = isObject(options) ? options : {};
+  const add = (key, severity, card, label, detail) => {
+    findings.push({ key, severity, card, label, detail });
+  };
+  const meta = isObject(sheet.meta) ? sheet.meta : {};
+  const combat = isObject(sheet.combat) ? sheet.combat : {};
+  const abilities = isObject(sheet.abilities) ? sheet.abilities : {};
+  const casting = isObject(sheet.spellcasting) ? sheet.spellcasting : {};
+  const inventory = Array.isArray(sheet.inventory) ? sheet.inventory : [];
+  const attacks = Array.isArray(sheet.attacks) ? sheet.attacks : [];
+  const spells = Array.isArray(casting.spells) ? casting.spells : [];
+  const level = clamp(Math.round(num(meta.level, 1)), 1, 20);
+  const className = String(meta.className || '').trim();
+  const ruleset = settings.ruleset === '2024' ? '2024' : '2014';
+  const weapons = Array.isArray(settings.weapons) ? settings.weapons : [];
+  const curHp = Math.round(num(combat.curHp));
+  const maxHp = Math.round(num(combat.maxHp));
+  const savePips = isObject(combat.deathSaves) ? combat.deathSaves : {};
+
+  // Hit points first: a character at 0 is the thing to see before the rest.
+  const condition = lifeState(combat);
+  if (condition === 'dead') {
+    add('hp-dead', 'critical', 'Combat', 'Dead at 0 HP', 'Three death-save failures are recorded.');
+  } else if (condition === 'dying') {
+    const failures = num(savePips.failures);
+    add('hp-dying', 'critical', 'Combat', 'Dying at 0 HP',
+      failures ? `${failures} death save failure${failures === 1 ? '' : 's'} recorded.` : 'No death saves rolled yet.');
+  } else if (condition === 'stable') {
+    add('hp-stable', 'note', 'Combat', 'Stable at 0 HP', 'Three successes recorded; any healing ends it.');
+  }
+  if (maxHp > 0 && curHp > maxHp) {
+    add('hp-over-max', 'warning', 'Combat', 'HP above the maximum', `${curHp} / ${maxHp} hit points.`);
+  }
+  const successes = num(savePips.successes);
+  const failures = num(savePips.failures);
+  if (curHp > 0 && (successes > 0 || failures > 0)) {
+    add('hp-stale-death-saves', 'warning', 'Combat', 'Death saves left on a conscious character',
+      `${curHp} HP with ${successes} successes and ${failures} failures recorded.`);
+  }
+  const hitDice = Math.round(num(combat.hitDiceTotal));
+  if (hitDice !== level) {
+    add('hit-dice', 'warning', 'Combat', 'Hit Dice do not match the level',
+      `${hitDice} Hit Dice for a level ${level} character.`);
+  }
+  const parts = acPartsOf(combat);
+  if (AC_PARTS.some((part) => parts[part.key] !== '')) {
+    const sum = acPartsTotal(parts);
+    const ac = Math.round(num(combat.ac));
+    if (sum !== ac) {
+      add('ac-parts', 'warning', 'Combat', 'AC and its breakdown disagree',
+        `The parts add to ${sum}; the AC box says ${ac}.`);
+    }
+  }
+
+  // Inventory: weight and attunement are the two caps the sheet counts.
+  const weight = inventory.reduce((sum, item) => sum + num(item && item.qty) * num(item && item.weight), 0);
+  const capacity = Math.max(0, num(abilities.str) * 15);
+  if (capacity > 0 && weight > capacity) {
+    add('carry', 'warning', 'Inventory', 'Over carrying capacity',
+      `${Number(weight.toFixed(1))} lb carried, capacity ${capacity} lb.`);
+  }
+  const attuned = attunedCount(inventory);
+  if (attuned > ATTUNEMENT_LIMIT) {
+    add('attunement', 'warning', 'Inventory', 'Too many attuned items',
+      `${attuned} attuned; ${ATTUNEMENT_LIMIT} is the limit.`);
+  }
+
+  // Weapon rows that no longer match the scores and level they were built from.
+  attacks.forEach((attack) => {
+    if (!isObject(attack)) return;
+    const drift = attackDrift(attack, abilities, level, weapons);
+    if (!drift) return;
+    add(`attack-${attack.id || attack.name}`, 'note', 'Combat',
+      `${attack.name || 'Attack'} has drifted from your scores`,
+      `${attack.bonus || '—'} / ${attack.damage || '—'} → ${drift.bonus} / ${drift.damage}.`);
+  });
+
+  // Spellcasting: the allowance, a spell above the slots, and slot totals above
+  // the class table. A class with no allowance yet shows nothing, like the card.
+  const limit = className ? spellLimit(className, level, ruleset, abilityMod(abilities[casting.ability || 'int'])) : null;
+  const counted = limit ? spellCount(spells, limit.kind) : null;
+  const hasAllowance = Boolean(limit && (limit.max > 0 || limit.cantrips > 0));
+  if (hasAllowance && counted.chosen > limit.max) {
+    add('spells-over', 'warning', 'Spellcasting', `More spells than the ${className} allowance`,
+      `${counted.chosen} ${limit.kind === 'known' ? 'known' : 'prepared'} of ${limit.max}.`);
+  }
+  if (hasAllowance && limit.cantrips > 0 && counted.cantrips > limit.cantrips) {
+    add('cantrips-over', 'warning', 'Spellcasting', 'More cantrips than the allowance',
+      `${counted.cantrips} of ${limit.cantrips}.`);
+  }
+  const topSpell = className ? maxSpellLevel(className, level, ruleset) : null;
+  if (topSpell !== null) {
+    spells.forEach((spell) => {
+      const spellLevel = Math.round(num(spell.level));
+      if (spellLevel <= topSpell) return;
+      add(`spell-${spell.id || spell.name}`, 'warning', 'Spellcasting', `${spell.name || 'A spell'} is above your slots`,
+        spellLevelWarning(className, level, ruleset, spellLevel)
+        || `Level ${spellLevel} needs a slot the class does not have yet.`);
+    });
+  }
+  // Only a class the SRD gives slots is held to its table; a Fighter with a
+  // row of slots is a feat, an item or a subclass, not a mistake.
+  const proposal = className && casterTable(className) ? slotProposal(className, level, ruleset) : null;
+  if (proposal) {
+    proposal.slots.forEach((count, index) => {
+      const total = num(casting.slots && casting.slots[index] && casting.slots[index].total);
+      if (total > num(count)) {
+        add(`slots-${index + 1}`, 'note', 'Spellcasting', `More level ${index + 1} slots than the table`,
+          `${total} on the sheet, ${num(count)} from the ${className} table.`);
+      }
+    });
+    const pact = isObject(casting.pact) ? casting.pact : null;
+    if (pact && num(proposal.pact) > 0 && num(pact.total) > num(proposal.pact)) {
+      add('slots-pact', 'note', 'Spellcasting', 'More Pact slots than the table',
+        `${num(pact.total)} on the sheet, ${num(proposal.pact)} from the ${className} table.`);
+    }
+  }
+
+  // Class features the sheet never recorded, supplied by the caller from the
+  // bundled class data. One finding, because the catch-up list is what level-up
+  // is for and nine rows of it would bury the warnings that matter.
+  const missing = (Array.isArray(settings.missingFeatures) ? settings.missingFeatures : [])
+    .map((feature) => String(isObject(feature) ? feature.name : feature || '').trim())
+    .filter(Boolean);
+  if (missing.length) {
+    const shown = missing.slice(0, 4).join(', ');
+    const rest = missing.length - Math.min(missing.length, 4);
+    add('features-missing', 'note', 'Features and traits',
+      `${missing.length} class feature${missing.length === 1 ? '' : 's'} not on the sheet`,
+      `${shown}${rest ? ` and ${rest} more` : ''}.`);
+  }
+
+  const rank = { critical: 0, warning: 1, note: 2 };
+  return findings.sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
 
 /**
@@ -8970,6 +9226,8 @@ function view() {
         <span class="save-state ${saveStatus.saving ? 'is-saving' : ''}" id="save-state">${esc(saveStatus.text)}</span>
         <button type="button" class="btn small" data-action="undo">Undo</button>
         <button type="button" class="btn small" data-action="history">History</button>
+        <button type="button" class="btn small" data-action="audit"
+          title="Everything the sheet thinks is wrong, in one list">Audit</button>
         <button type="button" class="btn small" data-action="print">Print</button>
         <button type="button" class="btn small" data-action="export" title="Download the whole sheet as a JSON backup">Export JSON</button>
         <button type="button" class="btn small" data-action="export-csv"
@@ -9302,6 +9560,9 @@ app.addEventListener('click', (event) => {
       break;
     case 'level-up':
       openLevelUp();
+      break;
+    case 'audit':
+      openAudit();
       break;
     case 'build-abilities':
       openBuild();
