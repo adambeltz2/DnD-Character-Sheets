@@ -19,12 +19,12 @@ const HISTORY_LIMIT = 20;
    entries the card shows at once. Older entries stay in the sheet and export. */
 const JOURNAL_LIMIT = 300;
 const JOURNAL_SHOWN = 40;
-const JOURNAL_KINDS = ['rest', 'level', 'cast', 'hp', 'roll'];
+const JOURNAL_KINDS = ['rest', 'level', 'cast', 'hp', 'roll', 'condition', 'save', 'slot', 'item', 'resource', 'session'];
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.51.0';
+const APP_VERSION = '1.52.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3576,6 +3576,64 @@ function journalAdd(sheet, kind, text, at = Date.now()) {
 }
 
 /**
+ * The entries of the current session: everything after the last **Start
+ * session** marker, or the whole journal when no session has been started.
+ */
+function journalSession(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  let start = 0;
+  list.forEach((entry, index) => {
+    if (entry && entry.kind === 'session') start = index + 1;
+  });
+  return list.slice(start);
+}
+
+/** Counts for the recap line: what happened since the session began. */
+function journalRecap(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return null;
+  const count = (kind) => list.filter((entry) => entry.kind === kind).length;
+  return {
+    since: num(list[0].at),
+    rolls: count('roll'),
+    rests: count('rest'),
+    levels: count('level'),
+    casts: count('cast'),
+    hp: count('hp'),
+  };
+}
+
+/** The recap as one line, with the empty counts left out. */
+function journalRecapText(recap) {
+  if (!recap) return '';
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const parts = [];
+  if (recap.rolls) parts.push(plural(recap.rolls, 'roll'));
+  if (recap.rests) parts.push(plural(recap.rests, 'rest'));
+  if (recap.casts) parts.push(plural(recap.casts, 'cast'));
+  if (recap.levels) parts.push(plural(recap.levels, 'level'));
+  if (recap.hp) parts.push(plural(recap.hp, 'HP change'));
+  return parts.join(' · ');
+}
+
+/** A full stamp for an exported or printed line, where the day must travel. */
+function journalDate(at) {
+  const when = new Date(num(at));
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+}
+
+/** The journal as Markdown, oldest first, for a campaign log or a group chat. */
+function journalMarkdown(entries, name) {
+  const list = Array.isArray(entries) ? entries : [];
+  const who = String(name || '').trim() || 'Character';
+  const lines = [`# ${who} — session journal`, ''];
+  if (!list.length) lines.push('_Nothing journaled yet._');
+  list.forEach((entry) => lines.push(`- ${journalDate(entry.at)} — ${entry.text}`));
+  return `${lines.join('\n')}\n`;
+}
+
+/**
  * When a journal entry happened, short: the time alone on the same day, and
  * the day beside it for anything older, because a recap usually spans a few.
  */
@@ -3963,6 +4021,8 @@ function clickSlotPip(level, index) {
   const used = num(slot.used);
   slot.used = index < used ? index : index + 1;
   slot.used = clamp(slot.used, 0, num(slot.total));
+  const spent = num(slot.used) > used;
+  journalAdd(state, 'slot', spent ? `Level ${level} slot spent` : `Level ${level} slot handed back`);
   commit();
 }
 
@@ -3972,6 +4032,7 @@ function clickPactPip(index) {
   const used = num(pact.used);
   pact.used = index < used ? index : index + 1;
   pact.used = clamp(pact.used, 0, num(pact.total));
+  journalAdd(state, 'slot', num(pact.used) > used ? 'Pact slot spent' : 'Pact slot handed back');
   commit();
 }
 
@@ -4017,6 +4078,7 @@ function stepItemQty(id, delta) {
   const before = num(item.qty);
   item.qty = changeQty(item.qty, delta);
   if (item.qty === before) return;
+  journalAdd(state, 'item', `${delta > 0 ? 'Handed back one' : 'Used one'} ${item.name || 'item'}`);
   commit();
   const left = item.qty === 1 ? '1 left' : `${item.qty} left`;
   toast(`${item.name || 'Item'}: ${item.qty === 0 ? 'none left' : left}`,
@@ -4052,6 +4114,7 @@ function clickResourcePip(key, index) {
   const next = index < used ? index : clamp(index + 1, 0, Math.max(0, Math.round(resource.max)));
   if (next === used) return;
   setResourceUsed(state, key, next);
+  journalAdd(state, 'resource', `${resource.name}: ${next} / ${Math.round(resource.max)} used`);
   commit();
 }
 
@@ -4060,6 +4123,7 @@ function stepFeatureUse(id, delta) {
   const feature = state.features.find((item) => item.id === id);
   if (!feature || !isObject(feature.uses)) return;
   feature.uses.used = clamp(num(feature.uses.used) + delta, 0, num(feature.uses.max));
+  journalAdd(state, 'resource', `${feature.name || 'Feature'}: ${feature.uses.used} / ${feature.uses.max} used`);
   commit();
 }
 
@@ -8614,8 +8678,11 @@ function rollDeathSave() {
   if (!lastRoll) return;
   const die = lastRoll.dice[lastRoll.kept];
   const result = recordDeathSave(state, die, lastRoll.total);
-  commit();
   const saves = state.combat.deathSaves;
+  journalAdd(state, 'save', `Death save ${lastRoll.total}: ${result.outcome === 'revived'
+    ? 'back on 1 HP'
+    : `${result.outcome} ${result.outcome === 'success' ? saves.successes : saves.failures} of 3`}`);
+  commit();
   const detail = result.outcome === 'revived'
     ? 'Back on your feet with 1 HP.'
     : result.outcome === 'success'
@@ -8632,6 +8699,7 @@ function toggleDeathPip(kind, index) {
   combat.deathSaves = saves;
   const count = clamp(num(index) + 1, 1, 3);
   saves[kind] = count === clamp(num(saves[kind]), 0, 3) ? count - 1 : count;
+  journalAdd(state, 'save', `Death save pips: ${num(saves.successes)} successes, ${num(saves.failures)} failures`);
   commit();
 }
 
@@ -8671,6 +8739,7 @@ function toggleCondition(key) {
   else delete state.combat.conditionList;
   const broke = !on && Boolean(condition.incapacitating) && clearConcentration(state);
   if (broke) concentrationDamage = '';
+  journalAdd(state, 'condition', `${on ? 'Condition ended' : 'Condition'}: ${condition.label}${broke ? ' (concentration ended)' : ''}`);
   commit();
   toast(
     on ? `${condition.label} removed` : `${condition.label} added`,
@@ -9334,6 +9403,8 @@ function renderNotes() {
 function renderJournal() {
   const entries = Array.isArray(state.journal) ? state.journal : [];
   const shown = entries.slice(-JOURNAL_SHOWN).reverse();
+  const recap = journalRecap(journalSession(entries));
+  const recapLine = journalRecapText(recap);
   return `
     <section class="card" aria-label="Journal" data-empty="${entries.length ? 'false' : 'true'}">
       <div class="card-head">
@@ -9341,15 +9412,27 @@ function renderJournal() {
         <span class="hint">${entries.length ? `Newest first · ${entries.length} kept` : 'Rests, levels, casts, HP, rolls'}</span>
       </div>
       ${shown.length
-        ? `<ol class="journal-list">${shown.map((entry) => `
+        ? `${recap && recapLine
+            ? `<p class="journal-recap"><strong>Since ${esc(journalWhen(recap.since))}</strong> · ${esc(recapLine)}</p>`
+            : ''}
+          <ol class="journal-list">${shown.map((entry) => `
             <li class="journal-entry journal-${esc(entry.kind)}">
               <span class="journal-time">${esc(journalWhen(entry.at))}</span>
+              <span class="journal-text">${esc(entry.text)}</span>
+            </li>`).join('')}</ol>
+          <ol class="journal-print" aria-hidden="true">${entries.map((entry) => `
+            <li class="journal-entry journal-${esc(entry.kind)}">
+              <span class="journal-time">${esc(journalDate(entry.at))}</span>
               <span class="journal-text">${esc(entry.text)}</span>
             </li>`).join('')}</ol>
           ${entries.length > shown.length
             ? `<p class="journal-note">Newest ${shown.length} of ${entries.length}; the oldest are dropped past ${JOURNAL_LIMIT}.</p>`
             : ''}
-          <button type="button" class="link-btn" data-action="clear-journal">Clear journal</button>`
+          <div class="journal-actions">
+            <button type="button" class="link-btn" data-action="journal-session">New session</button>
+            <button type="button" class="link-btn" data-action="export-journal">Export journal</button>
+            <button type="button" class="link-btn" data-action="clear-journal">Clear journal</button>
+          </div>`
         : '<p class="empty">Nothing journaled yet. A rest, a level, a cast, a hit-point change or a roll writes a line here.</p>'}
     </section>`;
 }
@@ -9823,6 +9906,7 @@ app.addEventListener('click', (event) => {
       break;
     case 'stabilize':
       if (stabilizeCharacter(state)) {
+        journalAdd(state, 'save', 'Stabilized at 0 HP');
         commit();
         toast('Stable', '0 HP, but no longer dying. Any healing brings the character back.');
       }
@@ -9936,6 +10020,17 @@ app.addEventListener('click', (event) => {
       commit();
       toast('Journal cleared', 'The roll log is still there until you clear it.');
       break;
+    case 'journal-session':
+      journalAdd(state, 'session', 'New session');
+      commit();
+      toast('New session', 'The recap now starts here; earlier entries stay in the journal.');
+      break;
+    case 'export-journal': {
+      const text = journalMarkdown(state.journal, state.meta.name);
+      downloadBlob(`${fileSlug()}-journal-${dateStamp()}.md`, new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+      toast('Journal exported', `${(Array.isArray(state.journal) ? state.journal : []).length} entries as Markdown.`);
+      break;
+    }
     case 'roll-dice': {
       const input = document.getElementById('dice-input');
       const formula = (input ? input.value : diceExpr).trim();
@@ -9953,15 +10048,22 @@ app.addEventListener('click', (event) => {
     case 'open-srd':
       openSrd(trigger.dataset.tab);
       break;
-    case 'exhaustion-step':
-      state.combat.exhaustion = clamp(num(state.combat.exhaustion) + num(trigger.dataset.delta), 0, 6);
-      commit();
+    case 'exhaustion-step': {
+      const before = num(state.combat.exhaustion);
+      state.combat.exhaustion = clamp(before + num(trigger.dataset.delta), 0, 6);
+      const next = state.combat.exhaustion;
+      if (next !== before) {
+        journalAdd(state, 'condition', next === 0 ? 'Exhaustion cleared' : `Exhaustion ${next}`);
+        commit();
+      }
       break;
+    }
     case 'toggle-condition':
       toggleCondition(String(trigger.dataset.key || ''));
       break;
     case 'toggle-inspiration':
       state.meta.inspiration = state.meta.inspiration !== true;
+      journalAdd(state, 'condition', `${inspirationLabel()} ${state.meta.inspiration ? 'gained' : 'spent'}`);
       commit();
       toast(state.meta.inspiration ? `${inspirationLabel()} gained` : `${inspirationLabel()} spent`,
         state.meta.inspiration
@@ -9975,13 +10077,16 @@ app.addEventListener('click', (event) => {
       spellFilter.concentration = false;
       render();
       break;
-    case 'concentration-end':
+    case 'concentration-end': {
+      const held = concentrationSpell(state.combat);
       if (clearConcentration(state)) {
         concentrationDamage = '';
+        journalAdd(state, 'cast', `Concentration ended: ${held || 'the spell'}`);
         commit();
         toast('Concentration ended', 'The spell is no longer held.');
       }
       break;
+    }
     case 'concentration-save':
       rollConcentrationSave();
       break;

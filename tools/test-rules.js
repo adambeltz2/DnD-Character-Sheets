@@ -121,7 +121,8 @@ const functions = [
   'sheetRaw', 'sheetWriteConflict', 'claimSheet', 'storeSheet', 'saveNow',
   'mergeRestorePoints', 'writeRestorePoints', 'persistRestorePoints',
   'pushRestorePoint', 'checkpointBeforeWrite', 'snapshotSheetRaw',
-  'handoverOutcome', 'journalAdd', 'journalWhen',
+  'handoverOutcome', 'journalAdd', 'journalWhen', 'journalSession', 'journalRecap', 'journalRecapText',
+  'journalDate', 'journalMarkdown',
 ];
 
 const code = [
@@ -186,6 +187,7 @@ const code = [
   '  sheetRaw, sheetWriteConflict, claimSheet, storeSheet, saveNow,',
   '  mergeRestorePoints, writeRestorePoints, persistRestorePoints, pushRestorePoint, checkpointBeforeWrite, snapshotSheetRaw,',
   '  handoverOutcome, JOURNAL_LIMIT, JOURNAL_SHOWN, JOURNAL_KINDS, journalAdd, journalWhen,',
+  '  journalSession, journalRecap, journalRecapText, journalDate, journalMarkdown,',
   '  getState: () => state,',
   '  getRestorePoints: () => restorePoints,',
   '  setRestorePoints: (list) => { restorePoints = list; },',
@@ -2731,6 +2733,28 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
   eq('a same-day entry shows only its time', api.journalWhen(new Date(2026, 4, 3, 14, 5).getTime(), now), '14:05');
   eq('an older entry carries its day', api.journalWhen(new Date(2026, 4, 1, 9, 7).getTime(), now), 'May 1, 09:07');
   eq('a last-year entry carries the year', api.journalWhen(new Date(2025, 11, 31, 23, 59).getTime(), now), 'Dec 31, 2025, 23:59');
+
+  const session = [
+    { at: 1000, kind: 'session', text: 'New session' },
+    { at: 2000, kind: 'roll', text: 'a' },
+    { at: 3000, kind: 'rest', text: 'b' },
+    { at: 4000, kind: 'session', text: 'New session' },
+    { at: 5000, kind: 'roll', text: 'c' },
+    { at: 6000, kind: 'cast', text: 'd' },
+  ];
+  eq('a session starts after its last marker', api.journalSession(session).map((entry) => entry.kind).join(','), 'roll,cast');
+  eq('a journal with no marker is one session', api.journalSession(session.slice(1, 3)).length, 2);
+  const recap = api.journalRecap(api.journalSession(session));
+  eq('the recap counts what happened', [recap.rolls, recap.casts, recap.rests, recap.hp, recap.levels].join(','), '1,1,0,0,0');
+  eq('the recap line leaves the empty counts out', api.journalRecapText(recap), '1 roll · 1 cast');
+  eq('an empty session has no recap', api.journalRecap([]), null);
+  eq('a stamp carries the day', api.journalDate(new Date(2026, 11, 7, 9, 5).getTime()), '2026-12-07 09:05');
+  const markdown = api.journalMarkdown([{ at: new Date(2026, 11, 7, 9, 5).getTime(), text: 'Long rest' }], 'Card Probe');
+  ok('markdown names the character and stamps the line',
+    markdown.startsWith('# Card Probe') && markdown.includes('- 2026-12-07 09:05 — Long rest'), markdown);
+  eq('normalize keeps a session marker',
+    api.normalize({ ...api.defaultState(), journal: [{ at: 1, kind: 'session', text: 'New session' }] }).journal[0].kind,
+    'session');
 }
 
 if (failures.length) {
