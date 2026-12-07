@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.52.0';
+const APP_VERSION = '1.53.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -9396,6 +9396,45 @@ function renderNotes() {
 }
 
 /**
+ * The print pack: spells and features get their own page instead of running
+ * past the two-column sheet, so the paper copy has somewhere to read them.
+ * It exists only for paper; the screen keeps the editable cards.
+ */
+function renderPrintPack() {
+  const spells = state.spellcasting.spells;
+  const features = state.features;
+  if (!spells.length && !features.length) return '';
+  return `
+    <section class="print-pack" aria-hidden="true">
+      ${spells.length ? `
+        <div class="print-pack-block">
+          <h2>Spells</h2>
+          <ul class="print-pack-list">
+            ${spells.map((entry) => {
+              const known = spellForRow(entry);
+              return `<li class="print-pack-row">
+                <strong>${esc(entry.name || 'Spell')}</strong>
+                <span class="print-pack-meta">${num(entry.level) === 0 ? 'Cantrip' : `Level ${num(entry.level)}`}${entry.prepared ? ' · prepared' : ''}</span>
+                ${known ? `<span class="print-pack-note">${esc(spellStatLine(known))}</span>` : ''}
+              </li>`;
+            }).join('')}
+          </ul>
+        </div>` : ''}
+      ${features.length ? `
+        <div class="print-pack-block">
+          <h2>Features</h2>
+          <ul class="print-pack-list">
+            ${features.map((feature) => `<li class="print-pack-row">
+              <strong>${esc(feature.name || 'Feature')}</strong>
+              ${isObject(feature.uses) ? `<span class="print-pack-meta">${num(feature.uses.max)} uses</span>` : ''}
+              ${feature.notes ? `<span class="print-pack-note">${esc(feature.notes)}</span>` : ''}
+            </li>`).join('')}
+          </ul>
+        </div>` : ''}
+    </section>`;
+}
+
+/**
  * The session journal: what happened, newest first, so a table can recap after
  * a reload. It is part of the sheet, so it prints with it; rolls are muted and
  * rests and levels carry a little weight.
@@ -9539,6 +9578,7 @@ function view() {
           ${renderJournal()}
         </div>
       </div>
+      ${renderPrintPack()}
       <footer class="footer">
         <span>Changes save to this browser automatically.</span>
         <span>SRD 5.1 &amp; 5.2 data © Wizards of the Coast, CC BY 4.0.</span>

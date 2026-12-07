@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.53.0 | Print pack: spells and features on a page of their own, in two columns, with the SRD credit once |
 | 1.52.0 | Journal sessions and a recap line, the events it was missing, Markdown export, and the whole journal on paper |
 | 1.51.0 | The pinned card docks on a phone, the worker revalidates so a release never mixes builds, and the fonts are cached on install |
 | 1.50.0 | Session journal: rests, level-ups, casts, HP changes and rolls, timestamped, saved, printed and cleared |
