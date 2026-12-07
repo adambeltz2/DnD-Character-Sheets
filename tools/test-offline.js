@@ -100,11 +100,16 @@ if (manifest) {
 }
 
 /* 5. The worker's two strategies are the ones the README describes. */
-ok('the worker goes to the network first', /async function networkFirst/.test(worker) && /await fetch\(request\)/.test(worker));
+ok('the worker goes to the network first', /async function networkFirst/.test(worker) && /await fetch\(request/.test(worker));
+ok('the network is asked to bypass the HTTP cache', /fetch\(request, \{ cache: 'reload' \}\)/.test(worker));
+ok('the font sheet is warmed on install', /async function warmFonts/.test(worker) && /warmFonts\(\)/.test(worker));
+ok('the worker precaches the fonts index.html links', worker.includes('https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600&family=Inter:wght@400;500;600&display=swap'));
+ok('a failed font warm cannot fail the install', /warmFonts\(\)\.catch/.test(worker));
 ok('the worker falls back to the cache', /cache\.match\(request/.test(worker));
 ok('a failed navigation falls back to the page', /cache\.match\('\.\/index\.html'\)/.test(worker));
 ok('another origin is left alone', /url\.origin !== self\.location\.origin/.test(worker));
 ok('both font hosts are cached', /fonts\.googleapis\.com/.test(worker) && /fonts\.gstatic\.com/.test(worker));
+ok('the font files are read out of the stylesheet', /matchAll\(\/https:.*gstatic/.test(worker));
 ok('old caches are cleared on activate', /caches\.delete\(key\)/.test(worker));
 
 /* 6. The page notices a release installed under it and offers a reload. */

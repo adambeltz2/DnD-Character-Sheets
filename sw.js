@@ -10,7 +10,7 @@
  * only thing on the page that comes from another origin.
  */
 
-const CACHE = 'ledger-v1.50.0';
+const CACHE = 'ledger-v1.51.0';
 const FONT_CACHE = 'ledger-fonts-v1';
 const SHELL = [
   './',
@@ -26,11 +26,34 @@ const SHELL = [
   './icons/icon-512.png',
 ];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+const FONT_SHEET = 'https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600&family=Inter:wght@400;500;600&display=swap';
+
+/**
+ * Fetch the font stylesheet and the files it names into the font cache, so the
+ * first open with no connection already has the sheet's faces. A failure here
+ * is not worth failing the install over: the page falls back to system fonts
+ * exactly as it did before.
+ */
+async function warmFonts() {
+  const cache = await caches.open(FONT_CACHE);
+  const sheet = await fetch(FONT_SHEET);
+  if (!sheet || !sheet.ok) return;
+  await cache.put(FONT_SHEET, sheet.clone());
+  const css = await sheet.text();
+  const urls = [...css.matchAll(/https:\/\/fonts\.gstatic\.com\/[^)'"]+/g)].map((match) => match[0]);
+  await Promise.all(urls.map(async (url) => {
+    if (await cache.match(url)) return;
+    const font = await fetch(url);
+    if (font && (font.ok || font.type === 'opaque')) await cache.put(url, font);
+  }));
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+    Promise.all([
+      caches.open(CACHE).then((cache) => cache.addAll(SHELL)),
+      warmFonts().catch(() => {}),
+    ])
       .then(() => self.skipWaiting()),
   );
 });
@@ -47,7 +70,9 @@ self.addEventListener('activate', (event) => {
 async function networkFirst(request) {
   const cache = await caches.open(CACHE);
   try {
-    const response = await fetch(request);
+    // Revalidate with the server rather than the HTTP cache: a reload that
+    // promises the new build must not pair new scripts with a cached sheet.
+    const response = await fetch(request, { cache: 'reload' });
     if (response && response.ok) cache.put(request, response.clone());
     return response;
   } catch (error) {

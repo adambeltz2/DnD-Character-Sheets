@@ -2433,3 +2433,35 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
     print-color-adjust: exact;
   }
 }
+
+/* ------------------------------ phone card ----------------------------- */
+
+/* At phone width the card docks to the bottom edge instead of floating over
+   the middle of the sheet. It is still a read-out (clicks pass through), but it
+   no longer sits on top of the control that produced it, and the sheet keeps
+   enough room below its last card that the docked panel covers nothing. */
+@media (max-width: 560px) {
+  .roll-card {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: none;
+    border-radius: 12px 12px 0 0;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  body:has(.roll-card) .sheet { padding-bottom: 150px; }
+}
+
+/* Touch: the log's apply buttons and every pip are fingers, not a cursor. */
+@media (pointer: coarse) {
+  .roll-log .mini-btn,
+  .pips button,
+  .death-pip,
+  .roll-card [data-action="dismiss-roll"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Only a keyboard can reach every control, so the ring has to be visible. */
+:focus-visible { outline: 2px solid var(--gold-soft); outline-offset: 2px; }
