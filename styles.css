@@ -2465,7 +2465,7 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
    the middle of the sheet. It is still a read-out (clicks pass through), but it
    no longer sits on top of the control that produced it, and the sheet keeps
    enough room below its last card that the docked panel covers nothing. */
-@media (max-width: 560px) {
+@media screen and (max-width: 560px) {
   .roll-card {
     left: 0;
     right: 0;
