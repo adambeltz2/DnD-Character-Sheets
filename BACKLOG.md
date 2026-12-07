@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.50.0 | Session journal: rests, level-ups, casts, HP changes and rolls, timestamped, saved, printed and cleared |
 | 1.49.0 | A tab running an older build is told a release is waiting and offers a reload |
 | 1.48.0 | Dice grammar takes keep-highest and drop-lowest (`4d6kh3`, `2d20kh1`, `4d6dl1`, `kl`/`dh`) |
 | 1.47.0 | Read-only **Audit** panel: every warning the sheet can produce, in one list, each linking to its card |
@@ -28,19 +29,7 @@ changing the code.
 
 ## Next
 
-### 1. Session journal (M)
-
-**Why.** The roll log holds eight lines and is cleared; rests, level-ups and HP
-changes leave no trace. A table wants a recap at the start of the next session,
-and restore points capture state, not story.
-
-**Done when.** Every rest, level-up, slot spend, HP change and roll can be
-written as a compact, timestamped entry; the journal survives a reload, is
-capped (oldest dropped) and can be printed and cleared, with clearing kept
-separate from the roll log. Storage size is checked with a long session so a
-campaign cannot fill the store.
-
-### 2. Mobile pass for the pinned card (S)
+### 1. Mobile pass for the pinned card (S)
 
 **Why.** The card is fixed at bottom-right, 330px wide. On a phone it covers the
 roll button that produced it, and the sheet is most likely to be read on a phone
@@ -51,7 +40,7 @@ at a table.
 and the log's `− HP` / `+ HP` buttons keep their 44px touch target. Checked at
 360, 414 and 768px wide.
 
-### 3. Print pack: spells and features on their own page (M)
+### 2. Print pack: spells and features on their own page (M)
 
 **Why.** A filled caster's spell list and features run past the two-column sheet;
 the printed page is where a table actually reads them.

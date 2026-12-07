@@ -15,11 +15,16 @@ let saveFailed = false;
 let saveBlocked = false;
 const HISTORY_KEY = 'solo-dnd-sheet-history-v1';
 const HISTORY_LIMIT = 20;
+/* The session journal: what the sheet keeps for a recap, and how many of those
+   entries the card shows at once. Older entries stay in the sheet and export. */
+const JOURNAL_LIMIT = 300;
+const JOURNAL_SHOWN = 40;
+const JOURNAL_KINDS = ['rest', 'level', 'cast', 'hp', 'roll'];
 const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.49.0';
+const APP_VERSION = '1.50.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -656,6 +661,7 @@ function defaultState() {
     // Class resources are derived from class and level; only the spend is stored.
     resources: {},
     effects: [],
+    journal: [],
     notes: '',
   };
 }
@@ -783,6 +789,24 @@ function normalize(sheet) {
     })
     .filter(Boolean)
     .slice(0, EFFECTS_LIMIT);
+  // The journal is a plain log of what happened, so only rows this sheet could
+  // write are kept: a known kind, a real time and a line of text. The oldest
+  // fall off past the cap, which is what keeps a long campaign from filling
+  // the store.
+  sheet.journal = (Array.isArray(sheet.journal) ? sheet.journal : [])
+    .map((entry) => {
+      const row = isObject(entry) ? entry : { text: entry };
+      const text = String(row.text || '').trim().slice(0, 240);
+      if (!text) return null;
+      return {
+        id: row.id ? String(row.id) : uid(),
+        at: Math.max(0, Math.round(num(row.at))),
+        kind: JOURNAL_KINDS.includes(row.kind) ? row.kind : 'note',
+        text,
+      };
+    })
+    .filter(Boolean)
+    .slice(-JOURNAL_LIMIT);
   // Only whole spends on keys the sheet could itself write are kept. A spend
   // above the maximum of a resource is left for render to clamp, so levelling down
   // and back up does not silently forget what was used.
@@ -1115,9 +1139,10 @@ let saveStatus = { text: 'Ready', saving: false };
    it activates, but the page keeps running the files it loaded until someone
    reloads, so a tab left open can sit on a build that no longer exists. */
 let updateReady = false;
-/* A worker was already in control when this page loaded. The first worker a
-   browser installs claims the page too, and that handover is not a release. */
-const hadController = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+/* Whether this page has a worker in control. It starts as whether one was
+   already there at load, and turns true at the first handover, because a page
+   that loaded before any worker existed is controlled from then on. */
+let hadController = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
 
 function toast(title, detail = '') {
   toastEl.innerHTML = `<strong>${esc(title)}</strong>${detail ? `<span>${esc(detail)}</span>` : ''}`;
@@ -3488,6 +3513,7 @@ async function castSpell(id) {
   } else if (meta.duration) {
     notes.push(meta.duration);
   }
+  journalAdd(state, 'cast', `${name}${level ? ` (level ${level})` : ''}: ${notes.filter(Boolean).join(' · ')}`);
   commit();
   toast(`${name} cast`, notes.filter(Boolean).join(' · '));
 }
@@ -3511,6 +3537,7 @@ function addRoll(label, expression, detailPrefix = '') {
     toast('Could not read that formula', expression);
     return;
   }
+  const detail = `${detailPrefix ? `${detailPrefix} · ` : ''}${result.parts.join(' ')} = ${result.total}`;
   rolls.unshift({
     id: uid(),
     label,
@@ -3519,11 +3546,51 @@ function addRoll(label, expression, detailPrefix = '') {
     // A damage or dice roll is a number to take off or give back, so the log
     // offers to apply it to hit points. A d20 test never does.
     apply: true,
-    detail: `${detailPrefix ? `${detailPrefix} · ` : ''}${result.parts.join(' ')} = ${result.total}`,
+    detail,
   });
   rolls = rolls.slice(0, 8);
+  journalAdd(state, 'roll', `${label}: ${detail}`);
+  // The log itself is a scratch pad, but the journal is part of the sheet, so
+  // a roll there has to be saved like any other change.
+  scheduleSave();
   render();
   toast(`${label}: ${result.total}`, result.parts.join(' · '));
+}
+
+/* ------------------------------------------------------------------ */
+/* Session journal                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Write one line into the session journal. The newest entry is last, and the
+ * oldest are dropped past the cap rather than the write being refused: a
+ * campaign that runs long loses its first hours, never its latest ones.
+ */
+function journalAdd(sheet, kind, text, at = Date.now()) {
+  const line = String(text || '').trim().slice(0, 240);
+  if (!line) return Array.isArray(sheet.journal) ? sheet.journal : [];
+  const journal = Array.isArray(sheet.journal) ? sheet.journal.slice() : [];
+  journal.push({ id: uid(), at: num(at, Date.now()), kind: kind || 'note', text: line });
+  sheet.journal = journal.slice(-JOURNAL_LIMIT);
+  return sheet.journal;
+}
+
+/**
+ * When a journal entry happened, short: the time alone on the same day, and
+ * the day beside it for anything older, because a recap usually spans a few.
+ */
+function journalWhen(at, now = Date.now()) {
+  const when = new Date(num(at));
+  const today = new Date(num(now));
+  const time = `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`;
+  if (when.getFullYear() === today.getFullYear()
+    && when.getMonth() === today.getMonth() && when.getDate() === today.getDate()) return time;
+  const day = when.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(when.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
+  });
+  return `${day}, ${time}`;
 }
 
 /* 2024 charges −2 per exhaustion level on every d20 test; 2014 uses disadvantage. */
@@ -4278,8 +4345,7 @@ function takeShortRest() {
     });
     rolls = rolls.slice(0, 8);
   }
-  commit();
-  toast('Short rest complete', [
+  const lines = [
     summary.spent
       ? `${summary.spent} Hit ${summary.spent === 1 ? 'Die' : 'Dice'} spent, ${summary.healed} HP regained`
       : 'No Hit Dice spent',
@@ -4287,7 +4353,10 @@ function takeShortRest() {
       ? `recharged ${[...summary.recharged, ...summary.resources].join(', ')}`
       : '',
     summary.pactRestored ? `${summary.pactRestored} Pact ${summary.pactRestored === 1 ? 'slot' : 'slots'} restored` : '',
-  ].filter(Boolean).join(' · '));
+  ].filter(Boolean);
+  journalAdd(state, 'rest', `Short rest: ${lines.join(' · ')}`);
+  commit();
+  toast('Short rest complete', lines.join(' · '));
 }
 
 function longRest() {
@@ -4318,6 +4387,7 @@ function longRest() {
       if (resource.max === null) return;
       if (resourceUsed(state, resource) > 0) setResourceUsed(state, resource.key, 0);
     });
+  journalAdd(state, 'rest', `Long rest: HP restored to ${maxHp}, ${restoredDice} Hit ${restoredDice === 1 ? 'Die' : 'Dice'} recovered, slots refreshed${exhaustion > 0 ? ', one exhaustion level removed' : ''}`);
   commit();
   toast(
     'Long rest complete',
@@ -4510,7 +4580,9 @@ function watchForUpdates() {
   const workers = navigator.serviceWorker;
   if (!workers) return;
   workers.addEventListener('controllerchange', () => {
-    if (!hadController || updateReady) return;
+    const outcome = handoverOutcome(hadController);
+    hadController = true;
+    if (updateReady || outcome === 'install') return;
     updateReady = true;
     render();
     toast('A new version is ready', 'Reload when you reach a good stopping point.');
@@ -4528,6 +4600,17 @@ function watchForUpdates() {
       if (!document.hidden) check();
     });
   }).catch(() => {});
+}
+
+/**
+ * How a worker handover is read. A page that loaded already controlled is
+ * running a build the new worker replaces, so the handover is a release. A
+ * page that loaded before any worker existed sees its first install hand over
+ * too, and that page is already the newest build, so it is not a release — but
+ * the tab is controlled from then on, which is why the flag only ever goes up.
+ */
+function handoverOutcome(hadControl) {
+  return hadControl ? 'release' : 'install';
 }
 
 /** Reload into the build the worker already installed, saving first. */
@@ -7388,6 +7471,9 @@ function applyLevelUp() {
   // Proficiency rises at 5th, 9th, 13th and 17th, so attacks follow the level.
   state.attacks = syncedAttacks(state.attacks, previousRolls,
     { scores: state.abilities, level: state.meta.level }, sheetWeapons());
+  journalAdd(state, 'level', `Level ${to}: +${hp} HP${
+    Object.keys(asiPlan.gains).length ? `, ${asiSummary(asiPlan.gains, previousRolls.scores)}` : ''}${
+    picked.length ? `, ${picked.length} feature${picked.length === 1 ? '' : 's'} added` : ''}`);
   commit();
   closeLevelUp();
   const slots = slotSummary(state.spellcasting.slots);
@@ -9240,6 +9326,34 @@ function renderNotes() {
     </section>`;
 }
 
+/**
+ * The session journal: what happened, newest first, so a table can recap after
+ * a reload. It is part of the sheet, so it prints with it; rolls are muted and
+ * rests and levels carry a little weight.
+ */
+function renderJournal() {
+  const entries = Array.isArray(state.journal) ? state.journal : [];
+  const shown = entries.slice(-JOURNAL_SHOWN).reverse();
+  return `
+    <section class="card" aria-label="Journal" data-empty="${entries.length ? 'false' : 'true'}">
+      <div class="card-head">
+        <h2>Journal</h2>
+        <span class="hint">${entries.length ? `Newest first · ${entries.length} kept` : 'Rests, levels, casts, HP, rolls'}</span>
+      </div>
+      ${shown.length
+        ? `<ol class="journal-list">${shown.map((entry) => `
+            <li class="journal-entry journal-${esc(entry.kind)}">
+              <span class="journal-time">${esc(journalWhen(entry.at))}</span>
+              <span class="journal-text">${esc(entry.text)}</span>
+            </li>`).join('')}</ol>
+          ${entries.length > shown.length
+            ? `<p class="journal-note">Newest ${shown.length} of ${entries.length}; the oldest are dropped past ${JOURNAL_LIMIT}.</p>`
+            : ''}
+          <button type="button" class="link-btn" data-action="clear-journal">Clear journal</button>`
+        : '<p class="empty">Nothing journaled yet. A rest, a level, a cast, a hit-point change or a roll writes a line here.</p>'}
+    </section>`;
+}
+
 /*
  * The start screen: the only place a character begins. It is the whole page on
  * a first visit, and the same screen over an existing sheet when **New
@@ -9259,6 +9373,7 @@ function startView() {
       ${hasCharacter ? '<div class="topbar-actions"><button type="button" class="btn small" data-action="cancel-start">Back to my character</button></div>' : ''}
     </header>
     <main class="sheet start-sheet">
+      ${renderSafetyBanner()}
       <section class="card start-screen" aria-label="Start a character">
         <p class="start-eyebrow">${hasCharacter ? 'New character' : 'Start here'}</p>
         <h2 class="start-title">${hasCharacter ? 'Start a new character' : 'Create your character'}</h2>
@@ -9338,6 +9453,7 @@ function view() {
           ${renderSpells()}
           ${renderFeatures()}
           ${renderNotes()}
+          ${renderJournal()}
         </div>
       </div>
       <footer class="footer">
@@ -9791,6 +9907,7 @@ app.addEventListener('click', (event) => {
         // Coming back up clears the pips that only mean anything at 0 HP.
         clearDeathSaves(state);
         roll.applied = 'healing';
+        journalAdd(state, 'hp', `Healed ${mend.healed} HP (${mend.curHp} / ${num(state.combat.maxHp)})`);
         commit();
         toast(`+${mend.healed} HP`, `${mend.curHp} / ${num(state.combat.maxHp)} HP`);
         break;
@@ -9800,6 +9917,7 @@ app.addEventListener('click', (event) => {
       state.combat.tempHp = hit.tempHp;
       state.combat.curHp = hit.curHp;
       roll.applied = 'damage';
+      journalAdd(state, 'hp', `Took ${hit.taken} damage${hit.absorbed ? `, ${hit.absorbed} absorbed by temporary HP` : ''} (${hit.curHp} / ${num(state.combat.maxHp)} HP)`);
       commit();
       toast(`−${roll.total} HP`, [
         hit.absorbed ? `${hit.absorbed} absorbed by temporary HP` : '',
@@ -9810,6 +9928,13 @@ app.addEventListener('click', (event) => {
     case 'clear-rolls':
       rolls = [];
       render();
+      break;
+    case 'clear-journal':
+      if (!Array.isArray(state.journal) || !state.journal.length) break;
+      if (!window.confirm('Clear the journal? The roll log is not affected.')) break;
+      state.journal = [];
+      commit();
+      toast('Journal cleared', 'The roll log is still there until you clear it.');
       break;
     case 'roll-dice': {
       const input = document.getElementById('dice-input');

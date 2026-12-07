@@ -85,7 +85,8 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
-  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS'];
+  'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS',
+  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -120,6 +121,7 @@ const functions = [
   'sheetRaw', 'sheetWriteConflict', 'claimSheet', 'storeSheet', 'saveNow',
   'mergeRestorePoints', 'writeRestorePoints', 'persistRestorePoints',
   'pushRestorePoint', 'checkpointBeforeWrite', 'snapshotSheetRaw',
+  'handoverOutcome', 'journalAdd', 'journalWhen',
 ];
 
 const code = [
@@ -183,6 +185,7 @@ const code = [
   '  hasSavedSheet, readRestorePoints, adoptSavedCharacter,',
   '  sheetRaw, sheetWriteConflict, claimSheet, storeSheet, saveNow,',
   '  mergeRestorePoints, writeRestorePoints, persistRestorePoints, pushRestorePoint, checkpointBeforeWrite, snapshotSheetRaw,',
+  '  handoverOutcome, JOURNAL_LIMIT, JOURNAL_SHOWN, JOURNAL_KINDS, journalAdd, journalWhen,',
   '  getState: () => state,',
   '  getRestorePoints: () => restorePoints,',
   '  setRestorePoints: (list) => { restorePoints = list; },',
@@ -2674,6 +2677,62 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
 /* Report                                                            */
 /* ---------------------------------------------------------------- */
 
+/* 10. a worker handover: first install or a release this tab has not loaded */
+{
+  eq('a page that was already controlled reads a handover as a release', api.handoverOutcome(true), 'release');
+  eq('a page that loaded before any worker reads its first install as an install', api.handoverOutcome(false), 'install');
+  // The flag only goes up: the tab is controlled from the first handover on, so
+  // the next release in the same tab is announced instead of skipped.
+  let flag = false;
+  const seen = [];
+  for (const next of ['install', 'release', 'release']) {
+    const outcome = api.handoverOutcome(flag);
+    flag = true;
+    seen.push(outcome);
+    eq(`handover ${seen.length} after loading with no worker`, outcome, next);
+  }
+}
+
+/* 11. the session journal: what a reload keeps, and the cap that bounds it */
+{
+  const sheet = { journal: [] };
+  api.journalAdd(sheet, 'rest', '  Long rest: HP restored to 20  ', 1000);
+  eq('a rest is journaled with its time and kind',
+    `${sheet.journal[0].at}/${sheet.journal[0].kind}/${sheet.journal[0].text}`, '1000/rest/Long rest: HP restored to 20');
+  eq('a blank line is not journaled', api.journalAdd(sheet, 'roll', '   ', 2000).length, 1);
+  eq('a sheet with no journal yet starts one', api.journalAdd({}, 'hp', 'Took 4 damage').length, 1);
+
+  // A long session: the cap drops the oldest entries, never the newest ones,
+  // and the whole journal stays a small part of a browser's store.
+  const long = { journal: [] };
+  for (let i = 1; i <= 400; i += 1) api.journalAdd(long, 'roll', `Roll ${i}: 1d20 = ${i} — ${'x'.repeat(120)}`, i);
+  eq('the journal is capped', long.journal.length, api.JOURNAL_LIMIT);
+  ok('the oldest entries are the ones dropped', long.journal[0].text.startsWith('Roll 101:'), long.journal[0].text);
+  ok('the newest entry is the last one', long.journal[long.journal.length - 1].text.startsWith('Roll 400:'));
+  const bytes = JSON.stringify(long.journal).length;
+  ok('a full journal is a small part of a browser store', bytes < 128 * 1024, `${bytes} bytes for ${long.journal.length} entries`);
+
+  const dirty = api.defaultState();
+  dirty.journal = [
+    { at: 5000, kind: 'rest', text: ' Short rest ' },
+    { at: 'later', kind: 'nonsense', text: '  ' },
+    { kind: 'cast', text: 'Fireball' },
+    'plain line',
+  ];
+  const clean = api.normalize(dirty);
+  eq('normalize keeps known kinds and drops empty lines', clean.journal.map((entry) => entry.kind).join(','), 'rest,cast,note');
+  eq('normalize trims the text', clean.journal[0].text, 'Short rest');
+  eq('normalize gives a line with no time the epoch', clean.journal[1].at, 0);
+  eq('normalize caps a hand-edited journal',
+    api.normalize({ ...dirty, journal: Array.from({ length: 400 }, (_, i) => ({ at: i, kind: 'roll', text: `r${i}` })) }).journal.length,
+    api.JOURNAL_LIMIT);
+
+  const now = new Date(2026, 4, 3, 18, 30).getTime();
+  eq('a same-day entry shows only its time', api.journalWhen(new Date(2026, 4, 3, 14, 5).getTime(), now), '14:05');
+  eq('an older entry carries its day', api.journalWhen(new Date(2026, 4, 1, 9, 7).getTime(), now), 'May 1, 09:07');
+  eq('a last-year entry carries the year', api.journalWhen(new Date(2025, 11, 31, 23, 59).getTime(), now), 'Dec 31, 2025, 23:59');
+}
+
 if (failures.length) {
   console.error(`FAIL — ${failures.length} of ${checks} checks failed\n`);
   for (const failure of failures.slice(0, 40)) console.error(`  - ${failure}`);
@@ -2701,5 +2760,6 @@ console.log('  weapon properties, spell stat lines, and spending a consumable on
   console.log('  level up: ASI +2/+1 choices, cap at 20, and the prepared/known preview across a level');
 console.log('  restore points merge across tabs by id, newest first, capped at 20, and a consumed point stays gone');
 console.log('  a sheet save is refused when another tab wrote first, and claimed only by Keep this tab or Load other version');
+console.log('  the session journal: kinds, timestamps, a 300-entry cap that drops the oldest and its size on disk');
 console.log('  spells known and prepared: all eight casters at 1st, 5th, 10th, 15th and 20th of both SRDs, with');
   console.log('  the 2014 ability-modifier formulas, cantrip allowances and how a spell list is counted');

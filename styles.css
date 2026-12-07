@@ -1247,6 +1247,33 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 .safety-banner .hint { margin: 0; max-width: 70ch; }
 .safety-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
+/* ------------------------------- journal ------------------------------- */
+
+.journal-list {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow: auto;
+}
+.journal-entry {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.journal-time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.journal-text { overflow-wrap: anywhere; }
+.journal-entry.journal-roll { color: var(--muted); }
+.journal-entry.journal-rest .journal-text,
+.journal-entry.journal-level .journal-text { font-weight: 600; }
+.card[aria-label="Journal"] .link-btn { margin-top: 8px; }
+.journal-note { margin: 8px 0 0; font-size: 11px; color: var(--muted); }
+
 .feature-uses {
   display: flex;
   align-items: center;
@@ -2192,6 +2219,8 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 
 @media print {
   .safety-banner { display: none; }
+  .journal-list { max-height: none; overflow: visible; }
+  .card[aria-label="Journal"] .link-btn { display: none; }
   /* The start screen is a menu, not a character: nothing on paper. */
   .start-screen { display: none !important; }
   .passive-scores { display: none; }
