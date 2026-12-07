@@ -110,7 +110,7 @@ const functions = [
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'cantripDamage', 'spellRollFormula',
-  'upcastStep', 'upcastFormula', 'castAsRitual', 'changeQty',
+  'upcastMatch', 'upcastStep', 'upcastInterval', 'upcastFormula', 'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
@@ -182,7 +182,7 @@ const code = [
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula,',
-  '  upcastStep, upcastFormula, castAsRitual, changeQty,',
+  '  upcastMatch, upcastStep, upcastInterval, upcastFormula, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
@@ -1785,6 +1785,44 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a healing spell carries its own step', api.upcastStep(healingWord), '1d4');
   eq('a spell with no step in its text has none', api.upcastStep({ desc: 'The spell creates one more dart.' }), '');
   eq('a missing spell has no step', api.upcastStep(null), '');
+  // The SRD names the part that grows, words the verb in the plural, or counts
+  // two slot levels per step. The bundled spells are patched from the SRD text,
+  // so all three wordings have to read.
+  const glyph = {
+    name: 'Glyph of Warding', level: 3, dice: '5d8',
+    desc: 'When you cast this spell using a spell slot of 4th level or higher, the damage of an explosive runes glyph increases by 1d8 for each slot level above 3rd.',
+  };
+  eq('a step that names the part that grows is read', api.upcastStep(glyph), '1d8');
+  eq('a glyph in a 4th-level slot rolls 6d8', api.upcastFormula(glyph, 4), '6d8');
+  const thorns = {
+    name: 'Wall of Thorns', level: 6, dice: '7d8',
+    desc: 'When you cast this spell using a spell slot of 7th level or higher, both types of damage increase by 1d8 for each slot level above 6th.',
+  };
+  eq('the plural "increase by" is read', api.upcastStep(thorns), '1d8');
+  eq('a wall of thorns in a 7th-level slot rolls 8d8', api.upcastFormula(thorns, 7), '8d8');
+  const arcaneHand = {
+    name: 'Arcane Hand', level: 5, dice: '4d8',
+    desc: 'When you cast this spell using a spell slot of 6th level or higher, the damage from the clenched fist option increases by 2d8 and the damage from the grasping hand increases by 2d6 for each slot level above 5th.',
+  };
+  eq('the first step named is the one read', api.upcastStep(arcaneHand), '2d8');
+  eq('the clenched fist in a 6th-level slot rolls 6d8', api.upcastFormula(arcaneHand, 6), '6d8');
+  const wallOfIce = {
+    name: 'Wall of Ice', level: 6, dice: '10d6',
+    desc: 'When you cast this spell using a spell slot of 7th level or higher, the damage the wall deals when it appears increases by 2d6, and the damage from passing through the sheet of frigid air increases by 1d6, for each slot level above 6th.',
+  };
+  eq('the step that matches the wall keeps its own dice', api.upcastStep(wallOfIce), '2d6');
+  const flameBlade = {
+    name: 'Flame Blade', level: 2, dice: '3d6',
+    desc: 'When you cast this spell using a spell slot of 4th level or higher, the damage increases by 1d6 for every two slot levels above 2nd.',
+  };
+  eq('a step worth two slot levels is read', api.upcastStep(flameBlade), '1d6');
+  eq('that step covers two slot levels', api.upcastInterval(flameBlade), 2);
+  eq('ordinary steps cover every level', api.upcastInterval(fireball51), 1);
+  eq('a missing spell has no interval', api.upcastInterval(null), 1);
+  eq('a 3rd-level slot adds no half step', api.upcastFormula(flameBlade, 3), '3d6');
+  eq('a 4th-level slot adds one step', api.upcastFormula(flameBlade, 4), '4d6');
+  eq('a 5th-level slot adds no second step', api.upcastFormula(flameBlade, 5), '4d6');
+  eq('a 6th-level slot adds the second step', api.upcastFormula(flameBlade, 6), '5d6');
   eq('a 5.1 fireball in a 5th-level slot rolls 10d6', api.upcastFormula(fireball51, 5), '10d6');
   eq('a 5.2.1 fireball in a 5th-level slot rolls 10d6', api.upcastFormula(fireball52, 5), '10d6');
   eq('a slot at the spell\'s own level adds nothing', api.upcastFormula(fireball51, 3), '8d6');

@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.60.0 | The printed spell and feature page shares one balanced two-column flow, and 5.1's damage spells carry their printed upcast steps |
 | 1.59.0 | A spell's damage rolls at the slot its cast just spent, one printed upcast step per slot level |
 | 1.58.0 | A cantrip's damage roll uses the die the character's level grants |
 | 1.57.0 | A spell row rolls its own attack and printed damage, and a ritual casts without spending a slot |
@@ -38,24 +39,29 @@ changing the code.
 
 ## Next
 
-### 1. Balance the printed spell and feature page (M)
+### 1. SRD 5.1's non-damage At Higher Levels text is still abridged (S)
 
-**Why.** The print pack flows one column at a time, so a long spell list leaves
-the second column short and pushes the feature list to another page.
+**Why.** 91 of the 5.1 spells print an "At Higher Levels" paragraph. 1.60.0
+added every damage or healing step (39 spells, now checked by
+`tools/verify-srd.js`), but the paragraphs that raise targets, durations,
+summons or flat values — *aid*, *heal*, *animate objects*, *bane*, *bless* — are
+still absent from the bundled text, so the SRD library reads shorter than the
+book for those spells. The app never used them, but a player copying the text
+does.
 
-**Done when.** The two blocks balance across the page instead of filling one
-column first, with no row split across a page break.
+**Done when.** Either every 5.1 "At Higher Levels" paragraph is carried, or the
+data file states which fields are deliberately abridged so the gap is a choice
+and not an oversight.
 
-### 2. SRD 5.1 spells missing their At Higher Levels line (S)
+### 2. A damage step on different dice is not applied (S)
 
-**Why.** Upcast damage is read from the printed step, and the bundled 5.1 data
-leaves that step out of some spells — fireball is one — so its 5.1 row rolls
-`8d6` from any slot while the 5.2.1 row rolls `10d6` from a 5th-level one. 14 of
-the 97 damage spells carry a step in 5.1 against 28 of 126 in 5.2.1.
+**Why.** 2024 *ice knife* prints `1d10` piercing base damage and a `1d6` cold
+step. The sheet only adds a step whose die matches the base formula, because it
+cannot tell which damage the extra die raises, so that row rolls `1d10` from
+every slot. Found while adding the 5.1 steps in 1.60.0.
 
-**Done when.** Every 5.1 spell that prints an "At Higher Levels" sentence in
-the SRD carries it in the bundled data, and `tools/verify-srd.js` reports the
-count so a regenerated file cannot quietly lose them again.
+**Done when.** The sheet either rolls the step as extra dice of its own type on
+the row, or the tooltip says plainly that the higher-slot die is not applied.
 
 ## Needs a decision
 

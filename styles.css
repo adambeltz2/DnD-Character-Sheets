@@ -2248,13 +2248,25 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   .card[aria-label="Journal"] { break-inside: auto; }
   .journal-recap { font-size: 8pt; }
 
-  /* Spells and features leave the two-column sheet for their own page. */
+  /* Spells and features leave the two-column sheet for their own page, and
+     share one balanced column flow: a long spell list spills into the second
+     column and the features carry on beneath it, instead of the spell block
+     filling one column, leaving the other short and pushing the features to
+     another page. Rows stay whole across a column and a page break. */
   .card[aria-label="Spellcasting"],
   .card[aria-label="Features and traits"] { display: none !important; }
-  .print-pack { display: block; break-before: page; page-break-before: always; }
+  .print-pack {
+    display: block;
+    break-before: page;
+    page-break-before: always;
+    column-count: 2;
+    column-gap: 12pt;
+    column-fill: balance;
+  }
+  .print-pack-block { break-inside: auto; }
   .print-pack-block + .print-pack-block { margin-top: 10pt; }
-  .print-pack h2 { margin: 0 0 4pt; font-size: 11pt; }
-  .print-pack-list { list-style: none; margin: 0; padding: 0; column-count: 2; column-gap: 12pt; }
+  .print-pack h2 { margin: 0 0 4pt; font-size: 11pt; break-after: avoid; page-break-after: avoid; }
+  .print-pack-list { list-style: none; margin: 0; padding: 0; }
   .print-pack-row { break-inside: avoid; page-break-inside: avoid; margin: 0 0 6pt; font-size: 8pt; line-height: 1.3; }
   .print-pack-row strong { display: block; font-size: 8.5pt; }
   .print-pack-meta { color: var(--muted); font-size: 7.5pt; }

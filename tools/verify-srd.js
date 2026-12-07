@@ -229,6 +229,43 @@ const CLASS_FEATURES = {
   },
 };
 
+// Every spell whose SRD text prints a damage or healing step for a higher
+// slot: the printed dice, and how many slot levels one step covers (two for
+// 5.1's flame blade and spiritual weapon). The sheet rolls a levelled spell's
+// damage at the slot it was cast from, read from that sentence, so a
+// regenerated data file that loses one would quietly roll the base formula
+// from every slot. Kept by name because names survive a reprint; the wording
+// changes between 5.1 and 5.2.1, so the count and steps are what is checked.
+const UPCAST_STEPS = {
+  2014: {
+    'Acid Arrow': ['1d4'], 'Arcane Hand': ['2d8'], 'Blight': ['1d8'], 'Branding Smite': ['1d6'],
+    'Burning Hands': ['1d6'], 'Call Lightning': ['1d10'], 'Circle of Death': ['2d6'],
+    'Cloudkill': ['1d8'], 'Cone of Cold': ['1d8'], 'Cure Wounds': ['1d8'],
+    'Delayed Blast Fireball': ['1d6'], 'Disintegrate': ['3d6'], 'Fireball': ['1d6'],
+    'Flame Blade': ['1d6', 2], 'Flame Strike': ['1d6'], 'Flaming Sphere': ['1d6'],
+    'Freezing Sphere': ['1d6'], 'Glyph of Warding': ['1d8'], 'Guiding Bolt': ['1d6'],
+    'Healing Word': ['1d4'], 'Heat Metal': ['1d8'], 'Hellish Rebuke': ['1d10'],
+    'Ice Storm': ['1d8'], 'Inflict Wounds': ['1d10'], 'Insect Plague': ['1d10'],
+    'Lightning Bolt': ['1d6'], 'Mass Cure Wounds': ['1d8'], 'Mass Healing Word': ['1d4'],
+    'Moonbeam': ['1d10'], 'Phantasmal Killer': ['1d10'], 'Prayer of Healing': ['1d8'],
+    'Shatter': ['1d8'], 'Spirit Guardians': ['1d8'], 'Spiritual Weapon': ['1d8', 2],
+    'Thunderwave': ['1d8'], 'Vampiric Touch': ['1d6'], 'Wall of Fire': ['1d8'],
+    'Wall of Ice': ['2d6'], 'Wall of Thorns': ['1d8'],
+  },
+  2024: {
+    'Acid Arrow': ['1d4'], 'Blight': ['1d8'], 'Burning Hands': ['1d6'], 'Circle of Death': ['2d8'],
+    'Cone of Cold': ['1d8'], 'Conjure Minor Elementals': ['1d8'], 'Cure Wounds': ['2d8'],
+    "Dragon's Breath": ['1d6'], 'Dissonant Whispers': ['1d6'], 'Divine Smite': ['1d8'],
+    'Fireball': ['1d6'], 'Flame Blade': ['1d6'], 'Flame Strike': ['1d6'], 'Guiding Bolt': ['1d6'],
+    'Healing Word': ['2d4'], 'Hellish Rebuke': ['1d10'], 'Ice Knife': ['1d6'],
+    'Ice Storm': ['1d10'], 'Inflict Wounds': ['1d10'], 'Lightning Bolt': ['1d6'],
+    'Mass Cure Wounds': ['1d8'], 'Mass Healing Word': ['1d4'], 'Prayer of Healing': ['1d8'],
+    'Ray of Sickness': ['1d8'], 'Searing Smite': ['1d6'], 'Shatter': ['1d8'],
+    'Shining Smite': ['1d6'], 'Thunderwave': ['1d8'], 'Vampiric Touch': ['1d6'],
+    'Vitriolic Sphere': ['2d4'],
+  },
+};
+
 const problems = [];
 const fail = (where, message) => problems.push(`${where}: ${message}`);
 
@@ -288,6 +325,32 @@ function checkSpells(edition, spells) {
     // `dice` is usually NdM+mod, but a few spells (Guardian of Faith) deal flat damage.
     if (spell.dice !== undefined && !/^(\d+d\d+|\d+)/.test(String(spell.dice))) fail(where, `unreadable dice ${JSON.stringify(spell.dice)}`);
   });
+
+  // The upcast steps, checked both ways: every sentence in the data is one this
+  // file knows, and every step on the list is still printed in the data.
+  const upcast = /(?:damage|healing)[^.]{0,90}?\b(?:increases?|increase)\s+by\s+(\d+d\d+)[^.]*?for (each|every)\s+(?:(\w+)\s+)?(?:spell\s+)?slot levels?\s+above\s+(\d+)/i;
+  let upcasts = 0;
+  for (const spell of spells) {
+    const match = spell.desc.match(upcast);
+    if (!match) continue;
+    upcasts += 1;
+    const where = `${edition} spells ${spell.name}`;
+    const expected = UPCAST_STEPS[edition][spell.name];
+    if (!expected) {
+      fail(where, `carries an upcast step (${match[1]}) that is not on the checked list`);
+      continue;
+    }
+    const interval = match[2].toLowerCase() === 'each' ? 1 : ({ one: 1, two: 2, three: 3 }[String(match[3] || '').toLowerCase()] || 1);
+    if (match[1] !== expected[0]) fail(where, `upcast step ${match[1]}, expected ${expected[0]}`);
+    if (interval !== (expected[1] || 1)) fail(where, `upcast step covers ${interval} slot levels, expected ${expected[1] || 1}`);
+    if (Number(match[4]) !== spell.level) fail(where, `upcast step starts above level ${match[4]}, but the spell is level ${spell.level}`);
+  }
+  for (const name of Object.keys(UPCAST_STEPS[edition])) {
+    const spell = spells.find((entry) => entry.name === name);
+    if (!spell) fail(`${edition} spells`, `upcast list names ${name}, which is not in the data`);
+    else if (!upcast.test(spell.desc)) fail(`${edition} spells ${name}`, 'is missing its printed upcast step');
+  }
+  return upcasts;
 }
 
 function checkWeapons(edition, weapons) {
@@ -575,7 +638,7 @@ function checkEdition(edition) {
       return;
     }
   }
-  checkSpells(edition, data.spells);
+  const upcasts = checkSpells(edition, data.spells);
   checkWeapons(edition, data.weapons);
   checkArmor(edition, data.armor);
   checkGear(edition, data.gear);
@@ -583,7 +646,7 @@ function checkEdition(edition) {
   checkFeats(edition, data.feats);
 
   console.log(
-    `srd-${edition}.js  ${data.spells.length} spells · ${data.weapons.length} weapons · `
+    `srd-${edition}.js  ${data.spells.length} spells (${upcasts} upcast steps) · ${data.weapons.length} weapons · `
     + `${data.armor.length} armor · ${data.gear.length} gear · ${data.features.length} features · ${data.feats.length} feats`,
   );
 }

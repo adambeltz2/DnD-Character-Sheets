@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.59.0';
+const APP_VERSION = '1.60.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3542,14 +3542,36 @@ function spellRollFormula(spell, level) {
 }
 
 /**
- * The printed "increases by XdY for each slot level above N" step, if the text
- * carries one. A spell that adds darts or beams instead returns nothing, so its
- * damage is never scaled by a number the sheet made up.
+ * The printed sentence that raises a spell's damage or healing from a higher
+ * slot. The SRD words it "the damage increases by 1d6 for each slot level above
+ * 3rd", and a few spells name the part that grows ("the damage of an explosive
+ * runes glyph", "both types of damage", "the damage the wall deals when it
+ * appears") or count two slot levels per step ("for every two slot levels above
+ * 2nd"). The words between "damage" and "increases" are read, never assumed, so
+ * a spell that adds darts or beams instead still has no step.
+ */
+function upcastMatch(spell) {
+  return String((spell && spell.desc) || '').match(
+    /(?:damage|healing)[^.]{0,90}?\b(?:increases?|increase)\s+by\s+(\d+d\d+)[^.]*?\bfor (each|every)\s+(?:(\w+)\s+)?(?:spell\s+)?slot levels?\s+above\s+(\d+)/i);
+}
+
+/**
+ * The printed step, if the text carries one. A spell with no step returns
+ * nothing, so its damage is never scaled by a number the sheet made up.
  */
 function upcastStep(spell) {
-  const match = String((spell && spell.desc) || '').match(
-    /(?:damage|healing) increases by (\d+d\d+) for each (?:spell )?slot level above (\d+)/i);
+  const match = upcastMatch(spell);
   return match ? match[1] : '';
+}
+
+/**
+ * How many slot levels one printed step is worth: one for "for each slot level",
+ * two for flame blade and spiritual weapon's "for every two slot levels".
+ */
+function upcastInterval(spell) {
+  const match = upcastMatch(spell);
+  if (!match || match[2].toLowerCase() === 'each') return 1;
+  return { one: 1, two: 2, three: 3 }[String(match[3] || '').toLowerCase()] || 1;
 }
 
 /**
@@ -3562,11 +3584,12 @@ function upcastFormula(spell, slotLevel) {
   if (!base) return base;
   const step = upcastStep(spell);
   const extra = clamp(Math.round(num(slotLevel)) - Math.round(num(spell && spell.level)), 0, 9);
-  if (!step || !extra) return base;
+  const steps = Math.floor(extra / upcastInterval(spell));
+  if (!step || !steps) return base;
   const baseMatch = base.match(/^(\d*)d(\d+)/i);
   const stepMatch = step.match(/^(\d+)d(\d+)$/i);
   if (!baseMatch || !stepMatch || baseMatch[2] !== stepMatch[2]) return base;
-  const count = (baseMatch[1] === '' ? 1 : Number(baseMatch[1])) + Number(stepMatch[1]) * extra;
+  const count = (baseMatch[1] === '' ? 1 : Number(baseMatch[1])) + Number(stepMatch[1]) * steps;
   return `${count}d${baseMatch[2]}${base.slice(baseMatch[0].length)}`;
 }
 
