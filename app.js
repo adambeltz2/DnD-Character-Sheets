@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.54.0';
+const APP_VERSION = '1.55.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1094,6 +1094,7 @@ function adoptSavedCharacter() {
     return false;
   }
   state = normalize(mergeDefaults(defaultState(), saved));
+  clearUndo();
   hasCharacter = true;
   // The other tab has been writing here, so take its sheet and restore points.
   restorePoints = readRestorePoints();
@@ -1146,6 +1147,12 @@ const UNDO_LIMIT = 30;
 const UNDO_SKIP = new Set(['undo', 'history', 'print', 'export', 'export-csv', 'export-journal', 'import',
   'share-link', 'new-character', 'audit', 'open-srd', 'level-up', 'build-abilities', 'dismiss-roll']);
 let undoStack = [];
+/* A replaced sheet starts with an empty stack: undoing past a new character,
+   an import, a restore or a shared link must never put a different character
+   back on the sheet. Text fields keep the browser's own undo either way. */
+function clearUndo() {
+  undoStack = [];
+}
 /* Whether this page has a worker in control. It starts as whether one was
    already there at load, and turns true at the first handover, because a page
    that loaded before any worker existed is controlled from then on. */
@@ -1529,6 +1536,7 @@ function restoreHistory(id) {
   clearTimeout(saveTimer);
   saveTimer = null;
   state = normalize(mergeDefaults(defaultState(), clone(entry.sheet)));
+  clearUndo();
   if (!state.journal.length) state.journal = keepJournal;
   pendingFocus = null;
   lastEditAt = Date.now();
@@ -1556,11 +1564,9 @@ function undoLast() {
     toast('Undid one action', String(entry.label).replace(/-/g, ' '));
     return;
   }
-  if (!restorePoints.length) {
-    toast('Nothing to undo yet', 'Actions can be undone from the moment they happen; History keeps the rest.');
-    return;
-  }
-  restoreHistory(restorePoints[0].id);
+  // History is a separate, deliberate restore: an undo never reaches into it,
+  // where a checkpoint could hold a character that is no longer on the sheet.
+  toast('Nothing to undo yet', 'Undo covers this sheet’s last 30 actions; History keeps earlier checkpoints.');
 }
 
 historyOverlay.addEventListener('click', (event) => {
@@ -3639,7 +3645,13 @@ function journalSession(entries) {
 function journalRecap(entries) {
   const list = Array.isArray(entries) ? entries : [];
   if (!list.length) return null;
-  const count = (kind) => list.filter((entry) => entry.kind === kind).length;
+  const count = (kind, keep = () => true) => list.filter((entry) => entry.kind === kind && keep(entry)).length;
+  // A slot handed back, or an item put away, is not a spend; concentration
+  // ending is logged as a cast and counted there.
+  const spent = (entry) => /\bspent$/i.test(String(entry.text || ''));
+  const used = (entry) => /^Used one\b/i.test(String(entry.text || ''));
+  // Inspiration is a boon, not a condition, so it is not counted with them.
+  const condition = (entry) => !/^(Heroic )?Inspiration (gained|spent)$/i.test(String(entry.text || ''));
   return {
     since: num(list[0].at),
     rolls: count('roll'),
@@ -3647,6 +3659,9 @@ function journalRecap(entries) {
     levels: count('level'),
     casts: count('cast'),
     hp: count('hp'),
+    slots: count('slot', spent),
+    conditions: count('condition', condition),
+    items: count('item', used),
   };
 }
 
@@ -3658,6 +3673,9 @@ function journalRecapText(recap) {
   if (recap.rolls) parts.push(plural(recap.rolls, 'roll'));
   if (recap.rests) parts.push(plural(recap.rests, 'rest'));
   if (recap.casts) parts.push(plural(recap.casts, 'cast'));
+  if (recap.slots) parts.push(`${recap.slots} slot${recap.slots === 1 ? '' : 's'} spent`);
+  if (recap.conditions) parts.push(plural(recap.conditions, 'condition change'));
+  if (recap.items) parts.push(`${recap.items} item${recap.items === 1 ? '' : 's'} used`);
   if (recap.levels) parts.push(plural(recap.levels, 'level'));
   if (recap.hp) parts.push(plural(recap.hp, 'HP change'));
   return parts.join(' · ');
@@ -4523,7 +4541,13 @@ function dateStamp() {
   ].join('-');
 }
 
-/* A share link carries the whole sheet, deflated, in the URL hash. */
+/* A share link carries the whole sheet, deflated, in the URL hash. A link is a
+   URL, not a file transfer, so both sides are bounded: one over the character
+   cap is refused before its base64 is decoded, and the JSON it inflates to is
+   read with a ceiling instead of into memory until it runs out. */
+const SHARE_LINK_MAX = 128 * 1024;
+const SHARE_BYTES_MAX = 512 * 1024;
+
 function toBase64Url(bytes) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -4540,13 +4564,43 @@ async function encodeSheetLink(sheet) {
   const raw = new TextEncoder().encode(JSON.stringify(sheet));
   const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
   const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  return `#sheet=${toBase64Url(bytes)}`;
+  const payload = toBase64Url(bytes);
+  // Never hand out a link this page would refuse to open.
+  if (payload.length > SHARE_LINK_MAX) throw new Error('too large');
+  return `#sheet=${payload}`;
+}
+
+/** The bytes behind a share link, refused before anything is decompressed. */
+function shareLinkBytes(payload) {
+  const text = String(payload || '');
+  if (!text) throw new Error('empty');
+  if (text.length > SHARE_LINK_MAX) throw new Error('too large');
+  return fromBase64Url(text);
 }
 
 async function decodeSheetLink(payload) {
-  const bytes = fromBase64Url(payload);
+  const bytes = shareLinkBytes(payload);
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return JSON.parse(await new Response(stream).text());
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > SHARE_BYTES_MAX) {
+      await reader.cancel().catch(() => {});
+      throw new Error('too large');
+    }
+    chunks.push(value);
+  }
+  const raw = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    raw.set(chunk, at);
+    at += chunk.length;
+  }
+  return JSON.parse(new TextDecoder().decode(raw));
 }
 
 async function shareSheetLink() {
@@ -4558,7 +4612,10 @@ async function shareSheetLink() {
   try {
     link = `${location.origin}${location.pathname}${await encodeSheetLink(state)}`;
   } catch (error) {
-    toast('Could not make a link', 'This browser cannot compress the sheet; use Export JSON instead.');
+    const tooBig = error && error.message === 'too large';
+    toast(tooBig ? 'Sheet too big to share' : 'Could not make a link',
+      tooBig ? 'A link this long would not open reliably; use Export JSON instead.'
+        : 'This browser cannot compress the sheet; use Export JSON instead.');
     return;
   }
   try {
@@ -4577,6 +4634,10 @@ async function adoptSheetLink() {
   try {
     sheet = await decodeSheetLink(match[1]);
   } catch (error) {
+    if (error && error.message === 'too large') {
+      toast('Share link too large', 'That link is longer than a sheet link can be; ask for the JSON file instead.');
+      return;
+    }
     toast('Share link could not be read', 'The link may be cut short; ask for it again or use Export JSON.');
     return;
   }
@@ -4592,6 +4653,7 @@ async function adoptSheetLink() {
   if (hasCharacter) pushRestorePoint('Before opening a shared sheet', state);
   lastEditAt = Date.now();
   state = normalize(mergeDefaults(defaultState(), sheet));
+  clearUndo();
   hasCharacter = true;
   startPrompt = false;
   claimSheet();
@@ -5090,6 +5152,7 @@ function importCsv(text, filename) {
   if (hasCharacter) pushRestorePoint('Before CSV import', state);
   lastEditAt = Date.now();
   state = next;
+  clearUndo();
   hasCharacter = true;
   startPrompt = false;
   commit();
@@ -7741,6 +7804,7 @@ function startFromScratch(sheet, reason) {
   }
   lastEditAt = Date.now();
   state = sheet;
+  clearUndo();
   rolls = [];
   hasCharacter = true;
   startPrompt = false;
@@ -10336,6 +10400,7 @@ window.addEventListener('storage', (event) => {
   // still editing it: a name typed after the first save shows up here too.
   if (startPrompt && otherTabSheet) {
     state = loadState();
+    clearUndo();
     restorePoints = readRestorePoints();
     claimSheet();
     render();
@@ -10390,6 +10455,7 @@ document.addEventListener('change', (event) => {
     if (hasCharacter) pushRestorePoint('Before import', state);
     lastEditAt = Date.now();
     state = normalize(mergeDefaults(defaultState(), imported));
+    clearUndo();
     hasCharacter = true;
     startPrompt = false;
     let mergedHomebrew = null;

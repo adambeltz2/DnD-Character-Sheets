@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.55.0 | Undo cannot reach across a replaced sheet, share links are bounded before they are decompressed, and the session recap counts slot spends, condition changes and item uses |
 | 1.54.0 | One-action **Undo** and Ctrl/Cmd+Z, **Share** links that carry the sheet, restore points that leave the journal alone |
 | 1.53.0 | Print pack: spells and features on a page of their own, in two columns, with the SRD credit once |
 | 1.52.0 | Journal sessions and a recap line, the events it was missing, Markdown export, and the whole journal on paper |
@@ -71,5 +72,4 @@ product's unofficial format to track.
 - Per-spell `cast` for rituals without spending a slot.
 
 - A pack-sharing link for homebrew libraries.
-- A search or kind filter on the journal once a campaign's list is long.
 - Balance the printed spell and feature page across pages instead of flowing one column at a time.

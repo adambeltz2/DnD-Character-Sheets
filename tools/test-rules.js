@@ -86,7 +86,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
   'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS',
-  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS'];
+  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS', 'SHARE_LINK_MAX', 'SHARE_BYTES_MAX'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -123,6 +123,7 @@ const functions = [
   'pushRestorePoint', 'checkpointBeforeWrite', 'snapshotSheetRaw',
   'handoverOutcome', 'journalAdd', 'journalWhen', 'journalSession', 'journalRecap', 'journalRecapText',
   'journalDate', 'journalMarkdown', 'restoreSnapshot', 'toBase64Url', 'fromBase64Url',
+  'shareLinkBytes', 'clearUndo', 'undoLast',
 ];
 
 const code = [
@@ -138,6 +139,7 @@ const code = [
   'let lastCheckpointAt = 0;',
   'let saveFailed = false;',
   'let saveBlocked = false;',
+  'let undoStack = [];',
   // A minimal stand-in for the browser's store, so adoption can be tested.
   'global.localStorage = {',
   '  data: {},',
@@ -188,12 +190,15 @@ const code = [
   '  mergeRestorePoints, writeRestorePoints, persistRestorePoints, pushRestorePoint, checkpointBeforeWrite, snapshotSheetRaw,',
   '  handoverOutcome, JOURNAL_LIMIT, JOURNAL_SHOWN, JOURNAL_KINDS, journalAdd, journalWhen,',
   '  journalSession, journalRecap, journalRecapText, journalDate, journalMarkdown, restoreSnapshot, toBase64Url, fromBase64Url,',
+  '  SHARE_LINK_MAX, SHARE_BYTES_MAX, shareLinkBytes, clearUndo, undoLast,',
   '  getState: () => state,',
   '  getRestorePoints: () => restorePoints,',
   '  setRestorePoints: (list) => { restorePoints = list; },',
   '  getSeenSheetRaw: () => seenSheetRaw,',
   '  setSeenSheetRaw: (raw) => { seenSheetRaw = raw; },',
   '  setHasCharacter: (next) => { hasCharacter = next; },',
+  '  setUndoStack: (list) => { undoStack = list; },',
+  '  getUndoDepth: () => undoStack.length,',
   '  getHasCharacter: () => hasCharacter,',
   '  setState: (next) => { state = next; },',
   '};',
@@ -2741,12 +2746,31 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
     { at: 4000, kind: 'session', text: 'New session' },
     { at: 5000, kind: 'roll', text: 'c' },
     { at: 6000, kind: 'cast', text: 'd' },
+    { at: 7000, kind: 'slot', text: 'Level 1 slot spent' },
+    { at: 7100, kind: 'slot', text: 'Pact slot spent' },
+    { at: 7200, kind: 'slot', text: 'Level 1 slot handed back' },
+    { at: 7300, kind: 'condition', text: 'Condition: prone' },
+    { at: 7400, kind: 'condition', text: 'Exhaustion 1' },
+    { at: 7500, kind: 'condition', text: 'Condition ended: prone' },
+    { at: 7600, kind: 'condition', text: 'Inspiration gained' },
+    { at: 7650, kind: 'condition', text: 'Heroic Inspiration spent' },
+    { at: 7700, kind: 'item', text: 'Used one Arrow' },
+    { at: 7800, kind: 'item', text: 'Handed back one Arrow' },
   ];
-  eq('a session starts after its last marker', api.journalSession(session).map((entry) => entry.kind).join(','), 'roll,cast');
+  eq('a session starts after its last marker', api.journalSession(session).map((entry) => entry.kind).join(','),
+    'roll,cast,slot,slot,slot,condition,condition,condition,condition,condition,item,item');
   eq('a journal with no marker is one session', api.journalSession(session.slice(1, 3)).length, 2);
   const recap = api.journalRecap(api.journalSession(session));
-  eq('the recap counts what happened', [recap.rolls, recap.casts, recap.rests, recap.hp, recap.levels].join(','), '1,1,0,0,0');
-  eq('the recap line leaves the empty counts out', api.journalRecapText(recap), '1 roll · 1 cast');
+  eq('the recap counts what happened',
+    [recap.rolls, recap.casts, recap.rests, recap.hp, recap.levels].join(','), '1,1,0,0,0');
+  eq('the recap counts spent slots, condition changes and used items',
+    [recap.slots, recap.conditions, recap.items].join(','), '2,3,1');
+  eq('a slot handed back or an item put away is not a spend', recap.items, 1);
+  eq('the recap line leaves the empty counts out', api.journalRecapText(recap),
+    '1 roll · 1 cast · 2 slots spent · 3 condition changes · 1 item used');
+  eq('one of each reads as one on the line',
+    api.journalRecapText({ slots: 1, conditions: 1, items: 1 }), '1 slot spent · 1 condition change · 1 item used');
+  eq('a recap with no spends keeps its old line', api.journalRecapText({ rolls: 2 }), '2 rolls');
   eq('an empty session has no recap', api.journalRecap([]), null);
   eq('a stamp carries the day', api.journalDate(new Date(2026, 11, 7, 9, 5).getTime()), '2026-12-07 09:05');
   const markdown = api.journalMarkdown([{ at: new Date(2026, 11, 7, 9, 5).getTime(), text: 'Long rest' }], 'Card Probe');
@@ -2768,6 +2792,30 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
   ok('a share payload is URL-safe', /^[A-Za-z0-9_-]+$/.test(encoded), encoded);
   eq('a share payload round-trips', Array.from(api.fromBase64Url(encoded)).join(','), Array.from(payloadBytes).join(','));
   eq('an empty payload round-trips', api.fromBase64Url(api.toBase64Url(new Uint8Array(0))).length, 0);
+  eq('a link under the cap is decoded', api.shareLinkBytes(encoded).length, payloadBytes.length);
+  let refusal = '';
+  try {
+    api.shareLinkBytes('A'.repeat(api.SHARE_LINK_MAX + 1));
+  } catch (error) {
+    refusal = error.message;
+  }
+  eq('a share link over the cap is refused before it is decoded', refusal, 'too large');
+  let blankRefusal = '';
+  try {
+    api.shareLinkBytes('');
+  } catch (error) {
+    blankRefusal = error.message;
+  }
+  eq('an empty share payload is refused', blankRefusal, 'empty');
+
+  // Undo must not reach across a replaced sheet: a new character, an import,
+  // a restore or a shared link leaves nothing on the stack to bring back.
+  api.setUndoStack([{ label: 'rename', sheet: { a: 1 } }, { label: 'rest', sheet: { b: 2 } }]);
+  eq('actions are remembered for undo', api.getUndoDepth(), 2);
+  api.clearUndo();
+  eq('replacing the sheet clears the undo stack', api.getUndoDepth(), 0);
+  ok('undo never reaches into History',
+    !/restoreHistory\(/.test(api.undoLast.toString()), api.undoLast.toString());
 }
 
 if (failures.length) {
