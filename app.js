@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.56.0';
+const APP_VERSION = '1.57.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1657,6 +1657,21 @@ function spellForRow(entry) {
   if (!data || !Array.isArray(data.spells) || !entry || !entry.srd) return null;
   const name = String(entry.srd).trim().toLowerCase();
   return data.spells.find((spell) => String(spell.name || '').trim().toLowerCase() === name) || null;
+}
+
+/*
+ * The spell rows' attack and damage buttons are built from the formula in the
+ * bundled data, which is fetched on demand. A sheet holding SRD spells asks for
+ * its edition's file once, then re-renders so the buttons can appear.
+ */
+const spellDataLoads = new Set();
+function ensureSpellData() {
+  const edition = rulesetKey();
+  if (srdData() || spellDataLoads.has(edition)) return;
+  const spells = state.spellcasting && Array.isArray(state.spellcasting.spells) ? state.spellcasting.spells : [];
+  if (!spells.some((entry) => entry && entry.srd)) return;
+  spellDataLoads.add(edition);
+  loadSrdData(edition).then(() => render()).catch(() => {});
 }
 
 /** The bundled data files are only fetched the first time the library opens. */
@@ -3477,6 +3492,25 @@ function spellStatLine(spell) {
 }
 
 /**
+ * The damage formula the SRD prints for a spell, when it has one the sheet can
+ * roll. A spell with no `dice` (a utility spell, or one whose formula is only
+ * in its text) returns nothing, so its row keeps just `cast`.
+ */
+function spellDamageFormula(spell) {
+  const dice = String((spell && spell.dice) || '').trim();
+  return /^\d*d\d+(?:\s*[+-]\s*\d+)?$/i.test(dice) ? dice.replace(/\s+/g, '') : '';
+}
+
+/**
+ * Whether the printed text makes the spell an attack roll. The bundled data has
+ * no attack flag, so the SRD's own words — "make a ranged spell attack" — are
+ * the signal; a save spell such as fireball is not one.
+ */
+function spellIsAttack(spell) {
+  return /\bspell attack\b/i.test(String((spell && spell.desc) || ''));
+}
+
+/**
  * The printed tags casting needs: whether the spell must be concentrated on and
  * how long it runs. An SRD row carries them in the bundled data; a homebrew row
  * carries the same fields in the library. A hand-typed name has neither.
@@ -3484,11 +3518,17 @@ function spellStatLine(spell) {
 function spellCastMeta(entry) {
   const srd = spellForRow(entry);
   const source = srd || homebrewIdentityEntry('spell', entry && entry.name);
-  if (!isObject(source)) return { concentration: false, duration: '' };
+  if (!isObject(source)) return { concentration: false, duration: '', ritual: false };
   return {
     concentration: Boolean(source.concentration),
     duration: String(source.duration || '').trim(),
+    ritual: Boolean(source.ritual),
   };
+}
+
+/** A ritual is cast without a slot, however many slots are left. */
+function castAsRitual(level, meta) {
+  return Math.round(num(level)) > 0 && Boolean(meta && meta.ritual);
 }
 
 /**
@@ -3549,13 +3589,17 @@ async function castSpell(id) {
     if (!state.spellcasting.spells.includes(entry)) return;
   }
   const meta = spellCastMeta(entry);
-  const slot = level ? castSlotFor(state, level, pactSlotLevel(state.meta.level)) : null;
-  if (level && !slot) {
+  // A ritual spends no slot, so it is never refused for want of one.
+  const asRitual = castAsRitual(level, meta);
+  const slot = level && !asRitual ? castSlotFor(state, level, pactSlotLevel(state.meta.level)) : null;
+  if (level && !asRitual && !slot) {
     toast('No spell slot left', `${name} needs a level ${level} slot.`);
     return;
   }
   const notes = [];
-  if (!slot) {
+  if (asRitual) {
+    notes.push('cast as a ritual — no slot spent');
+  } else if (!slot) {
     notes.push('cantrip — no slot spent');
   } else {
     if (slot.kind === 'pact') state.spellcasting.pact.used = num(state.spellcasting.pact.used) + 1;
@@ -4081,6 +4125,40 @@ function rollDamage(id, opts = {}) {
     magic ? `includes ${fmt(magic)} magic` : ''].filter(Boolean).join(' · ');
   addRoll(`${attack.name || 'Attack'} damage${critical ? ' (critical)' : ''}`,
     withFlatBonus(formula, magic), detail);
+}
+
+/** The spell row a button belongs to. */
+function spellRow(id) {
+  return state.spellcasting.spells.find((entry) => entry.id === id) || null;
+}
+
+/*
+ * A spell attack is a d20 test with the sheet's own spell attack bonus. Its id
+ * is prefixed so the pinned card can tell it apart from a weapon row.
+ */
+function rollSpellAttack(id) {
+  const entry = spellRow(id);
+  if (!entry) return;
+  rollCheck(`${entry.name || 'Spell'} attack`, spellStats().attack, null,
+    { kind: 'attack', mode: 'normal', attackId: `spell-${id}` });
+}
+
+/*
+ * The printed formula, doubled when this spell's own attack just rolled a
+ * natural 20 — the rule a weapon row's damage already follows. A spell with no
+ * formula says so instead of rolling nothing.
+ */
+function rollSpellDamage(id, opts = {}) {
+  const entry = spellRow(id);
+  if (!entry) return;
+  const formula = spellDamageFormula(spellForRow(entry));
+  if (!formula) {
+    toast('No dice formula for this spell', entry.name);
+    return;
+  }
+  const critical = Boolean(opts.critical) || attackCardIsCritical(`spell-${id}`);
+  addRoll(`${entry.name || 'Spell'} damage${critical ? ' (critical)' : ''}`,
+    critical ? critFormula(formula) : formula, critical ? 'critical: dice doubled' : '');
 }
 
 /* ------------------------------------------------------------------ */
@@ -9372,6 +9450,9 @@ function renderSpellFilters(shown, total) {
 }
 
 function renderSpells() {
+  // The row's attack and damage buttons come from the printed formula, which is
+  // only in the bundled data; ask for it once, then draw the buttons.
+  ensureSpellData();
   const spell = spellStats();
   const casting = state.spellcasting;
   const pactSource = isObject(casting.pact) ? casting.pact : { total: 0, used: 0 };
@@ -9465,8 +9546,14 @@ function renderSpells() {
               `).join('')}
             </select>
             <div class="row-actions">
+              ${known && spellIsAttack(known) ? `<button type="button" class="mini-btn" data-action="spell-attack" data-id="${entry.id}"
+                title="Roll a spell attack with this sheet's spell attack bonus"
+                aria-label="Roll a spell attack for ${esc(entry.name || 'spell')}">atk</button>` : ''}
+              ${known && spellDamageFormula(known) ? `<button type="button" class="mini-btn" data-action="spell-damage" data-id="${entry.id}"
+                title="Roll the printed damage (${esc(spellDamageFormula(known))})"
+                aria-label="Roll damage for ${esc(entry.name || 'spell')}">dmg</button>` : ''}
               <button type="button" class="mini-btn" data-action="cast-spell" data-id="${entry.id}"
-                title="Spend a slot, hold concentration and start the duration"
+                title="${known && castAsRitual(entry.level, known) ? 'Cast as a ritual: no slot spent, concentration held and the duration started' : 'Spend a slot, hold concentration and start the duration'}"
                 aria-label="Cast ${esc(entry.name || 'spell')}">cast</button>
               <button type="button" class="icon-btn" data-action="remove-row" data-list="spells" data-id="${entry.id}" aria-label="Remove spell">×</button>
             </div>
@@ -10232,6 +10319,12 @@ app.addEventListener('click', (event) => {
       break;
     case 'cast-spell':
       castSpell(id);
+      break;
+    case 'spell-attack':
+      rollSpellAttack(id);
+      break;
+    case 'spell-damage':
+      rollSpellDamage(id);
       break;
     case 'roll-death-save':
       rollDeathSave();

@@ -109,7 +109,7 @@ const functions = [
   'attunedCount', 'attunementOver', 'attackCount',
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
-  'weaponPropertyLine', 'spellStatLine', 'changeQty',
+  'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
@@ -180,7 +180,7 @@ const code = [
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
-  '  weaponPropertyLine, spellStatLine, changeQty,',
+  '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
@@ -1730,6 +1730,26 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a spell with only material text has no component initials',
     api.spellStatLine({ school: 'Abjuration', comp: '(a bit of fleece)' }), 'Abjuration');
   eq('a missing spell has no line', api.spellStatLine(null), '');
+
+  // A spell row can roll the formula the SRD prints, and a spell attack only
+  // where the text says the spell makes one.
+  eq('a printed formula is read from the data', api.spellDamageFormula({ dice: '8d6' }), '8d6');
+  eq('a formula with a modifier is kept whole', api.spellDamageFormula({ dice: '1d10 + 2' }), '1d10+2');
+  eq('a bare d20 formula is accepted', api.spellDamageFormula({ dice: 'd20' }), 'd20');
+  eq('a spell with no formula has nothing to roll', api.spellDamageFormula({ dice: '' }), '');
+  eq('text posing as a formula is not rolled', api.spellDamageFormula({ dice: 'see the spell text' }), '');
+  eq('a missing spell has no formula', api.spellDamageFormula(null), '');
+  eq('a ranged spell attack is an attack roll',
+    api.spellIsAttack({ desc: 'Make a ranged spell attack against the target.' }), true);
+  eq('a melee spell attack is an attack roll',
+    api.spellIsAttack({ desc: 'Make a melee spell attack against a creature you can reach.' }), true);
+  eq('a saving-throw spell is not an attack roll',
+    api.spellIsAttack({ desc: 'Each creature must make a Dexterity saving throw.' }), false);
+  eq('a spell with no text is not an attack roll', api.spellIsAttack(null), false);
+  eq('a levelled ritual spends no slot', api.castAsRitual(3, { ritual: true }), true);
+  eq('a cantrip is not a ritual to skip a slot for', api.castAsRitual(0, { ritual: true }), false);
+  eq('an ordinary spell still spends a slot', api.castAsRitual(2, { ritual: false }), false);
+  eq('a hand-typed spell has nothing to cast as a ritual', api.castAsRitual(2, null), false);
 
   eq('spending one takes one off', api.changeQty(20, -1), 19);
   eq('a quantity never goes below zero', api.changeQty(0, -1), 0);

@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.57.0 | A spell row rolls its own attack and printed damage, and a ritual casts without spending a slot |
 | 1.56.0 | Journal search and kind filter that narrow the card and the printed journal, while the recap keeps counting the whole session |
 | 1.55.0 | Undo cannot reach across a replaced sheet, share links are bounded before they are decompressed, and the session recap counts slot spends, condition changes and item uses |
 | 1.54.0 | One-action **Undo** and Ctrl/Cmd+Z, **Share** links that carry the sheet, restore points that leave the journal alone |
@@ -35,34 +36,23 @@ changing the code.
 
 ## Next
 
-### 1. Roll a spell's own attack and damage from its row (S)
-
-**Why.** The SRD data already carries a `dice` formula and a spell-attack flag,
-so the sheet can roll a fire bolt's d20 or a fireball's 8d6 without retyping
-the formula on an attack row. Today every spell needs a hand-made row to roll.
-
-**Done when.** A spell row from the SRD that has a damage formula carries
-`atk` and `dmg` buttons beside `cast`; `atk` rolls the sheet's spell attack
-bonus through the pinned card and the Dice log, `dmg` rolls the formula, and
-both print nothing on paper. A hand-written spell keeps just `cast`.
-
-### 2. Cast a ritual without spending a slot (S)
-
-**Why.** `cast` spends a slot and starts the duration, but a ritual is cast
-without a slot — and the SRD marks its rituals. Casting one today costs a slot
-the character never spent.
-
-**Done when.** A ritual spell's `cast` button says so (its tooltip names the
-ritual) and the cast spends no slot and logs `cast as a ritual`; a ritual whose
-class has no slots left can still be cast.
-
-### 3. Balance the printed spell and feature page (M)
+### 1. Balance the printed spell and feature page (M)
 
 **Why.** The print pack flows one column at a time, so a long spell list leaves
 the second column short and pushes the feature list to another page.
 
 **Done when.** The two blocks balance across the page instead of filling one
 column first, with no row split across a page break.
+
+### 2. Cantrip damage at the character's level (S)
+
+**Why.** `dmg` on a cantrip rolls the SRD's level-1 formula: a 5th-level fire
+bolt says `1d10` although the printed text makes it `2d10` at 5th. The sheet
+knows the character's level, so it can roll the die the table would.
+
+**Done when.** A cantrip's `dmg` roll scales the formula at 5th, 11th and
+17th level, the tooltip and the log name the scaled formula, and a cantrip with
+no scaling text stays as printed.
 
 ## Needs a decision
 
@@ -73,6 +63,21 @@ laptop, currently means exporting and importing, and importing replaces the
 sheet. Doing this changes storage, restore points and the cross-tab rules that
 were just hardened. Decide the product shape (one sheet with slots, or a list)
 before writing code; do not start from the storage layer.
+
+### The journal and the Dice card's d20 tests (S)
+
+**Why.** The journal card promises that a roll writes a line, and the recap
+counts rolls, but only damage and formula rolls (`addRoll`) are written. A
+skill, save, attack or initiative roll lands in the Dice card's scratch log and
+nowhere else, so a recap of a fight counts the damage and none of the attacks.
+Found while adding the spell-row attack roll in 1.57.0.
+
+**Done when.** Either every d20 test is journalled (with a kind the filter can
+hide) or the card and the README say plainly that the journal keeps damage and
+formula rolls only.
+
+Decide which first: journaling all eighteen skills plus every save and attack
+could bury a session in roll lines, which is why this was left out.
 
 ### Import an existing character (L)
 
@@ -86,8 +91,4 @@ product's unofficial format to track.
 ## Later / parked
 
 - Encumbrance beyond the carried-weight line and capacity.
-- Rolling a spell's own attack or damage from its row (needs a per-spell
-  formula, which the SRD data carries as `dice`).
-- Per-spell `cast` for rituals without spending a slot.
-
 - A pack-sharing link for homebrew libraries.
