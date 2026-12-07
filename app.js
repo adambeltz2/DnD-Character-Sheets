@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.57.0';
+const APP_VERSION = '1.58.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3511,6 +3511,34 @@ function spellIsAttack(spell) {
 }
 
 /**
+ * A cantrip's damage at the character's level. The SRD prints the steps beside
+ * the spell — "5th level (2d10)" in 5.1, "levels 5 (2d10)" in 5.2.1 — so the
+ * highest step the character has reached is the die the table rolls. A cantrip
+ * with no steps (eldritch blast adds beams instead) keeps its printed formula.
+ */
+function cantripDamage(spell, level) {
+  const base = spellDamageFormula(spell);
+  if (!base || num(spell && spell.level) !== 0) return base;
+  const reach = clamp(Math.round(num(level, 1)), 1, 20);
+  let best = '';
+  let bestAt = 0;
+  const pattern = /(\d+)(?:st|nd|rd|th)?\s*(?:levels?\s*)?\((\d+d\d+)\)/gi;
+  let match;
+  while ((match = pattern.exec(String((spell && spell.desc) || '')))) {
+    const at = Number(match[1]);
+    if (![5, 11, 17].includes(at) || at > reach || at <= bestAt) continue;
+    bestAt = at;
+    best = match[2];
+  }
+  return best || base;
+}
+
+/** The formula a spell row's `dmg` rolls: a cantrip's damage scales with level. */
+function spellRollFormula(spell, level) {
+  return num(spell && spell.level) === 0 ? cantripDamage(spell, level) : spellDamageFormula(spell);
+}
+
+/**
  * The printed tags casting needs: whether the spell must be concentrated on and
  * how long it runs. An SRD row carries them in the bundled data; a homebrew row
  * carries the same fields in the library. A hand-typed name has neither.
@@ -4151,14 +4179,21 @@ function rollSpellAttack(id) {
 function rollSpellDamage(id, opts = {}) {
   const entry = spellRow(id);
   if (!entry) return;
-  const formula = spellDamageFormula(spellForRow(entry));
+  const known = spellForRow(entry);
+  const formula = spellRollFormula(known, state.meta.level);
   if (!formula) {
     toast('No dice formula for this spell', entry.name);
     return;
   }
   const critical = Boolean(opts.critical) || attackCardIsCritical(`spell-${id}`);
+  // A cantrip rolls the die the character's level grants, so say so rather
+  // than leaving the scaled number looking like the printed base one.
+  const scaled = num(entry.level) === 0 && formula !== spellDamageFormula(known);
+  const detail = [critical ? 'critical: dice doubled' : '',
+    scaled ? `cantrip at level ${clamp(Math.round(num(state.meta.level, 1)), 1, 20)}` : '']
+    .filter(Boolean).join(' · ');
   addRoll(`${entry.name || 'Spell'} damage${critical ? ' (critical)' : ''}`,
-    critical ? critFormula(formula) : formula, critical ? 'critical: dice doubled' : '');
+    critical ? critFormula(formula) : formula, detail);
 }
 
 /* ------------------------------------------------------------------ */
@@ -9549,8 +9584,8 @@ function renderSpells() {
               ${known && spellIsAttack(known) ? `<button type="button" class="mini-btn" data-action="spell-attack" data-id="${entry.id}"
                 title="Roll a spell attack with this sheet's spell attack bonus"
                 aria-label="Roll a spell attack for ${esc(entry.name || 'spell')}">atk</button>` : ''}
-              ${known && spellDamageFormula(known) ? `<button type="button" class="mini-btn" data-action="spell-damage" data-id="${entry.id}"
-                title="Roll the printed damage (${esc(spellDamageFormula(known))})"
+              ${known && spellRollFormula(known, state.meta.level) ? `<button type="button" class="mini-btn" data-action="spell-damage" data-id="${entry.id}"
+                title="Roll the printed damage (${esc(spellRollFormula(known, state.meta.level))})"
                 aria-label="Roll damage for ${esc(entry.name || 'spell')}">dmg</button>` : ''}
               <button type="button" class="mini-btn" data-action="cast-spell" data-id="${entry.id}"
                 title="${known && castAsRitual(entry.level, known) ? 'Cast as a ritual: no slot spent, concentration held and the duration started' : 'Spend a slot, hold concentration and start the duration'}"

@@ -109,7 +109,8 @@ const functions = [
   'attunedCount', 'attunementOver', 'attackCount',
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
-  'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'castAsRitual', 'changeQty',
+  'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'cantripDamage', 'spellRollFormula',
+  'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
@@ -180,7 +181,7 @@ const code = [
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
-  '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, castAsRitual, changeQty,',
+  '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
@@ -1739,6 +1740,31 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a spell with no formula has nothing to roll', api.spellDamageFormula({ dice: '' }), '');
   eq('text posing as a formula is not rolled', api.spellDamageFormula({ dice: 'see the spell text' }), '');
   eq('a missing spell has no formula', api.spellDamageFormula(null), '');
+
+  // A cantrip rolls the die its level grants; a levelled spell does not scale.
+  const fireBolt51 = {
+    name: 'Fire Bolt', level: 0, dice: '1d10',
+    desc: "This spell's damage increases by 1d10 when you reach 5th level (2d10), 11th level (3d10), and 17th level (4d10).",
+  };
+  const fireBolt52 = {
+    name: 'Fire Bolt', level: 0, dice: '1d10',
+    desc: 'The damage increases by 1d10 when you reach levels 5 (2d10), 11 (3d10), and 17 (4d10).',
+  };
+  const beams = {
+    name: 'Eldritch Blast', level: 0, dice: '1d10',
+    desc: 'The spell creates more than one beam when you reach higher levels: two beams at 5th level, three beams at 11th level, and four beams at 17th level.',
+  };
+  for (const [at, formula] of [[1, '1d10'], [4, '1d10'], [5, '2d10'], [10, '2d10'], [11, '3d10'], [16, '3d10'], [17, '4d10'], [20, '4d10']]) {
+    eq(`a 5.1 cantrip at level ${at} rolls ${formula}`, api.cantripDamage(fireBolt51, at), formula);
+    eq(`a 5.2.1 cantrip at level ${at} rolls ${formula}`, api.cantripDamage(fireBolt52, at), formula);
+  }
+  eq('a cantrip that adds beams keeps its printed die', api.cantripDamage(beams, 17), '1d10');
+  eq('a levelled spell is not scaled by a cantrip step',
+    api.cantripDamage({ level: 3, dice: '8d6', desc: 'At 5th level (9d6) it burns hotter.' }, 17), '8d6');
+  eq('a cantrip with no printed formula stays empty', api.cantripDamage({ level: 0, desc: '' }, 17), '');
+  eq('an out-of-range level is clamped to the printed steps', api.cantripDamage(fireBolt51, 99), '4d10');
+  eq('the row rolls the scaled cantrip formula', api.spellRollFormula(fireBolt51, 11), '3d10');
+  eq('the row rolls a levelled spell as printed', api.spellRollFormula({ level: 2, dice: '2d6' }, 11), '2d6');
   eq('a ranged spell attack is an attack roll',
     api.spellIsAttack({ desc: 'Make a ranged spell attack against the target.' }), true);
   eq('a melee spell attack is an attack roll',

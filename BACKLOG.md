@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.58.0 | A cantrip's damage roll uses the die the character's level grants |
 | 1.57.0 | A spell row rolls its own attack and printed damage, and a ritual casts without spending a slot |
 | 1.56.0 | Journal search and kind filter that narrow the card and the printed journal, while the recap keeps counting the whole session |
 | 1.55.0 | Undo cannot reach across a replaced sheet, share links are bounded before they are decompressed, and the session recap counts slot spends, condition changes and item uses |
@@ -44,15 +45,15 @@ the second column short and pushes the feature list to another page.
 **Done when.** The two blocks balance across the page instead of filling one
 column first, with no row split across a page break.
 
-### 2. Cantrip damage at the character's level (S)
+### 2. Upcast damage on a spell row (S)
 
-**Why.** `dmg` on a cantrip rolls the SRD's level-1 formula: a 5th-level fire
-bolt says `1d10` although the printed text makes it `2d10` at 5th. The sheet
-knows the character's level, so it can roll the die the table would.
+**Why.** `dmg` rolls the spell's base formula: a fireball cast from a 5th-level
+slot still shows `8d6`, although the SRD text says each slot above 3rd adds
+`1d6`. The row knows its level but not which slot the table spent.
 
-**Done when.** A cantrip's `dmg` roll scales the formula at 5th, 11th and
-17th level, the tooltip and the log name the scaled formula, and a cantrip with
-no scaling text stays as printed.
+**Done when.** A levelled spell's `dmg` offers the half of its printed upcast
+step the table chose — either a small level picker beside the button or the
+slot `cast` just spent — and the log names the slot the damage belongs to.
 
 ## Needs a decision
 
