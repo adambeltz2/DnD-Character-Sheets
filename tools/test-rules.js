@@ -122,7 +122,7 @@ const functions = [
   'mergeRestorePoints', 'writeRestorePoints', 'persistRestorePoints',
   'pushRestorePoint', 'checkpointBeforeWrite', 'snapshotSheetRaw',
   'handoverOutcome', 'journalAdd', 'journalWhen', 'journalSession', 'journalRecap', 'journalRecapText',
-  'journalDate', 'journalMarkdown',
+  'journalDate', 'journalMarkdown', 'restoreSnapshot', 'toBase64Url', 'fromBase64Url',
 ];
 
 const code = [
@@ -187,7 +187,7 @@ const code = [
   '  sheetRaw, sheetWriteConflict, claimSheet, storeSheet, saveNow,',
   '  mergeRestorePoints, writeRestorePoints, persistRestorePoints, pushRestorePoint, checkpointBeforeWrite, snapshotSheetRaw,',
   '  handoverOutcome, JOURNAL_LIMIT, JOURNAL_SHOWN, JOURNAL_KINDS, journalAdd, journalWhen,',
-  '  journalSession, journalRecap, journalRecapText, journalDate, journalMarkdown,',
+  '  journalSession, journalRecap, journalRecapText, journalDate, journalMarkdown, restoreSnapshot, toBase64Url, fromBase64Url,',
   '  getState: () => state,',
   '  getRestorePoints: () => restorePoints,',
   '  setRestorePoints: (list) => { restorePoints = list; },',
@@ -2755,6 +2755,19 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
   eq('normalize keeps a session marker',
     api.normalize({ ...api.defaultState(), journal: [{ at: 1, kind: 'session', text: 'New session' }] }).journal[0].kind,
     'session');
+
+  const point = api.restoreSnapshot({ meta: { name: 'Card Probe' }, journal: [{ at: 1, kind: 'roll', text: 'x' }] });
+  eq('a restore point keeps the character', point.meta.name, 'Card Probe');
+  ok('a restore point drops the journal', !Object.prototype.hasOwnProperty.call(point, 'journal'));
+  const original = { journal: [{ at: 1, kind: 'roll', text: 'x' }] };
+  api.restoreSnapshot(original);
+  eq('making a restore point leaves the sheet alone', original.journal.length, 1);
+
+  const payloadBytes = Uint8Array.from([0, 1, 2, 250, 251, 252, 253, 254, 255]);
+  const encoded = api.toBase64Url(payloadBytes);
+  ok('a share payload is URL-safe', /^[A-Za-z0-9_-]+$/.test(encoded), encoded);
+  eq('a share payload round-trips', Array.from(api.fromBase64Url(encoded)).join(','), Array.from(payloadBytes).join(','));
+  eq('an empty payload round-trips', api.fromBase64Url(api.toBase64Url(new Uint8Array(0))).length, 0);
 }
 
 if (failures.length) {

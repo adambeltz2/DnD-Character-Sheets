@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.54.0 | One-action **Undo** and Ctrl/Cmd+Z, **Share** links that carry the sheet, restore points that leave the journal alone |
 | 1.53.0 | Print pack: spells and features on a page of their own, in two columns, with the SRD credit once |
 | 1.52.0 | Journal sessions and a recap line, the events it was missing, Markdown export, and the whole journal on paper |
 | 1.51.0 | The pinned card docks on a phone, the worker revalidates so a release never mixes builds, and the fonts are cached on install |
@@ -32,25 +33,16 @@ changing the code.
 
 ## Next
 
-### 1. Mobile pass for the pinned card (S)
+### 1. Journal search and kind filter (S)
 
-**Why.** The card is fixed at bottom-right, 330px wide. On a phone it covers the
-roll button that produced it, and the sheet is most likely to be read on a phone
-at a table.
+**Why.** A campaign's journal reaches 300 entries, and the card shows the latest
+40. Finding "when did we fight the manticore" or hiding the roll lines from a
+recap is scrolling today.
 
-**Done when.** At 360px wide the card never covers the control that opened it
-(it docks full-width at the bottom, or shrinks), the close button is reachable,
-and the log's `− HP` / `+ HP` buttons keep their 44px touch target. Checked at
-360, 414 and 768px wide.
-
-### 2. Print pack: spells and features on their own page (M)
-
-**Why.** A filled caster's spell list and features run past the two-column sheet;
-the printed page is where a table actually reads them.
-
-**Done when.** Print adds spell and feature cards on their own pages (name,
-level, tags, one-line summary), balanced across pages, with the SRD credit kept
-once. The existing sheet pages are unchanged.
+**Done when.** The journal card takes a text query and a kind (rests, casts, HP,
+rolls, and the rest), the list and the printed journal follow both, the recap
+line keeps counting the unfiltered session, and clearing the filters restores
+the plain newest-40 view. A filtered print says it is filtered.
 
 ## Needs a decision
 
@@ -66,9 +58,10 @@ before writing code; do not start from the storage layer.
 
 Most players arrive with a sheet somewhere else. A mapping for common exports
 (D&D Beyond JSON, Foundry) would remove the retyping that loses people, but the
-formats are unofficial and move. A smaller first step is a share link made from
-this app's own export (deflated into the URL hash), which gives the same
-"hand my character to the DM" benefit with no third-party format to track.
+formats are unofficial and move. This app's own share link (the sheet deflated
+into the URL hash) now covers handing a character to the DM; an external
+importer is still the open piece, and needs a decision on how much of another
+product's unofficial format to track.
 
 ## Later / parked
 
@@ -76,5 +69,7 @@ this app's own export (deflated into the URL hash), which gives the same
 - Rolling a spell's own attack or damage from its row (needs a per-spell
   formula, which the SRD data carries as `dice`).
 - Per-spell `cast` for rituals without spending a slot.
-- Undo a single action (restore points are the current answer).
+
 - A pack-sharing link for homebrew libraries.
+- A search or kind filter on the journal once a campaign's list is long.
+- Balance the printed spell and feature page across pages instead of flowing one column at a time.

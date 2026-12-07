@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.53.0';
+const APP_VERSION = '1.54.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1139,6 +1139,13 @@ let saveStatus = { text: 'Ready', saving: false };
    it activates, but the page keeps running the files it loaded until someone
    reloads, so a tab left open can sit on a build that no longer exists. */
 let updateReady = false;
+/* One action back. Every action remembers the sheet as it was first; the
+   History panel is still the long memory. */
+const UNDO_LIMIT = 30;
+/* Actions that only look or navigate, so they are not worth an undo step. */
+const UNDO_SKIP = new Set(['undo', 'history', 'print', 'export', 'export-csv', 'export-journal', 'import',
+  'share-link', 'new-character', 'audit', 'open-srd', 'level-up', 'build-abilities', 'dismiss-roll']);
+let undoStack = [];
 /* Whether this page has a worker in control. It starts as whether one was
    already there at load, and turns true at the first handover, because a page
    that loaded before any worker existed is controlled from then on. */
@@ -1290,8 +1297,19 @@ function writeRestorePoints(list, removed = []) {
   persistRestorePoints(mergeRestorePoints(list, readRestorePoints(), removed).slice(0, HISTORY_LIMIT));
 }
 
+/**
+ * A restore point is a snapshot of the character, not of the session log. The
+ * journal lives in the sheet and grows, so twenty copies of it would multiply
+ * the store for no undo value.
+ */
+function restoreSnapshot(sheet) {
+  const copy = clone(isObject(sheet) ? sheet : {});
+  delete copy.journal;
+  return copy;
+}
+
 function pushRestorePoint(reason, sheet) {
-  writeRestorePoints([{ id: uid(), at: Date.now(), reason, sheet: clone(sheet) }, ...restorePoints]);
+  writeRestorePoints([{ id: uid(), at: Date.now(), reason, sheet: restoreSnapshot(sheet) }, ...restorePoints]);
 }
 
 /**
@@ -1506,9 +1524,12 @@ function restoreHistory(id) {
     ...restorePoints.filter((item) => item.id !== id),
   ], [id]);
 
+  // Restore points carry no journal, so the session log this tab holds stays.
+  const keepJournal = Array.isArray(state.journal) ? clone(state.journal) : [];
   clearTimeout(saveTimer);
   saveTimer = null;
   state = normalize(mergeDefaults(defaultState(), clone(entry.sheet)));
+  if (!state.journal.length) state.journal = keepJournal;
   pendingFocus = null;
   lastEditAt = Date.now();
   hideHistory();
@@ -1517,9 +1538,26 @@ function restoreHistory(id) {
   toast('Sheet restored', `${entry.reason} · ${timeAgo(entry.at)}`);
 }
 
+/** The sheet as it was before an action, for the stack's cap. */
+function rememberUndo(label) {
+  if (!hasCharacter || startPrompt) return;
+  undoStack.push({ label: String(label || 'change'), sheet: clone(state) });
+  if (undoStack.length > UNDO_LIMIT) undoStack = undoStack.slice(-UNDO_LIMIT);
+}
+
 function undoLast() {
+  const entry = undoStack.pop();
+  if (entry) {
+    state = normalize(mergeDefaults(defaultState(), entry.sheet));
+    hasCharacter = true;
+    startPrompt = false;
+    lastEditAt = Date.now();
+    commit();
+    toast('Undid one action', String(entry.label).replace(/-/g, ' '));
+    return;
+  }
   if (!restorePoints.length) {
-    toast('Nothing to undo yet', 'Restore points appear as you edit, and before New sheet or an import.');
+    toast('Nothing to undo yet', 'Actions can be undone from the moment they happen; History keeps the rest.');
     return;
   }
   restoreHistory(restorePoints[0].id);
@@ -1973,6 +2011,15 @@ document.addEventListener('keydown', (event) => {
     else if (!auditOverlay.hidden) closeAudit();
     return;
   }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+    const field = event.target;
+    // A field keeps its own undo, so a mistyped number is not a lost character.
+    if (field && (['INPUT', 'TEXTAREA'].includes(field.tagName) || field.isContentEditable)) return;
+    if (sheetOverlayOpen() || !hasCharacter || startPrompt) return;
+    event.preventDefault();
+    undoLast();
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const target = event.target;
   // Arrow keys walk the skill list: eighteen rows is the one list too long to
@@ -2007,7 +2054,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key === '?') {
     event.preventDefault();
-    toast('Keyboard shortcuts', '/ dice formula · i initiative · ↑ ↓ move through skills · Shift-click advantage');
+    toast('Keyboard shortcuts', '/ dice formula · i initiative · Ctrl/Cmd+Z undo one action · ↑ ↓ move through skills · Shift-click advantage');
   }
 });
 
@@ -4474,6 +4521,82 @@ function dateStamp() {
     String(now.getMonth() + 1).padStart(2, '0'),
     String(now.getDate()).padStart(2, '0'),
   ].join('-');
+}
+
+/* A share link carries the whole sheet, deflated, in the URL hash. */
+function toBase64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(text) {
+  const padded = String(text || '').replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function encodeSheetLink(sheet) {
+  const raw = new TextEncoder().encode(JSON.stringify(sheet));
+  const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  return `#sheet=${toBase64Url(bytes)}`;
+}
+
+async function decodeSheetLink(payload) {
+  const bytes = fromBase64Url(payload);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return JSON.parse(await new Response(stream).text());
+}
+
+async function shareSheetLink() {
+  if (!hasCharacter) {
+    toast('No sheet to share', 'Start or import a character first.');
+    return;
+  }
+  let link;
+  try {
+    link = `${location.origin}${location.pathname}${await encodeSheetLink(state)}`;
+  } catch (error) {
+    toast('Could not make a link', 'This browser cannot compress the sheet; use Export JSON instead.');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Share link copied', `${Math.round(link.length / 1024)} KB — opening it offers this exact sheet.`);
+  } catch (error) {
+    toast('Share link', link);
+  }
+}
+
+/** A link opened from someone else: offer the sheet, keep the current one. */
+async function adoptSheetLink() {
+  const match = /(?:^#|&)sheet=([A-Za-z0-9_-]+)/.exec(location.hash || '');
+  if (!match) return;
+  let sheet;
+  try {
+    sheet = await decodeSheetLink(match[1]);
+  } catch (error) {
+    toast('Share link could not be read', 'The link may be cut short; ask for it again or use Export JSON.');
+    return;
+  }
+  if (!looksLikeSheet(sheet)) {
+    toast('Share link could not be read', 'That link does not carry a character sheet.');
+    return;
+  }
+  const who = String((sheet.meta && sheet.meta.name) || 'this character');
+  const kept = hasCharacter ? ' Your current sheet is kept under History.' : '';
+  if (!window.confirm(`Open ${who} from this link?${kept}`)) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  adoptSavedCharacter();
+  if (hasCharacter) pushRestorePoint('Before opening a shared sheet', state);
+  lastEditAt = Date.now();
+  state = normalize(mergeDefaults(defaultState(), sheet));
+  hasCharacter = true;
+  startPrompt = false;
+  claimSheet();
+  commit();
+  toast('Shared sheet opened', `${who} is on the sheet now.`);
 }
 
 function downloadBlob(filename, blob) {
@@ -9272,7 +9395,8 @@ function renderInventory() {
               data-focus-key="item-${item.id}-weight" value="${esc(item.weight)}" aria-label="Weight each in pounds">
             <div class="row-actions">
               <button type="button" class="mini-btn" data-action="item-qty" data-id="${item.id}" data-delta="-1"
-                ${num(item.qty) > 0 ? '' : 'disabled'} title="Use one — an arrow, a potion, a charge">−1</button>
+                ${num(item.qty) > 0 ? '' : 'disabled'} title="Use one — an arrow, a potion, a charge"
+                aria-label="Use one ${esc(item.name || 'item')}">−1</button>
               <button type="button" class="icon-btn" data-action="remove-row" data-list="inventory" data-id="${item.id}" aria-label="Remove item">×</button>
             </div>
           </div>
@@ -9354,7 +9478,7 @@ function renderFeatures() {
               <input type="text" data-list="features" data-id="${feature.id}" data-field="name"
                 data-focus-key="feature-${feature.id}-name" value="${esc(feature.name)}" placeholder="Feature name" aria-label="Feature name">
               ${isAsiFeature(feature) ? `<button type="button" class="mini-btn" data-action="apply-asi" data-id="${feature.id}" title="Raise an ability score">apply</button>` : ''}
-              ${uses ? '' : `<button type="button" class="mini-btn" data-action="feature-uses-add" data-id="${feature.id}" title="Track uses or charges">uses</button>`}
+              ${uses ? '' : `<button type="button" class="mini-btn" data-action="feature-uses-add" data-id="${feature.id}" title="Track uses or charges" aria-label="Track uses for ${esc(feature.name || 'feature')}">uses</button>`}
               <button type="button" class="icon-btn" data-action="remove-row" data-list="features" data-id="${feature.id}" aria-label="Remove feature">×</button>
             </div>
             ${uses ? `
@@ -9551,6 +9675,8 @@ function view() {
         <button type="button" class="btn small" data-action="export" title="Download the whole sheet as a JSON backup">Export JSON</button>
         <button type="button" class="btn small" data-action="export-csv"
           title="Download inventory, attacks, spells, tools and languages as a spreadsheet you can edit and import back">Export CSV</button>
+        <button type="button" class="btn small" data-action="share-link"
+          title="Copy a link that opens this sheet, journal included">Share</button>
         <button type="button" class="btn small" data-action="homebrew"
           title="Import or export homebrew spells, weapons, armour, items, class features, species and subclasses">Homebrew</button>
         <button type="button" class="btn small" data-action="import"
@@ -9855,6 +9981,9 @@ app.addEventListener('click', (event) => {
     return;
   }
   const trigger = event.target.closest('[data-action]');
+  // Remember the sheet before the action runs; Ctrl/Cmd+Z walks back one at a
+  // time. Undo itself is not an action to undo.
+  if (trigger && !UNDO_SKIP.has(trigger.dataset.action)) rememberUndo(trigger.dataset.action);
   if (!trigger) return;
   const { action, list, id, ability, skill, level, index, expr, resource } = trigger.dataset;
 
@@ -10071,6 +10200,9 @@ app.addEventListener('click', (event) => {
       toast('Journal exported', `${(Array.isArray(state.journal) ? state.journal : []).length} entries as Markdown.`);
       break;
     }
+    case 'share-link':
+      shareSheetLink();
+      break;
     case 'roll-dice': {
       const input = document.getElementById('dice-input');
       const formula = (input ? input.value : diceExpr).trim();
@@ -10284,3 +10416,4 @@ document.addEventListener('change', (event) => {
 render();
 setSaveBadge('Ready', false);
 watchForUpdates();
+adoptSheetLink();
