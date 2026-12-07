@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.56.0 | Journal search and kind filter that narrow the card and the printed journal, while the recap keeps counting the whole session |
 | 1.55.0 | Undo cannot reach across a replaced sheet, share links are bounded before they are decompressed, and the session recap counts slot spends, condition changes and item uses |
 | 1.54.0 | One-action **Undo** and Ctrl/Cmd+Z, **Share** links that carry the sheet, restore points that leave the journal alone |
 | 1.53.0 | Print pack: spells and features on a page of their own, in two columns, with the SRD credit once |
@@ -34,16 +35,34 @@ changing the code.
 
 ## Next
 
-### 1. Journal search and kind filter (S)
+### 1. Roll a spell's own attack and damage from its row (S)
 
-**Why.** A campaign's journal reaches 300 entries, and the card shows the latest
-40. Finding "when did we fight the manticore" or hiding the roll lines from a
-recap is scrolling today.
+**Why.** The SRD data already carries a `dice` formula and a spell-attack flag,
+so the sheet can roll a fire bolt's d20 or a fireball's 8d6 without retyping
+the formula on an attack row. Today every spell needs a hand-made row to roll.
 
-**Done when.** The journal card takes a text query and a kind (rests, casts, HP,
-rolls, and the rest), the list and the printed journal follow both, the recap
-line keeps counting the unfiltered session, and clearing the filters restores
-the plain newest-40 view. A filtered print says it is filtered.
+**Done when.** A spell row from the SRD that has a damage formula carries
+`atk` and `dmg` buttons beside `cast`; `atk` rolls the sheet's spell attack
+bonus through the pinned card and the Dice log, `dmg` rolls the formula, and
+both print nothing on paper. A hand-written spell keeps just `cast`.
+
+### 2. Cast a ritual without spending a slot (S)
+
+**Why.** `cast` spends a slot and starts the duration, but a ritual is cast
+without a slot — and the SRD marks its rituals. Casting one today costs a slot
+the character never spent.
+
+**Done when.** A ritual spell's `cast` button says so (its tooltip names the
+ritual) and the cast spends no slot and logs `cast as a ritual`; a ritual whose
+class has no slots left can still be cast.
+
+### 3. Balance the printed spell and feature page (M)
+
+**Why.** The print pack flows one column at a time, so a long spell list leaves
+the second column short and pushes the feature list to another page.
+
+**Done when.** The two blocks balance across the page instead of filling one
+column first, with no row split across a page break.
 
 ## Needs a decision
 
@@ -72,4 +91,3 @@ product's unofficial format to track.
 - Per-spell `cast` for rituals without spending a slot.
 
 - A pack-sharing link for homebrew libraries.
-- Balance the printed spell and feature page across pages instead of flowing one column at a time.

@@ -1273,6 +1273,18 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 .journal-entry.journal-level .journal-text { font-weight: 600; }
 .card[aria-label="Journal"] .link-btn { margin-top: 8px; }
 .journal-note { margin: 8px 0 0; font-size: 11px; color: var(--muted); }
+.journal-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 9px 0 0;
+}
+.journal-filters input[type="search"] { flex: 1 1 150px; min-width: 120px; }
+.journal-filters select { flex: 0 1 140px; }
+.journal-filters .hint { margin: 0 0 0 auto; }
+/* A filtered print says so; on screen the filter row already does. */
+.journal-print-note { display: none; }
 .journal-recap { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
 .journal-recap strong { color: var(--text); font-weight: 600; }
 .journal-entry.journal-session .journal-text { text-transform: uppercase; letter-spacing: 0.06em; font-size: 10.5px; font-weight: 600; }
@@ -2228,7 +2240,8 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 
 @media print {
   .safety-banner { display: none; }
-  .journal-list, .journal-actions, .journal-note { display: none !important; }
+  .journal-list, .journal-actions, .journal-note, .journal-filters { display: none !important; }
+  .journal-print-note { display: block; margin: 4pt 0 0; font-size: 8pt; color: var(--muted); }
   .journal-print { display: block; column-count: 2; column-gap: 12pt; margin: 4pt 0 0; padding: 0; list-style: none; }
   .journal-print .journal-entry { grid-template-columns: 82pt 1fr; gap: 5pt; font-size: 8pt; }
   .journal-print .journal-entry.journal-session { break-before: auto; }

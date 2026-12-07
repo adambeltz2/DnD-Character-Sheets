@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.55.0';
+const APP_VERSION = '1.56.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1145,7 +1145,8 @@ let updateReady = false;
 const UNDO_LIMIT = 30;
 /* Actions that only look or navigate, so they are not worth an undo step. */
 const UNDO_SKIP = new Set(['undo', 'history', 'print', 'export', 'export-csv', 'export-journal', 'import',
-  'share-link', 'new-character', 'audit', 'open-srd', 'level-up', 'build-abilities', 'dismiss-roll']);
+  'share-link', 'new-character', 'audit', 'open-srd', 'level-up', 'build-abilities', 'dismiss-roll',
+  'clear-journal-filter']);
 let undoStack = [];
 /* A replaced sheet starts with an empty stack: undoing past a new character,
    an import, a restore or a shared link must never put a different character
@@ -1596,6 +1597,24 @@ let srdFailed = false;
 let srdVisible = [];
 /* Spell filters are a view, not sheet state, so they are not saved or exported. */
 const spellFilter = { query: '', level: 'all', ritual: false, concentration: false };
+/* The journal's filter is a view too: it narrows the card and the printed
+   journal, never the entries themselves, and is not saved with the sheet. */
+const journalFilter = { query: '', kind: 'all' };
+/* Every kind the journal picker offers, in the order it offers them. */
+const JOURNAL_FILTER_KINDS = [
+  ['all', 'All entries'],
+  ['rest', 'Rests'],
+  ['level', 'Levels'],
+  ['cast', 'Casts'],
+  ['hp', 'HP changes'],
+  ['roll', 'Rolls'],
+  ['condition', 'Conditions'],
+  ['save', 'Death saves'],
+  ['slot', 'Spell slots'],
+  ['item', 'Items'],
+  ['resource', 'Class resources'],
+  ['session', 'Session markers'],
+];
 // Tracked while the bundled weapons are fetched for the attack rows, so a
 // failed fetch does not retry on every render.
 let srdWeaponsLoading = false;
@@ -3714,6 +3733,46 @@ function journalWhen(at, now = Date.now()) {
     ...(when.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
   });
   return `${day}, ${time}`;
+}
+
+/** Whether the journal is narrowed at all, so the card can offer Clear. */
+function journalFilterActive(filter) {
+  const source = isObject(filter) ? filter : {};
+  return Boolean(String(source.query || '').trim() || (source.kind && source.kind !== 'all'));
+}
+
+/** A kind's name as the picker writes it. */
+function journalFilterLabel(kind) {
+  const found = JOURNAL_FILTER_KINDS.find(([value]) => value === kind);
+  return found ? found[1] : 'All entries';
+}
+
+/**
+ * The entries that match: newest first, narrowed by the query (every word must
+ * appear in the line) and by the kind. An empty filter matches everything, so
+ * clearing it puts the card back to its plain newest-first view.
+ */
+function journalVisibleEntries(entries, filter) {
+  const list = Array.isArray(entries) ? entries : [];
+  const source = isObject(filter) ? filter : {};
+  const kind = source.kind || 'all';
+  const terms = String(source.query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return list
+    .filter((entry) => entry && (kind === 'all' || entry.kind === kind))
+    .filter((entry) => terms.every((term) => String(entry.text || '').toLowerCase().includes(term)))
+    .slice()
+    .reverse();
+}
+
+/** The filter in words, for the card's hint and a filtered sheet of paper. */
+function journalFilterSummary(filter) {
+  if (!journalFilterActive(filter)) return '';
+  const source = isObject(filter) ? filter : {};
+  const parts = [];
+  if (source.kind && source.kind !== 'all') parts.push(journalFilterLabel(source.kind).toLowerCase());
+  const query = String(source.query || '').trim();
+  if (query) parts.push(`matching “${query}”`);
+  return parts.join(' ');
 }
 
 /* 2024 charges −2 per exhaustion level on every d20 test; 2014 uses disadvantage. */
@@ -9627,9 +9686,27 @@ function renderPrintPack() {
  * a reload. It is part of the sheet, so it prints with it; rolls are muted and
  * rests and levels carry a little weight.
  */
+function renderJournalFilters(matchCount, total) {
+  return `
+      <div class="journal-filters">
+        <input type="search" data-journal-filter="query" data-focus-key="journal-filter-query"
+          value="${esc(journalFilter.query)}" placeholder="Search the journal…" aria-label="Search the journal" autocomplete="off">
+        <select data-journal-filter="kind" data-focus-key="journal-filter-kind" aria-label="Filter the journal by kind">
+          ${JOURNAL_FILTER_KINDS.map(([value, label]) => `<option value="${value}" ${journalFilter.kind === value ? 'selected' : ''}>${label}</option>`).join('')}
+        </select>
+        ${journalFilterActive(journalFilter) ? '<button type="button" class="link-btn" data-action="clear-journal-filter">Clear</button>' : ''}
+        <span class="hint">${matchCount} of ${total}</span>
+      </div>`;
+}
+
 function renderJournal() {
   const entries = Array.isArray(state.journal) ? state.journal : [];
-  const shown = entries.slice(-JOURNAL_SHOWN).reverse();
+  const filtered = journalFilterActive(journalFilter);
+  const matches = journalVisibleEntries(entries, journalFilter);
+  const shown = matches.slice(0, JOURNAL_SHOWN);
+  // The printed journal follows the filter too, oldest first like the sheet;
+  // with no filter it is every kept entry rather than the card's window.
+  const printed = filtered ? matches.slice().reverse() : entries;
   const recap = journalRecap(journalSession(entries));
   const recapLine = journalRecapText(recap);
   return `
@@ -9638,29 +9715,41 @@ function renderJournal() {
         <h2>Journal</h2>
         <span class="hint">${entries.length ? `Newest first · ${entries.length} kept` : 'Rests, levels, casts, HP, rolls'}</span>
       </div>
-      ${shown.length
-        ? `${recap && recapLine
-            ? `<p class="journal-recap"><strong>Since ${esc(journalWhen(recap.since))}</strong> · ${esc(recapLine)}</p>`
-            : ''}
-          <ol class="journal-list">${shown.map((entry) => `
+      ${entries.length ? renderJournalFilters(matches.length, entries.length) : ''}
+      ${entries.length && recap && recapLine
+        ? `<p class="journal-recap"><strong>Since ${esc(journalWhen(recap.since))}</strong> · ${esc(recapLine)}</p>`
+        : ''}
+      ${!entries.length
+        ? '<p class="empty">Nothing journaled yet. A rest, a level, a cast, a hit-point change or a roll writes a line here.</p>'
+        : shown.length
+          ? `<ol class="journal-list">${shown.map((entry) => `
             <li class="journal-entry journal-${esc(entry.kind)}">
               <span class="journal-time">${esc(journalWhen(entry.at))}</span>
               <span class="journal-text">${esc(entry.text)}</span>
-            </li>`).join('')}</ol>
-          <ol class="journal-print" aria-hidden="true">${entries.map((entry) => `
+            </li>`).join('')}</ol>`
+          : '<p class="empty">No journal entries match this filter.</p>'}
+      ${printed.length
+        ? `${filtered
+            ? `<p class="journal-print-note">Filtered journal — ${esc(journalFilterSummary(journalFilter))} · ${matches.length} of ${entries.length} entries</p>`
+            : ''}
+          <ol class="journal-print" aria-hidden="true">${printed.map((entry) => `
             <li class="journal-entry journal-${esc(entry.kind)}">
               <span class="journal-time">${esc(journalDate(entry.at))}</span>
               <span class="journal-text">${esc(entry.text)}</span>
-            </li>`).join('')}</ol>
-          ${entries.length > shown.length
-            ? `<p class="journal-note">Newest ${shown.length} of ${entries.length}; the oldest are dropped past ${JOURNAL_LIMIT}.</p>`
-            : ''}
-          <div class="journal-actions">
+            </li>`).join('')}</ol>`
+        : ''}
+      ${matches.length > shown.length
+        ? `<p class="journal-note">${filtered
+            ? `Newest ${shown.length} of ${matches.length} matches; clear the filter to see the plain list.`
+            : `Newest ${shown.length} of ${entries.length}; the oldest are dropped past ${JOURNAL_LIMIT}.`}</p>`
+        : ''}
+      ${entries.length
+        ? `<div class="journal-actions">
             <button type="button" class="link-btn" data-action="journal-session">New session</button>
             <button type="button" class="link-btn" data-action="export-journal">Export journal</button>
             <button type="button" class="link-btn" data-action="clear-journal">Clear journal</button>
           </div>`
-        : '<p class="empty">Nothing journaled yet. A rest, a level, a cast, a hit-point change or a roll writes a line here.</p>'}
+        : ''}
     </section>`;
 }
 
@@ -9995,6 +10084,11 @@ app.addEventListener('input', (event) => {
     render();
     return;
   }
+  if (target.dataset && target.dataset.journalFilter === 'query') {
+    journalFilter.query = target.value;
+    render();
+    return;
+  }
   if (target.tagName === 'SELECT' || target.type === 'checkbox') return;
   handleField(target);
 });
@@ -10027,6 +10121,11 @@ app.addEventListener('change', (event) => {
   }
   if (target.dataset && target.dataset.spellFilter === 'level') {
     spellFilter.level = target.value;
+    render();
+    return;
+  }
+  if (target.dataset && target.dataset.journalFilter === 'kind') {
+    journalFilter.kind = target.value;
     render();
     return;
   }
@@ -10311,6 +10410,11 @@ app.addEventListener('click', (event) => {
       spellFilter.level = 'all';
       spellFilter.ritual = false;
       spellFilter.concentration = false;
+      render();
+      break;
+    case 'clear-journal-filter':
+      journalFilter.query = '';
+      journalFilter.kind = 'all';
       render();
       break;
     case 'concentration-end': {

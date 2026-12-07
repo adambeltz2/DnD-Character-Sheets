@@ -86,7 +86,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
   'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS',
-  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS', 'SHARE_LINK_MAX', 'SHARE_BYTES_MAX'];
+  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS', 'JOURNAL_FILTER_KINDS', 'SHARE_LINK_MAX', 'SHARE_BYTES_MAX'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -122,7 +122,8 @@ const functions = [
   'mergeRestorePoints', 'writeRestorePoints', 'persistRestorePoints',
   'pushRestorePoint', 'checkpointBeforeWrite', 'snapshotSheetRaw',
   'handoverOutcome', 'journalAdd', 'journalWhen', 'journalSession', 'journalRecap', 'journalRecapText',
-  'journalDate', 'journalMarkdown', 'restoreSnapshot', 'toBase64Url', 'fromBase64Url',
+  'journalDate', 'journalMarkdown', 'journalFilterActive', 'journalFilterLabel', 'journalVisibleEntries',
+  'journalFilterSummary', 'restoreSnapshot', 'toBase64Url', 'fromBase64Url',
   'shareLinkBytes', 'clearUndo', 'undoLast',
 ];
 
@@ -190,6 +191,7 @@ const code = [
   '  mergeRestorePoints, writeRestorePoints, persistRestorePoints, pushRestorePoint, checkpointBeforeWrite, snapshotSheetRaw,',
   '  handoverOutcome, JOURNAL_LIMIT, JOURNAL_SHOWN, JOURNAL_KINDS, journalAdd, journalWhen,',
   '  journalSession, journalRecap, journalRecapText, journalDate, journalMarkdown, restoreSnapshot, toBase64Url, fromBase64Url,',
+  '  JOURNAL_FILTER_KINDS, journalFilterActive, journalFilterLabel, journalVisibleEntries, journalFilterSummary,',
   '  SHARE_LINK_MAX, SHARE_BYTES_MAX, shareLinkBytes, clearUndo, undoLast,',
   '  getState: () => state,',
   '  getRestorePoints: () => restorePoints,',
@@ -2772,6 +2774,42 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
     api.journalRecapText({ slots: 1, conditions: 1, items: 1 }), '1 slot spent · 1 condition change · 1 item used');
   eq('a recap with no spends keeps its old line', api.journalRecapText({ rolls: 2 }), '2 rolls');
   eq('an empty session has no recap', api.journalRecap([]), null);
+
+  // The journal card's own filter is a view over the kept entries: it narrows
+  // the list and the printed journal, and leaves the entries (and the recap,
+  // which is counted from the unfiltered session) alone.
+  const filteredEntries = [
+    { at: 1000, kind: 'rest', text: 'Short rest: 4 HP' },
+    { at: 2000, kind: 'roll', text: 'Perception: d20 12 + 3 = 15' },
+    { at: 3000, kind: 'roll', text: 'Manticore attack: d20 9 + 5 = 14' },
+    { at: 4000, kind: 'cast', text: 'Fireball' },
+    { at: 5000, kind: 'roll', text: 'Manticore claw damage: 2d6 + 3 = 11' },
+  ];
+  eq('an empty filter shows every entry, newest first',
+    api.journalVisibleEntries(filteredEntries, { query: '', kind: 'all' }).map((entry) => entry.at).join(','),
+    '5000,4000,3000,2000,1000');
+  eq('the query matches the line and ignores case',
+    api.journalVisibleEntries(filteredEntries, { query: 'MANTICORE', kind: 'all' }).map((entry) => entry.at).join(','),
+    '5000,3000');
+  eq('every word in the query has to appear',
+    api.journalVisibleEntries(filteredEntries, { query: 'manticore claw', kind: 'all' }).map((entry) => entry.at).join(','),
+    '5000');
+  eq('the kind filter keeps only that kind',
+    api.journalVisibleEntries(filteredEntries, { query: '', kind: 'roll' }).length, 3);
+  eq('the query and the kind narrow together',
+    api.journalVisibleEntries(filteredEntries, { query: 'manticore', kind: 'roll' }).length, 2);
+  eq('a filter that matches nothing is empty, not everything',
+    api.journalVisibleEntries(filteredEntries, { query: 'dragon', kind: 'all' }).length, 0);
+  eq('filtering leaves the journal itself alone', filteredEntries.length, 5);
+  eq('whitespace alone is not a filter', api.journalFilterActive({ query: '  ', kind: 'all' }), false);
+  eq('a query makes the filter active', api.journalFilterActive({ query: ' manticore ', kind: 'all' }), true);
+  eq('a kind makes the filter active', api.journalFilterActive({ query: '', kind: 'roll' }), true);
+  eq('every journal kind has a name in the picker',
+    api.JOURNAL_KINDS.filter((kind) => !api.JOURNAL_FILTER_KINDS.some(([value]) => value === kind)).join(','), '');
+  eq('the filter reads back in words', api.journalFilterSummary({ query: 'manticore', kind: 'roll' }),
+    'rolls matching “manticore”');
+  eq('a kind alone reads as its name', api.journalFilterSummary({ query: '', kind: 'rest' }), 'rests');
+  eq('an empty filter has no words', api.journalFilterSummary({ query: '', kind: 'all' }), '');
   eq('a stamp carries the day', api.journalDate(new Date(2026, 11, 7, 9, 5).getTime()), '2026-12-07 09:05');
   const markdown = api.journalMarkdown([{ at: new Date(2026, 11, 7, 9, 5).getTime(), text: 'Long rest' }], 'Card Probe');
   ok('markdown names the character and stamps the line',
