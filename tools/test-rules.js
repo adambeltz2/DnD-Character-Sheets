@@ -110,7 +110,7 @@ const functions = [
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'cantripDamage', 'spellRollFormula',
-  'castAsRitual', 'changeQty',
+  'upcastStep', 'upcastFormula', 'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
@@ -181,7 +181,8 @@ const code = [
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
-  '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula, castAsRitual, changeQty,',
+  '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula,',
+  '  upcastStep, upcastFormula, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
@@ -1765,6 +1766,37 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('an out-of-range level is clamped to the printed steps', api.cantripDamage(fireBolt51, 99), '4d10');
   eq('the row rolls the scaled cantrip formula', api.spellRollFormula(fireBolt51, 11), '3d10');
   eq('the row rolls a levelled spell as printed', api.spellRollFormula({ level: 2, dice: '2d6' }, 11), '2d6');
+
+  // Upcasting: the printed step is the only thing that scales the formula.
+  const fireball51 = {
+    name: 'Fireball', level: 3, dice: '8d6',
+    desc: 'When you cast this spell using a spell slot of 4th level or higher, the damage increases by 1d6 for each slot level above 3rd.',
+  };
+  const fireball52 = {
+    name: 'Fireball', level: 3, dice: '8d6',
+    desc: 'The damage increases by 1d6 for each spell slot level above 3.',
+  };
+  const healingWord = {
+    name: 'Healing Word', level: 1, dice: '1d4',
+    desc: 'When you cast this spell using a spell slot of 2nd level or higher, the healing increases by 1d4 for each slot level above 1st.',
+  };
+  eq('the 5.1 upcast step is read', api.upcastStep(fireball51), '1d6');
+  eq('the 5.2.1 upcast step is read', api.upcastStep(fireball52), '1d6');
+  eq('a healing spell carries its own step', api.upcastStep(healingWord), '1d4');
+  eq('a spell with no step in its text has none', api.upcastStep({ desc: 'The spell creates one more dart.' }), '');
+  eq('a missing spell has no step', api.upcastStep(null), '');
+  eq('a 5.1 fireball in a 5th-level slot rolls 10d6', api.upcastFormula(fireball51, 5), '10d6');
+  eq('a 5.2.1 fireball in a 5th-level slot rolls 10d6', api.upcastFormula(fireball52, 5), '10d6');
+  eq('a slot at the spell\'s own level adds nothing', api.upcastFormula(fireball51, 3), '8d6');
+  eq('a lower slot never takes dice away', api.upcastFormula(fireball51, 1), '8d6');
+  eq('the extra steps stop at nine', api.upcastFormula(fireball51, 99), '17d6');
+  eq('a healing spell scales its own die', api.upcastFormula(healingWord, 3), '3d4');
+  eq('a spell with no printed step stays as printed',
+    api.upcastFormula({ level: 1, dice: '3d4 + 3', desc: 'The spell creates one more dart.' }, 5), '3d4+3');
+  eq('a flat modifier survives the scaling',
+    api.upcastFormula({ level: 1, dice: '2d6+3', desc: 'The damage increases by 1d6 for each slot level above 1st.' }, 2), '3d6+3');
+  eq('steps on a different die are not added',
+    api.upcastFormula({ level: 1, dice: '2d8', desc: 'The damage increases by 1d6 for each slot level above 1st.' }, 3), '2d8');
   eq('a ranged spell attack is an attack roll',
     api.spellIsAttack({ desc: 'Make a ranged spell attack against the target.' }), true);
   eq('a melee spell attack is an attack roll',

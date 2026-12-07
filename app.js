@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.58.0';
+const APP_VERSION = '1.59.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -1126,6 +1126,9 @@ let shortRestDice = 0;
 // Typed, not saved: the damage a concentration save is rolled against is a
 // moment at the table, not part of the character.
 let concentrationDamage = '';
+// The slot each spell's last cast spent, so its damage can be rolled at the
+// level the table actually paid for. A moment at the table, not sheet state.
+const spellCastLevels = {};
 
 const toastEl = document.createElement('div');
 toastEl.className = 'toast';
@@ -3539,6 +3542,45 @@ function spellRollFormula(spell, level) {
 }
 
 /**
+ * The printed "increases by XdY for each slot level above N" step, if the text
+ * carries one. A spell that adds darts or beams instead returns nothing, so its
+ * damage is never scaled by a number the sheet made up.
+ */
+function upcastStep(spell) {
+  const match = String((spell && spell.desc) || '').match(
+    /(?:damage|healing) increases by (\d+d\d+) for each (?:spell )?slot level above (\d+)/i);
+  return match ? match[1] : '';
+}
+
+/**
+ * The damage a spell rolls from a slot of this level: its printed formula plus
+ * one printed step for every slot level above the spell's own. Without a step
+ * in the text, or when the steps use different dice, it stays as printed.
+ */
+function upcastFormula(spell, slotLevel) {
+  const base = spellDamageFormula(spell);
+  if (!base) return base;
+  const step = upcastStep(spell);
+  const extra = clamp(Math.round(num(slotLevel)) - Math.round(num(spell && spell.level)), 0, 9);
+  if (!step || !extra) return base;
+  const baseMatch = base.match(/^(\d*)d(\d+)/i);
+  const stepMatch = step.match(/^(\d+)d(\d+)$/i);
+  if (!baseMatch || !stepMatch || baseMatch[2] !== stepMatch[2]) return base;
+  const count = (baseMatch[1] === '' ? 1 : Number(baseMatch[1])) + Number(stepMatch[1]) * extra;
+  return `${count}d${baseMatch[2]}${base.slice(baseMatch[0].length)}`;
+}
+
+/**
+ * What this row's `dmg` would roll right now: a cantrip at the character's
+ * level, or a levelled spell at the slot its last cast spent.
+ */
+function spellRowFormula(entry, spell) {
+  if (!entry) return '';
+  if (num(entry.level) !== 0) return upcastFormula(spell, num(spellCastLevels[entry.id], num(entry.level)));
+  return spellRollFormula(spell, state.meta.level);
+}
+
+/**
  * The printed tags casting needs: whether the spell must be concentrated on and
  * how long it runs. An SRD row carries them in the bundled data; a homebrew row
  * carries the same fields in the library. A hand-typed name has neither.
@@ -3625,11 +3667,14 @@ async function castSpell(id) {
     return;
   }
   const notes = [];
+  // A cast with no slot leaves nothing to upcast, so any earlier level goes.
+  if (!slot) delete spellCastLevels[entry.id];
   if (asRitual) {
     notes.push('cast as a ritual — no slot spent');
   } else if (!slot) {
     notes.push('cantrip — no slot spent');
   } else {
+    spellCastLevels[entry.id] = slot.level;
     if (slot.kind === 'pact') state.spellcasting.pact.used = num(state.spellcasting.pact.used) + 1;
     else state.spellcasting.slots[slot.index].used = num(state.spellcasting.slots[slot.index].used) + 1;
     notes.push(slot.kind === 'pact' ? `Pact slot spent (level ${slot.level})` : `Level ${slot.level} slot spent`);
@@ -4180,17 +4225,21 @@ function rollSpellDamage(id, opts = {}) {
   const entry = spellRow(id);
   if (!entry) return;
   const known = spellForRow(entry);
-  const formula = spellRollFormula(known, state.meta.level);
+  const formula = spellRowFormula(entry, known);
   if (!formula) {
     toast('No dice formula for this spell', entry.name);
     return;
   }
   const critical = Boolean(opts.critical) || attackCardIsCritical(`spell-${id}`);
-  // A cantrip rolls the die the character's level grants, so say so rather
-  // than leaving the scaled number looking like the printed base one.
-  const scaled = num(entry.level) === 0 && formula !== spellDamageFormula(known);
+  // Say when the number is not the printed base one: a cantrip scaled by the
+  // character's level, or a spell upcast by the slot its cast spent.
+  const base = spellDamageFormula(known);
+  const scaled = num(entry.level) === 0 && formula !== base;
+  const slotLevel = num(spellCastLevels[id], num(entry.level));
+  const upcast = num(entry.level) !== 0 && formula !== base;
   const detail = [critical ? 'critical: dice doubled' : '',
-    scaled ? `cantrip at level ${clamp(Math.round(num(state.meta.level, 1)), 1, 20)}` : '']
+    scaled ? `cantrip at level ${clamp(Math.round(num(state.meta.level, 1)), 1, 20)}` : '',
+    upcast ? `from a level ${slotLevel} slot` : '']
     .filter(Boolean).join(' · ');
   addRoll(`${entry.name || 'Spell'} damage${critical ? ' (critical)' : ''}`,
     critical ? critFormula(formula) : formula, detail);
@@ -9584,8 +9633,8 @@ function renderSpells() {
               ${known && spellIsAttack(known) ? `<button type="button" class="mini-btn" data-action="spell-attack" data-id="${entry.id}"
                 title="Roll a spell attack with this sheet's spell attack bonus"
                 aria-label="Roll a spell attack for ${esc(entry.name || 'spell')}">atk</button>` : ''}
-              ${known && spellRollFormula(known, state.meta.level) ? `<button type="button" class="mini-btn" data-action="spell-damage" data-id="${entry.id}"
-                title="Roll the printed damage (${esc(spellRollFormula(known, state.meta.level))})"
+              ${known && spellRowFormula(entry, known) ? `<button type="button" class="mini-btn" data-action="spell-damage" data-id="${entry.id}"
+                title="Roll the printed damage (${esc(spellRowFormula(entry, known))})"
                 aria-label="Roll damage for ${esc(entry.name || 'spell')}">dmg</button>` : ''}
               <button type="button" class="mini-btn" data-action="cast-spell" data-id="${entry.id}"
                 title="${known && castAsRitual(entry.level, known) ? 'Cast as a ritual: no slot spent, concentration held and the duration started' : 'Spend a slot, hold concentration and start the duration'}"
