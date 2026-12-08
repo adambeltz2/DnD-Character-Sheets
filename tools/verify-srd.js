@@ -266,6 +266,37 @@ const UPCAST_STEPS = {
   },
 };
 
+// Every 5.1 spell whose stat block prints an "At Higher Levels" paragraph.
+// 1.60.0 carried the damage and healing steps; this list is the whole set, so a
+// regenerated data file that drops a paragraph that raises targets, durations,
+// summons or a flat value is caught instead of quietly reading short. 5.2.1
+// words the same rule differently and is not checked here.
+const HIGHER_LEVELS = {
+  2014: [
+    "Acid Arrow", "Aid", "Animal Friendship", "Animal Messenger", "Animate Dead",
+    "Animate Objects", "Arcane Hand", "Bane", "Banishment", "Bestow Curse", "Bless",
+    "Blight", "Blindness/Deafness", "Branding Smite", "Burning Hands",
+    "Call Lightning", "Chain Lightning", "Charm Person", "Circle of Death",
+    "Cloudkill", "Color Spray", "Command", "Cone of Cold", "Confusion",
+    "Conjure Animals", "Conjure Celestial", "Conjure Elemental", "Conjure Fey",
+    "Conjure Minor Elementals", "Conjure Woodland Beings", "Counterspell",
+    "Create or Destroy Water", "Create Undead", "Creation", "Cure Wounds",
+    "Delayed Blast Fireball", "Disintegrate", "Dispel Magic", "Dominate Beast",
+    "Dominate Monster", "Dominate Person", "Enhance Ability", "Etherealness",
+    "False Life", "Fireball", "Flame Blade", "Flame Strike", "Flaming Sphere", "Fly",
+    "Fog Cloud", "Freezing Sphere", "Geas", "Globe of Invulnerability",
+    "Glyph of Warding", "Guiding Bolt", "Heal", "Healing Word", "Heat Metal",
+    "Hellish Rebuke", "Heroism", "Hold Monster", "Hold Person", "Hunter's Mark",
+    "Ice Storm", "Inflict Wounds", "Insect Plague", "Invisibility", "Lightning Bolt",
+    "Longstrider", "Magic Circle", "Magic Missile", "Magic Weapon", "Major Image",
+    "Mass Cure Wounds", "Mass Healing Word", "Mass Suggestion", "Modify Memory",
+    "Moonbeam", "Phantasmal Killer", "Planar Binding", "Prayer of Healing",
+    "Private Sanctum", "Scorching Ray", "Shatter", "Sleep", "Spirit Guardians",
+    "Spiritual Weapon", "Thunderwave", "Vampiric Touch", "Wall of Fire",
+    "Wall of Ice", "Wall of Thorns",
+  ],
+};
+
 const problems = [];
 const fail = (where, message) => problems.push(`${where}: ${message}`);
 
@@ -350,7 +381,27 @@ function checkSpells(edition, spells) {
     if (!spell) fail(`${edition} spells`, `upcast list names ${name}, which is not in the data`);
     else if (!upcast.test(spell.desc)) fail(`${edition} spells ${name}`, 'is missing its printed upcast step');
   }
-  return upcasts;
+
+  // The higher-level paragraphs, checked both ways as well: every spell on the
+  // list carries one, and no other spell of that edition does.
+  let paragraphs = 0;
+  if (HIGHER_LEVELS[edition]) {
+    const listed = new Set(HIGHER_LEVELS[edition]);
+    for (const spell of spells) {
+      const carried = /Higher levels:/.test(spell.desc);
+      if (carried && !listed.has(spell.name)) {
+        fail(`${edition} spells ${spell.name}`, 'carries a higher-level paragraph that is not on the checked list');
+      }
+      if (!carried && listed.has(spell.name)) {
+        fail(`${edition} spells ${spell.name}`, 'is missing its printed higher-level paragraph');
+      }
+      if (carried) paragraphs += 1;
+    }
+    if (paragraphs !== listed.size) {
+      fail(`${edition} spells`, `${paragraphs} higher-level paragraphs, expected ${listed.size}`);
+    }
+  }
+  return { upcasts, paragraphs };
 }
 
 function checkWeapons(edition, weapons) {
@@ -638,15 +689,16 @@ function checkEdition(edition) {
       return;
     }
   }
-  const upcasts = checkSpells(edition, data.spells);
+  const { upcasts, paragraphs } = checkSpells(edition, data.spells);
   checkWeapons(edition, data.weapons);
   checkArmor(edition, data.armor);
   checkGear(edition, data.gear);
   checkFeatures(edition, data.features);
   checkFeats(edition, data.feats);
 
+  const carried = `${upcasts} upcast steps${paragraphs ? `, ${paragraphs} higher-level paragraphs` : ''}`;
   console.log(
-    `srd-${edition}.js  ${data.spells.length} spells (${upcasts} upcast steps) · ${data.weapons.length} weapons · `
+    `srd-${edition}.js  ${data.spells.length} spells (${carried}) · ${data.weapons.length} weapons · `
     + `${data.armor.length} armor · ${data.gear.length} gear · ${data.features.length} features · ${data.feats.length} feats`,
   );
 }

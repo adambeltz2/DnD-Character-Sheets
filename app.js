@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.60.0';
+const APP_VERSION = '1.61.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3496,12 +3496,15 @@ function spellStatLine(spell) {
 
 /**
  * The damage formula the SRD prints for a spell, when it has one the sheet can
- * roll. A spell with no `dice` (a utility spell, or one whose formula is only
- * in its text) returns nothing, so its row keeps just `cast`.
+ * roll. A spell can print more than one term — 5.2.1 ice knife deals 1d10
+ * piercing on a hit and 2d6 cold from the shard — and the dice roller adds
+ * every term, so the whole line is kept. A spell with no `dice` (a utility
+ * spell, or one whose formula is only in its text) returns nothing, so its row
+ * keeps just `cast`.
  */
 function spellDamageFormula(spell) {
   const dice = String((spell && spell.dice) || '').trim();
-  return /^\d*d\d+(?:\s*[+-]\s*\d+)?$/i.test(dice) ? dice.replace(/\s+/g, '') : '';
+  return /^\d*d\d+(?:\s*[+-]\s*(?:\d*d\d+|\d+))*$/i.test(dice) ? dice.replace(/\s+/g, '') : '';
 }
 
 /**
@@ -3576,8 +3579,12 @@ function upcastInterval(spell) {
 
 /**
  * The damage a spell rolls from a slot of this level: its printed formula plus
- * one printed step for every slot level above the spell's own. Without a step
- * in the text, or when the steps use different dice, it stays as printed.
+ * one printed step for every slot level above the spell's own. The step raises
+ * the first term rolled on the same die. When the formula rolls no such die —
+ * 5.2.1 ice knife prints 1d10 piercing and 2d6 cold against a 1d6 step — the
+ * step's dice are added as their own term rather than dropped, so the higher
+ * slot still rolls the die the sentence names. Without a step in the text
+ * nothing is added.
  */
 function upcastFormula(spell, slotLevel) {
   const base = spellDamageFormula(spell);
@@ -3586,11 +3593,15 @@ function upcastFormula(spell, slotLevel) {
   const extra = clamp(Math.round(num(slotLevel)) - Math.round(num(spell && spell.level)), 0, 9);
   const steps = Math.floor(extra / upcastInterval(spell));
   if (!step || !steps) return base;
-  const baseMatch = base.match(/^(\d*)d(\d+)/i);
   const stepMatch = step.match(/^(\d+)d(\d+)$/i);
-  if (!baseMatch || !stepMatch || baseMatch[2] !== stepMatch[2]) return base;
-  const count = (baseMatch[1] === '' ? 1 : Number(baseMatch[1])) + Number(stepMatch[1]) * steps;
-  return `${count}d${baseMatch[2]}${base.slice(baseMatch[0].length)}`;
+  if (!stepMatch) return base;
+  const dice = Number(stepMatch[1]) * steps;
+  const faces = stepMatch[2];
+  const term = base.match(new RegExp(`(^|[+-])(\\d*)d${faces}(?!\\d)`));
+  if (!term) return `${base}+${dice}d${faces}`;
+  const at = term.index + term[1].length;
+  const count = (term[2] === '' ? 1 : Number(term[2])) + dice;
+  return `${base.slice(0, at)}${count}d${faces}${base.slice(at + term[2].length + 1 + faces.length)}`;
 }
 
 /**

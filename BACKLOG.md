@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.61.0 | All 92 of 5.1's higher-level paragraphs are carried, a step on a die the formula does not roll is added as its own term, and 2024 ice knife rolls every part of its printed damage |
 | 1.60.0 | The printed spell and feature page shares one balanced two-column flow, and 5.1's damage spells carry their printed upcast steps |
 | 1.59.0 | A spell's damage rolls at the slot its cast just spent, one printed upcast step per slot level |
 | 1.58.0 | A cantrip's damage roll uses the die the character's level grants |
@@ -39,29 +40,29 @@ changing the code.
 
 ## Next
 
-### 1. SRD 5.1's non-damage At Higher Levels text is still abridged (S)
+### 1. Two 5.1 higher-level lines are garbled in the SRD itself (S)
 
-**Why.** 91 of the 5.1 spells print an "At Higher Levels" paragraph. 1.60.0
-added every damage or healing step (39 spells, now checked by
-`tools/verify-srd.js`), but the paragraphs that raise targets, durations,
-summons or flat values — *aid*, *heal*, *animate objects*, *bane*, *bless* — are
-still absent from the bundled text, so the SRD library reads shorter than the
-book for those spells. The app never used them, but a player copying the text
-does.
+**Why.** 1.61.0 carried the last 36 "At Higher Levels" paragraphs verbatim, and
+two of them are broken in the source document: *animal friendship* prints "you
+can affect one additional beast t level above 1st", and *animal messenger*
+prints "a spell slot of 3nd level". Both are what SRD 5.1 actually says, and
+the data keeps them that way rather than inventing wording, but a reader will
+report them as this app's typo.
 
-**Done when.** Either every 5.1 "At Higher Levels" paragraph is carried, or the
-data file states which fields are deliberately abridged so the gap is a choice
-and not an oversight.
+**Done when.** Either the two lines carry a visible note that the source prints
+them that way, or the project decides to correct them and says so in the README.
 
-### 2. A damage step on different dice is not applied (S)
+### 2. A higher-slot step that is not damage is text only (S)
 
-**Why.** 2024 *ice knife* prints `1d10` piercing base damage and a `1d6` cold
-step. The sheet only adds a step whose die matches the base formula, because it
-cannot tell which damage the extra die raises, so that row rolls `1d10` from
-every slot. Found while adding the 5.1 steps in 1.60.0.
+**Why.** Every 5.1 damage and healing step now rolls, and the rest of the
+paragraphs are carried as text, but the sheet stops there: *magic weapon*'s
++2/+3, *aid*'s extra 5 hit points, *sleep*'s and *color spray*'s extra dice,
+*dispel magic*'s and *counterspell*'s slot comparison are all still applied by
+hand.
 
-**Done when.** The sheet either rolls the step as extra dice of its own type on
-the row, or the tooltip says plainly that the higher-slot die is not applied.
+**Done when.** Either the row says what the slot buys (a line on the `cast`
+toast for the spells whose step is known) or the README says plainly that only
+damage and healing steps are applied.
 
 ## Needs a decision
 

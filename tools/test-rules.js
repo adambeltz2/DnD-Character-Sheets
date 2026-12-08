@@ -1833,8 +1833,21 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     api.upcastFormula({ level: 1, dice: '3d4 + 3', desc: 'The spell creates one more dart.' }, 5), '3d4+3');
   eq('a flat modifier survives the scaling',
     api.upcastFormula({ level: 1, dice: '2d6+3', desc: 'The damage increases by 1d6 for each slot level above 1st.' }, 2), '3d6+3');
-  eq('steps on a different die are not added',
-    api.upcastFormula({ level: 1, dice: '2d8', desc: 'The damage increases by 1d6 for each slot level above 1st.' }, 3), '2d8');
+  eq('a step on a die the formula does not roll is added as its own term',
+    api.upcastFormula({ level: 1, dice: '2d8', desc: 'The damage increases by 1d6 for each slot level above 1st.' }, 3), '2d8+2d6');
+  eq('a formula can print more than one term', api.spellDamageFormula({ dice: '1d10+2d6' }), '1d10+2d6');
+  eq('a flat modifier after two dice terms is kept', api.spellDamageFormula({ dice: '1d10 + 2d6 + 3' }), '1d10+2d6+3');
+  // 5.2.1 ice knife: 1d10 piercing on a hit, 2d6 cold from the shard, and a 1d6
+  // cold step. The step raises the cold, not the piercing, so the term it names
+  // is the one that grows.
+  const iceKnife = {
+    name: 'Ice Knife', level: 1, dice: '1d10+2d6',
+    desc: 'On a hit, the target takes 1d10 Piercing damage. The target and each creature within 5 feet of it must succeed on a Dexterity saving throw or take 2d6 Cold damage. The Cold damage increases by 1d6 for each spell slot level above 1.',
+  };
+  eq('the ice knife row rolls both printed terms', api.upcastFormula(iceKnife, 1), '1d10+2d6');
+  eq('a 2nd-level ice knife rolls one more d6 of cold', api.upcastFormula(iceKnife, 2), '1d10+3d6');
+  eq('a 9th-level ice knife rolls ten d6 of cold', api.upcastFormula(iceKnife, 9), '1d10+10d6');
+  eq('the step grows the term it names, not the first one', api.upcastStep(iceKnife), '1d6');
   eq('a ranged spell attack is an attack roll',
     api.spellIsAttack({ desc: 'Make a ranged spell attack against the target.' }), true);
   eq('a melee spell attack is an attack roll',
