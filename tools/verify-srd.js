@@ -297,6 +297,15 @@ const HIGHER_LEVELS = {
   ],
 };
 
+// Two of those paragraphs are broken in the printed document itself: SRD 5.1
+// drops “for each slo” from *animal friendship*, and prints “3nd” in *animal
+// messenger*. The wording stays exactly as printed and each carries a bracketed
+// editorial note with the intended reading, so a reader can tell the source's
+// slip from this sheet's. Exactly these two carry a note, checked both ways.
+const SIC_NOTES = {
+  2014: ["Animal Friendship", "Animal Messenger"],
+};
+
 const problems = [];
 const fail = (where, message) => problems.push(`${where}: ${message}`);
 
@@ -399,6 +408,27 @@ function checkSpells(edition, spells) {
     }
     if (paragraphs !== listed.size) {
       fail(`${edition} spells`, `${paragraphs} higher-level paragraphs, expected ${listed.size}`);
+    }
+  }
+
+  // The [sic] notes that mark the source's own garbled lines, checked both ways
+  // like the lists above: every one on the list carries a note that says what
+  // the line reads, and no other spell carries one.
+  if (SIC_NOTES[edition]) {
+    const noted = new Set(SIC_NOTES[edition]);
+    for (const spell of spells) {
+      const where = `${edition} spells ${spell.name}`;
+      const note = /\[sic [^\]]*\]/.exec(spell.desc);
+      const marked = Boolean(note) && /\bread\b/.test(note[0]);
+      if (marked && !noted.has(spell.name)) {
+        fail(where, 'carries a [sic] note that is not on the checked list');
+      }
+      if (!marked && noted.has(spell.name)) {
+        fail(where, "is missing the [sic] note that marks the SRD's own garbled line");
+      }
+    }
+    for (const name of noted) {
+      if (!spells.some((spell) => spell.name === name)) fail(`${edition} spells`, `[sic] list names ${name}, which is not in the data`);
     }
   }
   return { upcasts, paragraphs };
