@@ -110,7 +110,7 @@ const functions = [
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'cantripDamage', 'spellRollFormula',
-  'upcastMatch', 'upcastStep', 'upcastInterval', 'upcastFormula', 'castAsRitual', 'changeQty',
+  'upcastMatch', 'upcastStep', 'upcastInterval', 'upcastFormula', 'upcastIsTextOnly', 'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
   'resourceRechargeLabel', 'conditionEffect', 'conditionCaveats', 'exhaustionText',
   'armorClassParts', 'armorClassFor', 'weaponModFor', 'weaponDamageFor', 'builderAttackFor', 'classBuild',
@@ -182,7 +182,7 @@ const code = [
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula,',
-  '  upcastMatch, upcastStep, upcastInterval, upcastFormula, castAsRitual, changeQty,',
+  '  upcastMatch, upcastStep, upcastInterval, upcastFormula, upcastIsTextOnly, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
   '  resourceRechargeLabel, CLASS_RESOURCES, RESOURCE_USES_MAX, EXHAUSTION_2014,',
   '  conditionEffect, conditionCaveats, exhaustionText,',
@@ -1848,6 +1848,28 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a 2nd-level ice knife rolls one more d6 of cold', api.upcastFormula(iceKnife, 2), '1d10+3d6');
   eq('a 9th-level ice knife rolls ten d6 of cold', api.upcastFormula(iceKnife, 9), '1d10+10d6');
   eq('the step grows the term it names, not the first one', api.upcastStep(iceKnife), '1d6');
+  // A paragraph the sheet cannot roll is text only, and the cast says so: the
+  // damage and healing steps are applied by `dmg`, everything else is applied by
+  // hand from the printed text.
+  const aid = {
+    name: 'Aid', level: 2,
+    desc: 'A target\'s hit points increase by 5 for the duration. Higher levels: When you cast this spell using a spell slot of 3rd level or higher, a target\'s hit points increase by an additional 5 for each slot level above 2nd.',
+  };
+  const magicWeapon = {
+    name: 'Magic Weapon', level: 2,
+    desc: 'The weapon becomes magical. Higher levels: When you cast this spell using a spell slot of 4th level or higher, the bonus increases to +2. When you use a spell slot of 6th level or higher, the bonus increases to +3.',
+  };
+  const animateObjects = {
+    name: 'Animate Objects', level: 5, dice: '1d4',
+    desc: 'Objects come to life at your command. Higher levels: If you cast this spell using a spell slot of 6th level or higher, you can animate two additional objects for each slot level above 5th.',
+  };
+  eq('a paragraph that adds hit points is text only', api.upcastIsTextOnly(aid), true);
+  eq('a paragraph that raises a bonus is text only', api.upcastIsTextOnly(magicWeapon), true);
+  eq('a paragraph beside a printed damage formula is still text only', api.upcastIsTextOnly(animateObjects), true);
+  eq('a rolled damage step is not text only', api.upcastIsTextOnly(fireball51), false);
+  eq('a rolled healing step is not text only', api.upcastIsTextOnly(healingWord), false);
+  eq('a spell with no higher-level paragraph is not text only', api.upcastIsTextOnly({ level: 1, dice: '1d8', desc: 'A beam of light.' }), false);
+  eq('a missing spell is not text only', api.upcastIsTextOnly(null), false);
   eq('a ranged spell attack is an attack roll',
     api.spellIsAttack({ desc: 'Make a ranged spell attack against the target.' }), true);
   eq('a melee spell attack is an attack roll',

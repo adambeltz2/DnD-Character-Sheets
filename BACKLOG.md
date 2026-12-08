@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.63.0 | A higher slot that buys targets, a duration, a summon or a flat number is declared text only on the `cast` toast and in the README, while damage and healing steps keep rolling |
 | 1.62.0 | The two 5.1 higher-level lines the book itself prints garbled stay word for word, each with a bracketed **sic** note giving the reading they mean, and the data check keeps both notes in place |
 | 1.61.0 | All 92 of 5.1's higher-level paragraphs are carried, a step on a die the formula does not roll is added as its own term, and 2024 ice knife rolls every part of its printed damage |
 | 1.60.0 | The printed spell and feature page shares one balanced two-column flow, and 5.1's damage spells carry their printed upcast steps |
@@ -41,17 +42,9 @@ changing the code.
 
 ## Next
 
-### 1. A higher-slot step that is not damage is text only (S)
-
-**Why.** Every 5.1 damage and healing step now rolls, and the rest of the
-paragraphs are carried as text, but the sheet stops there: *magic weapon*'s
-+2/+3, *aid*'s extra 5 hit points, *sleep*'s and *color spray*'s extra dice,
-*dispel magic*'s and *counterspell*'s slot comparison are all still applied by
-hand.
-
-**Done when.** Either the row says what the slot buys (a line on the `cast`
-toast for the spells whose step is known) or the README says plainly that only
-damage and healing steps are applied.
+Nothing is queued for the next release. The open pieces under **Needs a
+decision** each change the product's shape, so one of them gets picked before
+it moves up here.
 
 ## Needs a decision
 
@@ -89,5 +82,9 @@ product's unofficial format to track.
 
 ## Later / parked
 
+- Restate a non-damage higher-slot step as a number on the spell row (*aid*'s +5,
+  *magic weapon*'s +2/+3) instead of pointing at the text. Parked because a
+  second hand-maintained copy of the printed paragraph is what drifts; the row
+  would need the same checked-list treatment as the upcast steps.
 - Encumbrance beyond the carried-weight line and capacity.
 - A pack-sharing link for homebrew libraries.

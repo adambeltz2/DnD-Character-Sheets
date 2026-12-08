@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.62.0';
+const APP_VERSION = '1.63.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3605,6 +3605,19 @@ function upcastFormula(spell, slotLevel) {
 }
 
 /**
+ * Whether a slot above the spell's own level buys something the sheet cannot
+ * apply itself. Every damage and healing step is rolled by `dmg`; the rest of
+ * the printed paragraphs raise targets, a duration, a summon or a flat number
+ * — aid's 5 hit points, magic weapon's +2 and +3, sleep's extra dice — which is
+ * the table's to apply. Such a spell says so on `cast` rather than leaving a
+ * spent higher slot looking as if it changed nothing.
+ */
+function upcastIsTextOnly(spell) {
+  const desc = String((spell && spell.desc) || '');
+  return /Higher levels:/.test(desc) && !upcastStep(spell);
+}
+
+/**
  * What this row's `dmg` would roll right now: a cantrip at the character's
  * level, or a levelled spell at the slot its last cast spent.
  */
@@ -3712,7 +3725,12 @@ async function castSpell(id) {
     if (slot.kind === 'pact') state.spellcasting.pact.used = num(state.spellcasting.pact.used) + 1;
     else state.spellcasting.slots[slot.index].used = num(state.spellcasting.slots[slot.index].used) + 1;
     notes.push(slot.kind === 'pact' ? `Pact slot spent (level ${slot.level})` : `Level ${slot.level} slot spent`);
-    if (slot.level > level) notes.push(`upcast from level ${level}`);
+    if (slot.level > level) {
+      notes.push(`upcast from level ${level}`);
+      // A step the sheet cannot roll is the table's to apply, so the cast says
+      // where it is instead of pretending the slot changed nothing.
+      if (upcastIsTextOnly(spellForRow(entry))) notes.push('higher-level step is text only — read it in the spell text');
+    }
   }
   state.effects = Array.isArray(state.effects) ? state.effects : [];
   if (meta.concentration) {
