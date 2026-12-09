@@ -22,6 +22,16 @@ const originsSource = fs.readFileSync(path.join(__dirname, '..', 'srd-origins.js
 const itemsSource = fs.readFileSync(path.join(__dirname, '..', 'srd-items.js'), 'utf8')
   .replace('window.SRD_ITEMS', 'globalThis.SRD_ITEMS');
 
+/** Spell names in one bundled edition, read from the payload the page loads. */
+function bundledSpellNames(file, edition) {
+  const raw = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const marker = `window.SRD["${edition}"] = `;
+  const start = raw.indexOf(marker);
+  if (start === -1) throw new Error(`could not find the ${edition} spells in ${file}`);
+  const payload = raw.slice(start + marker.length).replace(/;\s*$/, '');
+  return JSON.parse(payload).spells.map((spell) => spell.name);
+}
+
 /* ---------------------------------------------------------------- */
 /* Reading the real implementations out of app.js                     */
 /* ---------------------------------------------------------------- */
@@ -87,7 +97,8 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
   'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS',
-  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS', 'JOURNAL_FILTER_KINDS', 'SHARE_LINK_MAX', 'SHARE_BYTES_MAX'];
+  'JOURNAL_LIMIT', 'JOURNAL_SHOWN', 'JOURNAL_KINDS', 'JOURNAL_FILTER_KINDS', 'SHARE_LINK_MAX', 'SHARE_BYTES_MAX',
+  'VALUED_COMPONENTS'];
 const functions = [
   'skillBonus', 'normalize',
   'exhaustionPenalty', 'exhaustionDisadvantage', 'd20Modifier', 'rulesetKey', 'resolveRollMode', 'pickKept',
@@ -111,6 +122,7 @@ const functions = [
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
   'companionHpMax', 'companionDamage', 'companionHeal',
+  'spellComponents', 'componentRow', 'componentText', 'spendComponents',
   'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'cantripDamage', 'spellRollFormula',
   'upcastMatch', 'upcastStep', 'upcastInterval', 'upcastFormula', 'upcastIsTextOnly', 'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
@@ -184,6 +196,7 @@ const code = [
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
   '  COMPANIONS_LIMIT, companionHpMax, companionDamage, companionHeal,',
+  '  VALUED_COMPONENTS, spellComponents, componentRow, componentText, spendComponents,',
   '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula,',
   '  upcastMatch, upcastStep, upcastInterval, upcastFormula, upcastIsTextOnly, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
@@ -1747,6 +1760,96 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
     JSON.stringify(api.normalize(kept).companions), JSON.stringify(kept.companions));
 }
 
+/* 9c-c. Priced spell components come out of the pack                */
+{
+  eq('SRD 5.1 prices 52 spells', Object.keys(api.VALUED_COMPONENTS[2014]).length, 52);
+  eq('SRD 5.2.1 prices 59 spells', Object.keys(api.VALUED_COMPONENTS[2024]).length, 59);
+
+  // Every priced spell is a spell the bundle carries, in that edition.
+  for (const edition of ['2014', '2024']) {
+    const names = bundledSpellNames(edition === '2014' ? 'srd-2014.js' : 'srd-2024.js', edition);
+    const unknown = Object.keys(api.VALUED_COMPONENTS[edition]).filter((spell) => !names.includes(spell));
+    eq(`every ${edition} priced spell is in the bundled data`, unknown.join(), '');
+  }
+  const badRows = [];
+  for (const edition of ['2014', '2024']) {
+    Object.entries(api.VALUED_COMPONENTS[edition]).forEach(([spell, components]) => {
+      if (!Array.isArray(components) || !components.length) badRows.push(`${edition} ${spell}: no components`);
+      (components || []).forEach((component) => {
+        if (!component.item || !component.cost) badRows.push(`${edition} ${spell}: incomplete component`);
+        if (!/\d/.test(String(component.cost || ''))) badRows.push(`${edition} ${spell}: cost without a price`);
+        if (component.consumed !== undefined && typeof component.consumed !== 'boolean') {
+          badRows.push(`${edition} ${spell}: consumed is not a boolean`);
+        }
+      });
+    });
+  }
+  eq('every priced component has an item, a price and a spend flag', badRows.join(), '');
+
+  eq('a spell name finds its components without case', api.spellComponents('revivify', 2014).length, 1);
+  eq('the printed cost is carried', api.spellComponents('Revivify', 2024)[0].cost, '300 gp');
+  eq('a spell with no priced component is empty', api.spellComponents('Fireball', 2014).length, 0);
+  eq('an unknown spell is empty', api.spellComponents('Homebrew Blast', 2014).length, 0);
+  eq('a missing name is empty', api.spellComponents('', 2014).length, 0);
+  eq('an unknown edition reads as SRD 5.1', api.spellComponents('Revivify', 1999).length, 1);
+
+  // The editions differ where the printed components do.
+  eq('5.2.1 Bless prices a holy symbol', api.spellComponents('Bless', 2024)[0].item, 'holy symbol');
+  eq('5.1 Bless prices nothing', api.spellComponents('Bless', 2014).length, 0);
+  eq('5.2.1 prices the copper piece of detect thoughts', api.spellComponents('Detect Thoughts', 2024)[0].cost, '1 cp');
+  eq('5.1 detect thoughts prices nothing', api.spellComponents('Detect Thoughts', 2014).length, 0);
+  eq('5.1 Forcecage keeps its ruby dust', api.spellComponents('Forcecage', 2014)[0].consumed, undefined);
+  eq('5.2.1 Forcecage spends its ruby dust', api.spellComponents('Forcecage', 2024)[0].consumed, true);
+
+  const inventory = [
+    { id: 'i1', name: 'Diamond (300 gp)', qty: 2, weight: 0 },
+    { id: 'i2', name: 'Pearl', qty: 1, weight: 0 },
+    { id: 'i3', name: 'Ruby dust', qty: 0, weight: 0 },
+  ];
+  eq('a row pays for the component it names', api.componentRow(inventory, 'diamond').id, 'i1');
+  eq('the component word is matched without case', api.componentRow(inventory, 'PEARL').id, 'i2');
+  eq('a row at zero is not stock', api.componentRow(inventory, 'ruby dust'), null);
+  eq('a missing row is null', api.componentRow(inventory, 'incense'), null);
+  eq('an empty component matches nothing', api.componentRow(inventory, '  '), null);
+  eq('no inventory matches nothing', api.componentRow(null, 'diamond'), null);
+  eq('every word of the component must appear', api.componentRow([{ name: 'Jade', qty: 1 }], 'jade dust'), null);
+  eq('a component reads back with its price',
+    api.componentText({ item: 'diamond', cost: '300 gp' }), 'diamond worth 300 gp');
+
+  const pack = {
+    inventory: [
+      { id: 'd', name: 'Diamond', qty: 2 },
+      { id: 'p', name: 'Pearl (100 gp)', qty: 1 },
+    ],
+  };
+  eq('a consumed component is reported spent',
+    api.spendComponents(pack, 'Revivify', 2014).join(), 'diamond worth 300 gp spent');
+  eq('it comes off the pack', pack.inventory[0].qty, 1);
+  eq('a focus is named but not spent',
+    api.spendComponents(pack, 'Identify', 2014).join(), 'pearl worth 100 gp in the pack');
+  eq('the pearl stays in the pack', pack.inventory[1].qty, 1);
+  eq('a missing component is named with its price',
+    api.spendComponents(pack, "Heroes' Feast", 2014).join(), 'missing gem-encrusted bowl worth 1,000 gp');
+  eq('a spell with no priced component changes nothing',
+    api.spendComponents(pack, 'Fireball', 2014).length, 0);
+
+  const last = { inventory: [{ name: 'Diamond', qty: 1 }] };
+  eq('spending the last one says so',
+    api.spendComponents(last, 'Revivify', 2014)[0], 'diamond worth 300 gp spent, none left');
+  eq('the spent row stays on the sheet at zero', last.inventory[0].qty, 0);
+  eq('a row at zero cannot pay twice',
+    api.spendComponents(last, 'Raise Dead', 2014)[0], 'missing diamond worth 500 gp');
+
+  const kit = { inventory: [{ name: 'Chest', qty: 1 }, { name: 'Replica of the chest', qty: 1 }] };
+  eq('a spell with two components names both',
+    api.spendComponents(kit, 'Secret Chest', 2014).length, 2);
+  eq('a focus among two is not spent', kit.inventory[0].qty, 1);
+
+  eq('a sheet with no pack names the component missing',
+    api.spendComponents({}, 'Revivify', 2014).join(), 'missing diamond worth 300 gp');
+  eq('a missing sheet does not throw', api.spendComponents(null, 'Revivify', 2014).length, 1);
+}
+
 /* 9d. What a row shows about the weapon or spell it names              */
 {
   const longsword = {
@@ -3087,6 +3190,7 @@ console.log('  the exhaustion line under each edition, and concentration save DC
 console.log('  attacks per action: one d20 each, a 1-8 clamp, and one attack unless the row says more');
 console.log('  d20 tests from a fixed roll (advantage, crit notes, exhaustion) and timed-effect rounds');
 console.log('  weapon properties, spell stat lines, and spending a consumable one at a time');
+console.log('  priced spell components: spent when consumed, named when held, named as missing with their price');
   console.log('  class resources: Rage, Ki/Focus, Channel Divinity, Wild Shape, Second Wind, Action Surge, Indomitable,');
   console.log('  Bardic Inspiration, Sorcery points, Arcane Recovery and Stroke of Luck at every level of both SRDs');
   console.log('  level up: ASI +2/+1 choices, cap at 20, and the prepared/known preview across a level');

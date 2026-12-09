@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.64.0';
+const APP_VERSION = '1.65.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3754,6 +3754,214 @@ function castSlotFor(sheet, level, pactLevel = 0) {
   return null;
 }
 
+/*
+ * The spells whose printed components carry a price, and what each one costs.
+ * Only components the book values are here: a pinch of sand or a drop of water
+ * is not stock the sheet can count, and an unpriced focus is not a purse. The
+ * list is checked against the bundled spell names by the rules test.
+ *
+ * `item` is the word an inventory row is matched by, `cost` is the price the SRD
+ * prints, and `consumed` is true only where the spell says it uses the component
+ * up. A pearl for *identify* is a focus the caster keeps, so the sheet names it
+ * but does not spend it; the diamond for *revivify* is gone when the spell ends.
+ *
+ * SRD 5.1: 52 spells (chromatic orb is not in the bundled 5.1 list, so it is
+ * absent here too). SRD 5.2.1: 59 spells, adding Bless's holy symbol, chromatic
+ * orb, the copper pieces of detect thoughts and gentle repose, the flask for
+ * protection from evil and good, Summon Dragon and True Strike's weapon.
+ */
+const VALUED_COMPONENTS = {
+  2014: {
+    'Arcane Lock': [{ item: 'gold dust', cost: '25 gp', consumed: true }],
+    'Arcane Sword': [{ item: 'platinum sword', cost: '250 gp' }],
+    'Astral Projection': [
+      { item: 'jacinth', cost: '1,000 gp', consumed: true },
+      { item: 'silver bar', cost: '100 gp', consumed: true },
+    ],
+    Augury: [{ item: 'divinatory tokens', cost: '25 gp' }],
+    Awaken: [{ item: 'agate', cost: '1,000 gp', consumed: true }],
+    'Circle of Death': [{ item: 'black pearl', cost: '500 gp' }],
+    Clairvoyance: [{ item: 'focus', cost: '100 gp' }],
+    Clone: [
+      { item: 'diamond', cost: '1,000 gp', consumed: true },
+      { item: 'vessel', cost: '2,000 gp' },
+    ],
+    Contingency: [{ item: 'statuette', cost: '1,500 gp' }],
+    'Continual Flame': [{ item: 'ruby dust', cost: '50 gp', consumed: true }],
+    'Create Undead': [{ item: 'black onyx', cost: '150 gp', consumed: true }],
+    Divination: [{ item: 'incense', cost: '25 gp', consumed: true }],
+    'Find Familiar': [{ item: 'incense', cost: '10 gp', consumed: true }],
+    'Find the Path': [{ item: 'divination tools', cost: '100 gp' }],
+    Forbiddance: [{ item: 'ruby dust', cost: '1,000 gp' }],
+    Forcecage: [{ item: 'ruby dust', cost: '1,500 gp' }],
+    Gate: [{ item: 'diamond', cost: '5,000 gp' }],
+    'Glyph of Warding': [{ item: 'diamond dust', cost: '200 gp', consumed: true }],
+    'Greater Restoration': [{ item: 'diamond dust', cost: '100 gp', consumed: true }],
+    'Guards and Wards': [{ item: 'silver rod', cost: '10 gp' }],
+    Hallow: [{ item: 'incense', cost: '1,000 gp', consumed: true }],
+    "Heroes' Feast": [{ item: 'gem-encrusted bowl', cost: '1,000 gp', consumed: true }],
+    'Holy Aura': [{ item: 'reliquary', cost: '1,000 gp' }],
+    Identify: [{ item: 'pearl', cost: '100 gp' }],
+    'Illusory Script': [{ item: 'lead-based ink', cost: '10 gp', consumed: true }],
+    Imprisonment: [{ item: 'statuette', cost: '500 gp per Hit Die' }],
+    'Instant Summons': [{ item: 'sapphire', cost: '1,000 gp' }],
+    'Legend Lore': [
+      { item: 'incense', cost: '250 gp', consumed: true },
+      { item: 'ivory strips', cost: '50 gp' },
+    ],
+    'Magic Circle': [{ item: 'powdered silver', cost: '100 gp', consumed: true }],
+    'Magic Jar': [{ item: 'gem', cost: '500 gp' }],
+    'Magic Mouth': [{ item: 'jade dust', cost: '10 gp', consumed: true }],
+    'Magnificent Mansion': [{ item: 'silver spoon', cost: '5 gp' }],
+    Nondetection: [{ item: 'diamond dust', cost: '25 gp', consumed: true }],
+    'Planar Binding': [{ item: 'jewel', cost: '1,000 gp', consumed: true }],
+    'Plane Shift': [{ item: 'metal rod', cost: '250 gp' }],
+    'Programmed Illusion': [{ item: 'jade dust', cost: '25 gp' }],
+    'Project Image': [{ item: 'replica', cost: '5 gp' }],
+    'Raise Dead': [{ item: 'diamond', cost: '500 gp', consumed: true }],
+    Reincarnate: [{ item: 'rare oils', cost: '1,000 gp', consumed: true }],
+    Resurrection: [{ item: 'diamond', cost: '1,000 gp', consumed: true }],
+    Revivify: [{ item: 'diamond', cost: '300 gp', consumed: true }],
+    Scrying: [{ item: 'focus', cost: '1,000 gp' }],
+    'Secret Chest': [
+      { item: 'chest', cost: '5,000 gp' },
+      { item: 'replica', cost: '50 gp' },
+    ],
+    Sequester: [{ item: 'gem dust', cost: '5,000 gp', consumed: true }],
+    Shapechange: [{ item: 'jade circlet', cost: '1,500 gp' }],
+    Simulacrum: [{ item: 'powdered ruby', cost: '1,500 gp', consumed: true }],
+    Stoneskin: [{ item: 'diamond dust', cost: '100 gp', consumed: true }],
+    Symbol: [{ item: 'powdered diamond', cost: '1,000 gp', consumed: true }],
+    'Teleportation Circle': [{ item: 'rare inks', cost: '50 gp', consumed: true }],
+    'True Resurrection': [{ item: 'diamond', cost: '25,000 gp', consumed: true }],
+    'True Seeing': [{ item: 'ointment', cost: '25 gp', consumed: true }],
+    'Warding Bond': [{ item: 'platinum ring', cost: '50 gp' }],
+  },
+  2024: {
+    'Arcane Lock': [{ item: 'gold dust', cost: '25 gp', consumed: true }],
+    'Arcane Sword': [{ item: 'miniature sword', cost: '250 gp' }],
+    'Astral Projection': [
+      { item: 'jacinth', cost: '1,000 gp', consumed: true },
+      { item: 'silver bar', cost: '100 gp', consumed: true },
+    ],
+    Augury: [{ item: 'divinatory tokens', cost: '25 gp' }],
+    Awaken: [{ item: 'agate', cost: '1,000 gp', consumed: true }],
+    Bless: [{ item: 'holy symbol', cost: '5 gp' }],
+    'Chromatic Orb': [{ item: 'diamond', cost: '50 gp' }],
+    'Circle of Death': [{ item: 'black pearl', cost: '500 gp' }],
+    Clairvoyance: [{ item: 'focus', cost: '100 gp' }],
+    Clone: [
+      { item: 'diamond', cost: '1,000 gp', consumed: true },
+      { item: 'vessel', cost: '2,000 gp' },
+    ],
+    Contingency: [{ item: 'statuette', cost: '1,500 gp' }],
+    'Continual Flame': [{ item: 'ruby dust', cost: '50 gp', consumed: true }],
+    'Create Undead': [{ item: 'black onyx', cost: '150 gp', consumed: true }],
+    'Detect Thoughts': [{ item: 'copper piece', cost: '1 cp' }],
+    Divination: [{ item: 'incense', cost: '25 gp', consumed: true }],
+    'Find Familiar': [{ item: 'incense', cost: '10 gp', consumed: true }],
+    'Find the Path': [{ item: 'divination tools', cost: '100 gp' }],
+    Forbiddance: [{ item: 'ruby dust', cost: '1,000 gp' }],
+    Forcecage: [{ item: 'ruby dust', cost: '1,500 gp', consumed: true }],
+    Gate: [{ item: 'diamond', cost: '5,000 gp' }],
+    'Gentle Repose': [{ item: 'copper pieces', cost: '2 cp', consumed: true }],
+    'Glyph of Warding': [{ item: 'diamond dust', cost: '200 gp', consumed: true }],
+    'Greater Restoration': [{ item: 'diamond dust', cost: '100 gp', consumed: true }],
+    'Guards and Wards': [{ item: 'silver rod', cost: '10 gp' }],
+    Hallow: [{ item: 'incense', cost: '1,000 gp', consumed: true }],
+    "Heroes' Feast": [{ item: 'gem-encrusted bowl', cost: '1,000 gp', consumed: true }],
+    'Holy Aura': [{ item: 'reliquary', cost: '1,000 gp' }],
+    Identify: [{ item: 'pearl', cost: '100 gp' }],
+    'Illusory Script': [{ item: 'ink', cost: '10 gp', consumed: true }],
+    Imprisonment: [{ item: 'statuette', cost: '5,000 gp' }],
+    'Instant Summons': [{ item: 'sapphire', cost: '1,000 gp' }],
+    'Legend Lore': [
+      { item: 'incense', cost: '250 gp', consumed: true },
+      { item: 'ivory strips', cost: '50 gp' },
+    ],
+    'Magic Circle': [{ item: 'powdered silver', cost: '100 gp', consumed: true }],
+    'Magic Jar': [{ item: 'gem', cost: '500 gp' }],
+    'Magic Mouth': [{ item: 'jade dust', cost: '10 gp', consumed: true }],
+    'Magnificent Mansion': [{ item: 'miniature door', cost: '15 gp' }],
+    Nondetection: [{ item: 'diamond dust', cost: '25 gp', consumed: true }],
+    'Planar Binding': [{ item: 'jewel', cost: '1,000 gp', consumed: true }],
+    'Plane Shift': [{ item: 'metal rod', cost: '250 gp' }],
+    'Programmed Illusion': [{ item: 'jade dust', cost: '25 gp' }],
+    'Project Image': [{ item: 'statuette', cost: '5 gp' }],
+    'Protection from Evil and Good': [{ item: 'holy water', cost: '25 gp', consumed: true }],
+    'Raise Dead': [{ item: 'diamond', cost: '500 gp', consumed: true }],
+    Reincarnate: [{ item: 'rare oils', cost: '1,000 gp', consumed: true }],
+    Resurrection: [{ item: 'diamond', cost: '1,000 gp', consumed: true }],
+    Revivify: [{ item: 'diamond', cost: '300 gp', consumed: true }],
+    Scrying: [{ item: 'focus', cost: '1,000 gp' }],
+    'Secret Chest': [
+      { item: 'chest', cost: '5,000 gp' },
+      { item: 'replica', cost: '50 gp' },
+    ],
+    Sequester: [{ item: 'gem dust', cost: '5,000 gp', consumed: true }],
+    Shapechange: [{ item: 'jade circlet', cost: '1,500 gp' }],
+    Simulacrum: [{ item: 'powdered ruby', cost: '1,500 gp', consumed: true }],
+    Stoneskin: [{ item: 'diamond dust', cost: '100 gp', consumed: true }],
+    'Summon Dragon': [{ item: 'dragon object', cost: '500 gp' }],
+    Symbol: [{ item: 'powdered diamond', cost: '1,000 gp', consumed: true }],
+    'Teleportation Circle': [{ item: 'rare inks', cost: '50 gp', consumed: true }],
+    'True Resurrection': [{ item: 'diamond', cost: '25,000 gp', consumed: true }],
+    'True Seeing': [{ item: 'mushroom powder', cost: '25 gp', consumed: true }],
+    'True Strike': [{ item: 'weapon', cost: '1 cp' }],
+    'Warding Bond': [{ item: 'platinum ring', cost: '50 gp' }],
+  },
+};
+
+/** The priced components the printed line of this spell names, if any. */
+function spellComponents(name, ruleset) {
+  const table = VALUED_COMPONENTS[ruleset] || VALUED_COMPONENTS[2014];
+  const wanted = String(name || '').trim().toLowerCase();
+  if (!wanted) return [];
+  const key = Object.keys(table).find((spell) => spell.toLowerCase() === wanted);
+  return key ? table[key] : [];
+}
+
+/**
+ * The inventory row that pays for a component. Every word of the component's
+ * name must appear in the row's, so `Diamond (300 gp)` pays for a diamond and
+ * `Ruby dust` for ruby dust. A row at zero is not stock: it stays on the sheet
+ * to restock, never to be spent again.
+ */
+function componentRow(inventory, item) {
+  const words = String(item || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  return (Array.isArray(inventory) ? inventory : []).find((row) => {
+    if (!isObject(row) || num(row.qty) <= 0) return false;
+    const name = String(row.name || '').toLowerCase();
+    return words.every((word) => name.includes(word));
+  }) || null;
+}
+
+/** How a component is named in the cast toast and the journal. */
+function componentText(component) {
+  return `${component.item} worth ${component.cost}`;
+}
+
+/**
+ * What a cast does to the pack, in the words the toast and journal show. A
+ * consumed component is spent one at a time; a focus the spell only needs is
+ * named as held; anything the pack does not hold is named as missing. The cast
+ * itself is never refused for a component: the table already cast the spell,
+ * and the sheet writes down what it cost.
+ */
+function spendComponents(sheet, name, ruleset) {
+  const components = spellComponents(name, ruleset);
+  const inventory = isObject(sheet) && Array.isArray(sheet.inventory) ? sheet.inventory : [];
+  return components.map((component) => {
+    const row = componentRow(inventory, component.item);
+    const label = componentText(component);
+    if (!row) return `missing ${label}`;
+    if (!component.consumed) return `${label} in the pack`;
+    row.qty = changeQty(row.qty, -1);
+    return `${label} spent${num(row.qty) > 0 ? '' : ', none left'}`;
+  });
+}
+
 /**
  * Casting a spell is the bookkeeping a table forgets: one slot spent, the
  * concentration line set, and its duration started on the round timer. The
@@ -3823,6 +4031,9 @@ async function castSpell(id) {
   } else if (meta.duration) {
     notes.push(meta.duration);
   }
+  // A priced component is stock the pack can count, so a cast spends what the
+  // printed line says it uses up and names a focus it only needs to hold.
+  notes.push(...spendComponents(state, name, rulesetKey()));
   journalAdd(state, 'cast', `${name}${level ? ` (level ${level})` : ''}: ${notes.filter(Boolean).join(' · ')}`);
   commit();
   toast(`${name} cast`, notes.filter(Boolean).join(' · '));
