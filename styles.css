@@ -931,6 +931,40 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 .effect-row.is-expired .effect-rounds span { color: var(--text); font-weight: 600; }
 .effect-empty { margin: 6px 0 0; }
 
+/* --------------------------- companions & summons --------------------------- */
+
+.companions-card .card-head { margin-bottom: 4px; }
+.companion-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 62px 24px;
+  grid-template-areas:
+    'name ac remove'
+    'hp hp hp'
+    'attack attack attack'
+    'notes notes notes';
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-soft);
+}
+.companion-row:first-of-type { border-top: 0; padding-top: 0; }
+.companion-name { grid-area: name; font-weight: 600; }
+.companion-ac { grid-area: ac; display: flex; align-items: center; gap: 4px; }
+.companion-ac .label { margin: 0; }
+.companion-ac input { width: 38px; padding: 5px 4px; text-align: center; }
+.companion-hp { grid-area: hp; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.companion-hp .label { margin: 0; }
+.companion-hp input { width: 48px; padding: 5px 4px; text-align: center; }
+.companion-remove { grid-area: remove; justify-self: end; }
+.companion-attack { grid-area: attack; }
+.companion-notes { grid-area: notes; }
+/* Paper carries the note itself: a textarea prints only what fits its rows. */
+.companion-print-notes { grid-area: notes; display: none; }
+/* A creature at 0 HP stays on the sheet, read as down rather than missing. */
+.companion-row.is-down .companion-name,
+.companion-row.is-down .companion-hp input { color: var(--muted); }
+.companion-down { font-size: 11px; font-weight: 600; color: var(--text); }
+
 /* ----------------------------- rows (attacks / inventory / spells) ----------------------------- */
 
 .attack-row,
@@ -2441,6 +2475,18 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   .attacks-card:not([data-multi="true"]) .attack-row { grid-template-columns: minmax(0, 1.35fr) 128px minmax(0, 1.25fr) auto; }
   .attack-count { display: none !important; }
   .attacks-card[data-multi="true"] .attack-row .attack-count[data-multi="true"] { display: inline-flex !important; }
+
+  /* A companion prints as the small stat block it is, with the − and + gone. */
+  .companion-row {
+    grid-template-columns: minmax(0, 1fr) 40pt auto;
+    gap: 2pt 6pt;
+    padding: 4pt 0;
+  }
+  .companion-ac input, .companion-hp input { width: 26pt; padding: 1pt 0 !important; }
+  .companion-hp { gap: 3pt; }
+  .companion-down { font-size: 8pt; }
+  .companion-notes { display: none !important; }
+  .companion-print-notes { display: block; margin: 1pt 0 0; font-size: 8pt; line-height: 1.3; white-space: pre-line; }
 
   /* The paper carries the held spell and the ticked conditions, not the
      chips, save box or anything else that only works on screen. */

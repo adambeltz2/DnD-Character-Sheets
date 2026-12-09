@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.63.0';
+const APP_VERSION = '1.64.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -39,6 +39,9 @@ const ROLL_DICE_MAX = 4;
 const EFFECT_ROUNDS_DEFAULT = 10;
 const EFFECT_ROUNDS_MAX = 999;
 const EFFECTS_LIMIT = 20;
+/* The creatures that fight beside the character. Each row is a small stat block,
+   and the list is bounded so a hand-edited save cannot fill the card. */
+const COMPANIONS_LIMIT = 12;
 /* The most a stored class-resource spend can hold before it is clamped. */
 const RESOURCE_USES_MAX = 99;
 
@@ -660,6 +663,7 @@ function defaultState() {
     languages: [],
     // Class resources are derived from class and level; only the spend is stored.
     resources: {},
+    companions: [],
     effects: [],
     journal: [],
     notes: '',
@@ -777,6 +781,28 @@ function normalize(sheet) {
   };
   sheet.tools = nameRows(sheet.tools);
   sheet.languages = nameRows(sheet.languages);
+  // A companion is the small stat block a familiar or a summon needs: a name,
+  // its armour class, its hit points and the lines beside them. The name is
+  // trimmed and the numbers clamped, so nothing here can show hit points the
+  // creature could never have. An emptied name drops the row.
+  sheet.companions = (Array.isArray(sheet.companions) ? sheet.companions : [])
+    .map((companion) => {
+      const row = isObject(companion) ? companion : { name: companion };
+      const name = String(row.name || '').trim().slice(0, 60);
+      if (!name) return null;
+      const hpMax = companionHpMax(row.hpMax);
+      return {
+        id: row.id ? String(row.id) : uid(),
+        name,
+        ac: clamp(Math.round(num(row.ac, 10)), 0, 40),
+        hpMax,
+        hpCur: clamp(Math.round(num(row.hpCur, hpMax)), 0, hpMax),
+        attack: String(row.attack || '').trim().slice(0, 80),
+        notes: String(row.notes || '').trim().slice(0, 400),
+      };
+    })
+    .filter(Boolean)
+    .slice(0, COMPANIONS_LIMIT);
   // A timed effect is a name and the rounds it has left. An emptied name is
   // dropped and the count is clamped, so a hand-edited save cannot start a
   // countdown from a number the sheet could never write.
@@ -3134,7 +3160,8 @@ function resolveListItem(list, id) {
   if (list === 'slots') return state.spellcasting.slots[num(id)];
   if (list === 'spells') return state.spellcasting.spells.find((item) => item.id === id);
   if (list === 'attacks' || list === 'inventory' || list === 'features'
-    || list === 'tools' || list === 'languages' || list === 'effects') {
+    || list === 'tools' || list === 'languages' || list === 'effects'
+    || list === 'companions') {
     return state[list].find((item) => item.id === id);
   }
   return null;
@@ -3209,6 +3236,16 @@ function handleField(target) {
     }
     // Rounds left on an effect are whole, never negative and never fractional.
     if (list === 'effects' && field === 'rounds') item.rounds = effectRounds(item.rounds);
+    // A companion's armour class and hit points are whole, and current HP is
+    // never above the maximum: a maximum typed lower brings it down with it.
+    if (list === 'companions' && (field === 'ac' || field === 'hpMax')) {
+      item.hpMax = companionHpMax(item.hpMax);
+      item.ac = clamp(Math.round(num(item.ac, 10)), 0, 40);
+      item.hpCur = clamp(Math.round(num(item.hpCur, item.hpMax)), 0, item.hpMax);
+    }
+    if (list === 'companions' && field === 'hpCur') {
+      item.hpCur = clamp(Math.round(num(item.hpCur, 0)), 0, companionHpMax(item.hpMax));
+    }
     if (before && attackMatches(item, before)) {
       const after = attackDerivation(item, state.abilities, state.meta.level, sheetWeapons());
       if (after) {
@@ -3293,6 +3330,38 @@ function tickEffects(effects) {
   return (effects || []).map((effect) => (
     isObject(effect) ? { ...effect, rounds: Math.max(0, effectRounds(effect.rounds) - 1) } : effect
   ));
+}
+
+/**
+ * A companion's maximum hit points, clamped like every other number a save or
+ * an import can carry. Zero is legal: a stat block may leave the number blank.
+ */
+function companionHpMax(value) {
+  return clamp(Math.round(num(value, 1)), 0, 999);
+}
+
+/**
+ * A companion's hit points after damage: temporary hit points are not part of
+ * this model, so the number comes straight off and stops at zero. The row it was
+ * handed is left alone; the caller writes the result back.
+ */
+function companionDamage(companion, amount) {
+  if (!isObject(companion)) return { taken: 0, hpCur: 0, down: false };
+  const max = companionHpMax(companion.hpMax);
+  const cur = clamp(Math.round(num(companion && companion.hpCur, max)), 0, max);
+  const total = Math.max(0, Math.round(num(amount)));
+  const hpCur = Math.max(0, cur - total);
+  return { taken: cur - hpCur, hpCur, down: hpCur === 0 };
+}
+
+/** Healing a companion stops at its maximum and never goes below zero. */
+function companionHeal(companion, amount) {
+  if (!isObject(companion)) return { healed: 0, hpCur: 0 };
+  const max = companionHpMax(companion.hpMax);
+  const cur = clamp(Math.round(num(companion && companion.hpCur, max)), 0, max);
+  const total = Math.max(0, Math.round(num(amount)));
+  const hpCur = Math.min(max, cur + total);
+  return { healed: hpCur - cur, hpCur };
 }
 
 /**
@@ -4309,11 +4378,13 @@ const ADD_ROW_FACTORIES = {
   tools: () => ({ id: uid(), name: '' }),
   languages: () => ({ id: uid(), name: '' }),
   effects: () => ({ id: uid(), name: 'New effect', rounds: EFFECT_ROUNDS_DEFAULT }),
+  companions: () => ({ id: uid(), name: 'New companion', ac: 10, hpMax: 4, hpCur: 4, attack: '', notes: '' }),
 };
 
 const FOCUS_PREFIX = {
   attacks: 'attack', spells: 'spell', inventory: 'item', features: 'feature', tools: 'tool', languages: 'lang',
   effects: 'effect',
+  companions: 'companion',
 };
 
 function addRow(list) {
@@ -9494,6 +9565,8 @@ function renderAttacks() {
         <div class="head-actions">
           ${mastery ? `<span class="hint${mastered > mastery ? ' inv-over' : ''}">Mastery ${mastered} / ${mastery}</span>` : ''}
           <button type="button" class="mini-btn" data-action="open-srd" data-tab="weapons" title="Add a weapon from the SRD">SRD</button>
+          <button type="button" class="mini-btn" data-action="add-row" data-list="companions"
+            title="Add a familiar, a beast companion or a summon">+ Companion</button>
           <button type="button" class="btn small" data-action="add-row" data-list="attacks">+ Add attack</button>
         </div>
       </div>
@@ -9976,6 +10049,70 @@ function renderJournal() {
     </section>`;
 }
 
+/**
+ * The creatures the character brings to the fight: a familiar, a beast
+ * companion, an animal the druid conjured or the form Wild Shape took. Each row
+ * holds the numbers a stat block turns on, so a hit is ticked off here instead
+ * of on scrap paper. Nothing is derived from the character: the sheet does not
+ * guess at a creature it does not carry. The card is left off while the list is
+ * empty, and **+ Companion** in the Attacks card adds the first one.
+ */
+function renderCompanions() {
+  const companions = Array.isArray(state.companions) ? state.companions : [];
+  if (!companions.length) return '';
+  return `
+    <section class="card companions-card" aria-label="Companions and summons">
+      <div class="card-head">
+        <h2>Companions &amp; Summons</h2>
+        <div class="head-actions">
+          <button type="button" class="btn small" data-action="add-row" data-list="companions">+ Companion</button>
+        </div>
+      </div>
+      ${companions.map((companion) => {
+        const max = companionHpMax(companion.hpMax);
+        const cur = clamp(Math.round(num(companion.hpCur, max)), 0, max);
+        const down = max > 0 && cur === 0;
+        const who = esc(companion.name || 'this companion');
+        return `
+        <div class="companion-row${down ? ' is-down' : ''}">
+          <input type="text" class="companion-name" data-list="companions" data-id="${companion.id}" data-field="name"
+            data-focus-key="companion-${companion.id}-name" value="${esc(companion.name)}"
+            placeholder="Name" aria-label="Companion name">
+          <label class="companion-ac">
+            <span class="label">AC</span>
+            <input type="number" min="0" max="40" data-list="companions" data-id="${companion.id}" data-field="ac"
+              data-focus-key="companion-${companion.id}-ac" value="${esc(companion.ac)}"
+              aria-label="Armor class of ${who}">
+          </label>
+          <div class="companion-hp" role="group" aria-label="Hit points of ${who}: ${cur} of ${max}${down ? ', down' : ''}">
+            <span class="label">HP</span>
+            <input type="number" min="0" max="${max}" data-list="companions" data-id="${companion.id}" data-field="hpCur"
+              data-focus-key="companion-${companion.id}-hpCur" value="${cur}"
+              aria-label="Current hit points of ${who}">
+            <span aria-hidden="true">/</span>
+            <input type="number" min="0" max="999" data-list="companions" data-id="${companion.id}" data-field="hpMax"
+              data-focus-key="companion-${companion.id}-hpMax" value="${max}"
+              aria-label="Maximum hit points of ${who}">
+            <button type="button" class="mini-btn" data-action="companion-damage" data-id="${companion.id}"
+              ${down ? 'disabled' : ''} title="Take one hit point off" aria-label="Take one hit point off ${who}">−</button>
+            <button type="button" class="mini-btn" data-action="companion-heal" data-id="${companion.id}"
+              title="Give one hit point back" aria-label="Give one hit point back to ${who}">+</button>
+            ${down ? '<span class="companion-down">down</span>' : ''}
+          </div>
+          <button type="button" class="icon-btn companion-remove" data-action="remove-row" data-list="companions" data-id="${companion.id}"
+            aria-label="Remove ${who}">×</button>
+          <input type="text" class="companion-attack" data-list="companions" data-id="${companion.id}" data-field="attack"
+            data-focus-key="companion-${companion.id}-attack" value="${esc(companion.attack)}"
+            placeholder="Attack: +4 to hit, 1d6+2 piercing" aria-label="Attack of ${who}">
+          <textarea rows="2" class="companion-notes" data-list="companions" data-id="${companion.id}" data-field="notes"
+            data-focus-key="companion-${companion.id}-notes" placeholder="What it can do…"
+            aria-label="Notes on ${who}">${esc(companion.notes)}</textarea>
+          ${companion.notes ? `<p class="companion-print-notes">${esc(companion.notes)}</p>` : ''}
+        </div>`;
+      }).join('')}
+    </section>`;
+}
+
 /*
  * The start screen: the only place a character begins. It is the whole page on
  * a first visit, and the same screen over an existing sheet when **New
@@ -10074,6 +10211,7 @@ function view() {
         <div class="col">
           ${renderCombat(pb)}
           ${renderAttacks()}
+          ${renderCompanions()}
           ${renderSpells()}
           ${renderFeatures()}
           ${renderNotes()}
@@ -10484,6 +10622,19 @@ app.addEventListener('click', (event) => {
     case 'spend-effect-round':
       stepEffectRound(id);
       break;
+    case 'companion-damage':
+    case 'companion-heal': {
+      const companion = (state.companions || []).find((entry) => entry.id === id);
+      if (!companion) break;
+      const heal = action === 'companion-heal';
+      const result = heal ? companionHeal(companion, 1) : companionDamage(companion, 1);
+      if (heal && !result.healed) break;
+      if (!heal && !result.taken) break;
+      companion.hpCur = result.hpCur;
+      commit();
+      if (!heal && result.down) toast(`${companion.name || 'Companion'} is down`, '0 HP.');
+      break;
+    }
     case 'item-qty':
       stepItemQty(id, num(trigger.dataset.delta));
       break;

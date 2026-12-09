@@ -83,6 +83,7 @@ const constants = ['num', 'clamp', 'uid', 'isObject', 'ABILITIES', 'SKILLS', 'RU
   'CLASS_BUILD', 'BUILDER_SCORES', 'SRD_SPECIES', 'SRD_RACES', 'SRD_ALIGNMENTS', 'FEATURE_NAME_ALIASES',
   'SRD_BACKGROUNDS', 'SLOT_TABLES', 'PACT_SLOT_COUNTS', 'CLASS_CASTER', 'DEATH_SAVE_TARGET', 'CONDITIONS',
   'ATTUNEMENT_LIMIT', 'ATTACKS_PER_ACTION_MAX', 'EFFECT_ROUNDS_DEFAULT', 'EFFECT_ROUNDS_MAX', 'EFFECTS_LIMIT',
+  'COMPANIONS_LIMIT',
   'CLASS_RESOURCES', 'RESOURCE_USES_MAX', 'EXHAUSTION_2014', 'SPELL_CANTRIPS', 'SPELL_LIMITS',
   'SRD_SUBCLASSES', 'SPECIES_ASI_2014', 'WEAPON_MASTERY', 'SUBCLASS_LEVEL_2014', 'XP_THRESHOLDS',
   'STORAGE_KEY', 'HISTORY_KEY', 'HISTORY_LIMIT', 'CHECKPOINT_IDLE', 'CHECKPOINT_INTERVAL', 'ROLL_DICE_MAX', 'AC_PARTS',
@@ -109,6 +110,7 @@ const functions = [
   'attunedCount', 'attunementOver', 'attackCount',
   'd20Test', 'attackRolls', 'rollSumText', 'rollMathText', 'rollLogText', 'dcVerdict', 'damageHp', 'healHp',
   'durationRounds', 'castSlotFor', 'rollDiceFaces', 'parseDice', 'effectRounds', 'effectExpired', 'tickEffects',
+  'companionHpMax', 'companionDamage', 'companionHeal',
   'weaponPropertyLine', 'spellStatLine', 'spellDamageFormula', 'spellIsAttack', 'cantripDamage', 'spellRollFormula',
   'upcastMatch', 'upcastStep', 'upcastInterval', 'upcastFormula', 'upcastIsTextOnly', 'castAsRitual', 'changeQty',
   'levelStep', 'rageDamage', 'classResourceList', 'resourceUsed', 'setResourceUsed', 'rechargedUses',
@@ -181,6 +183,7 @@ const code = [
   '  ATTACKS_PER_ACTION_MAX, attackCount, EFFECT_ROUNDS_DEFAULT, EFFECT_ROUNDS_MAX, EFFECTS_LIMIT,',
   '  d20Test, attackRolls, rollSumText, rollMathText, rollLogText, dcVerdict, damageHp, healHp,',
   '  durationRounds, castSlotFor, rollDiceFaces, parseDice, ROLL_DICE_MAX, effectRounds, effectExpired, tickEffects,',
+  '  COMPANIONS_LIMIT, companionHpMax, companionDamage, companionHeal,',
   '  weaponPropertyLine, spellStatLine, spellDamageFormula, spellIsAttack, cantripDamage, spellRollFormula,',
   '  upcastMatch, upcastStep, upcastInterval, upcastFormula, upcastIsTextOnly, castAsRitual, changeQty,',
   '  levelStep, rageDamage, classResourceList, resourceUsed, setResourceUsed, rechargedUses,',
@@ -1687,6 +1690,61 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('the list is capped', normalized((s) => {
     s.effects = Array.from({ length: api.EFFECTS_LIMIT + 5 }, (_, index) => ({ name: `Effect ${index}`, rounds: 2 }));
   }).effects.length, api.EFFECTS_LIMIT);
+}
+
+/* 9c-b. Companions keep their own hit points                        */
+{
+  eq('a missing maximum falls back to one', api.companionHpMax(undefined), 1);
+  eq('a maximum of zero is kept', api.companionHpMax(0), 0);
+  eq('a negative maximum clamps to zero', api.companionHpMax(-4), 0);
+  eq('a fractional maximum rounds', api.companionHpMax(6.6), 7);
+  eq('a huge maximum clamps', api.companionHpMax(5000), 999);
+
+  const owl = { hpMax: 3, hpCur: 3 };
+  eq('damage comes off a companion', api.companionDamage(owl, 2).hpCur, 1);
+  eq('damage reports what was taken', api.companionDamage(owl, 2).taken, 2);
+  eq('damage stops at zero', api.companionDamage(owl, 50).hpCur, 0);
+  eq('a friend only takes what it had', api.companionDamage(owl, 50).taken, 3);
+  eq('zero hit points reads as down', api.companionDamage(owl, 3).down, true);
+  eq('a companion above zero is not down', api.companionDamage(owl, 1).down, false);
+  eq('the companion it was handed is left alone', owl.hpCur, 3);
+  eq('negative damage is ignored', api.companionDamage(owl, -3).hpCur, 3);
+  eq('a missing companion takes nothing', api.companionDamage(null, 4).taken, 0);
+  eq('hit points above the maximum are read down first',
+    api.companionDamage({ hpMax: 5, hpCur: 9 }, 1).taken, 1);
+
+  eq('healing stops at the maximum', api.companionHeal({ hpMax: 5, hpCur: 4 }, 10).hpCur, 5);
+  eq('healing reports what it gave back', api.companionHeal({ hpMax: 5, hpCur: 4 }, 10).healed, 1);
+  eq('a full companion is given nothing', api.companionHeal({ hpMax: 5, hpCur: 5 }, 2).healed, 0);
+  eq('a fraction of healing rounds up', api.companionHeal({ hpMax: 5, hpCur: 1 }, 2.6).hpCur, 4);
+  eq('healing a missing row gives nothing', api.companionHeal(null, 2).healed, 0);
+
+  // normalize keeps the row a save can hold and clamps the rest.
+  eq('companions default to an empty list', JSON.stringify(normalized(() => {}).companions), '[]');
+  const kept = normalized((s) => {
+    s.companions = [
+      { name: ' Find Familiar ', ac: 13, hpMax: 3, hpCur: 1, attack: ' +4, 1d4+2', notes: ' Owl ' },
+      { name: '' },
+      { name: 'Raven', ac: 99, hpMax: -2, hpCur: 8 },
+      'Wolf',
+    ];
+  });
+  eq('the named companions survive', kept.companions.map((companion) => companion.name).join(), 'Find Familiar,Raven,Wolf');
+  eq('the stat block is kept as written',
+    `${kept.companions[0].ac} ${kept.companions[0].hpMax} ${kept.companions[0].hpCur} ${kept.companions[0].attack} ${kept.companions[0].notes}`,
+    '13 3 1 +4, 1d4+2 Owl');
+  eq('an emptied name drops the row', kept.companions.length, 3);
+  eq('armour class over the cap clamps', kept.companions[1].ac, 40);
+  eq('a negative maximum clamps to zero', kept.companions[1].hpMax, 0);
+  eq('hit points above the maximum clamp down', kept.companions[1].hpCur, 0);
+  eq('a bare name becomes a full row', `${kept.companions[2].ac} ${kept.companions[2].hpMax}`, '10 1');
+  ok('every companion gets an id',
+    kept.companions.every((companion) => typeof companion.id === 'string' && companion.id.length > 0));
+  eq('the list is capped', normalized((s) => {
+    s.companions = Array.from({ length: api.COMPANIONS_LIMIT + 3 }, (_, index) => ({ name: `Companion ${index}` }));
+  }).companions.length, api.COMPANIONS_LIMIT);
+  eq('normalize is still idempotent with companions',
+    JSON.stringify(api.normalize(kept).companions), JSON.stringify(kept.companions));
 }
 
 /* 9d. What a row shows about the weapon or spell it names              */

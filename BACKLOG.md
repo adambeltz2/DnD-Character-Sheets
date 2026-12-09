@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.64.0 | A companions and summons card holds a familiar, a beast companion or a conjured creature — name, AC, HP and maximum, an attack line and a note — ticks its hit points off there, saves, prints, and is left off the sheet while empty |
 | 1.63.0 | A higher slot that buys targets, a duration, a summon or a flat number is declared text only on the `cast` toast and in the README, while damage and healing steps keep rolling |
 | 1.62.0 | The two 5.1 higher-level lines the book itself prints garbled stay word for word, each with a bracketed **sic** note giving the reading they mean, and the data check keeps both notes in place |
 | 1.61.0 | All 92 of 5.1's higher-level paragraphs are carried, a step on a die the formula does not roll is added as its own term, and 2024 ice knife rolls every part of its printed damage |
@@ -58,18 +59,7 @@ character to the DM.
 the source on name, class, level, scores, HP, AC, skills, attacks and spells,
 and every field it could not map is named in the result instead of dropped.
 
-### 2. A companion and summon card (M)
-
-The sheet counts Wild Shape uses and prints the conjure spells, but the
-creature itself has nowhere to live: a familiar, a beast companion, a conjured
-animal or the druid's current form needs HP, AC, an attack and a place to tick
-damage. Today that is scrap paper beside a sheet that knows everything else.
-
-**Done when.** A card holds a name, AC, HP and maximum, an attack line and a
-note for each companion; damage ticks off there; the list saves with the sheet,
-prints, and the card is left off while there are none.
-
-### 3. Costly spell components (S)
+### 2. Costly spell components (S)
 
 *Identify* consumes a 100 gp pearl and *revivify* a 300 gp diamond, but a cast
 changes neither the pack nor the coin, so the audit cannot warn that the
@@ -79,7 +69,7 @@ diamond is gone. The one rule that matters at 0 HP is the one the sheet forgets.
 spends it from the pack or says in the toast which component is missing, and an
 older sheet without component notes still loads.
 
-### 4. A screen-reader pass (S)
+### 3. A screen-reader pass (S)
 
 Print and contrast are strong, but many pips and icon buttons read as a bare
 “+” or “×”, and the grid of inputs gives a reader little to announce. It is
