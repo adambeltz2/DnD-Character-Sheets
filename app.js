@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.65.0';
+const APP_VERSION = '1.66.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -3765,10 +3765,13 @@ function castSlotFor(sheet, level, pactLevel = 0) {
  * up. A pearl for *identify* is a focus the caster keeps, so the sheet names it
  * but does not spend it; the diamond for *revivify* is gone when the spell ends.
  *
- * SRD 5.1: 52 spells (chromatic orb is not in the bundled 5.1 list, so it is
- * absent here too). SRD 5.2.1: 59 spells, adding Bless's holy symbol, chromatic
- * orb, the copper pieces of detect thoughts and gentle repose, the flask for
- * protection from evil and good, Summon Dragon and True Strike's weapon.
+ * Every row was read off the printed SRD 5.1 and 5.2.1 stat blocks: the item, the
+ * price and whether the line says the spell consumes it. A component named only
+ * by a coin (a copper piece) is still stock with a price, so it is listed too.
+ *
+ * SRD 5.1: 54 spells (chromatic orb is not in SRD 5.1 at all). SRD 5.2.1: 59
+ * spells, adding Bless's holy symbol, chromatic orb, Summon Dragon, True Strike's
+ * weapon and the 5.2.1 wording of the components the two editions share.
  */
 const VALUED_COMPONENTS = {
   2014: {
@@ -3778,7 +3781,7 @@ const VALUED_COMPONENTS = {
       { item: 'jacinth', cost: '1,000 gp', consumed: true },
       { item: 'silver bar', cost: '100 gp', consumed: true },
     ],
-    Augury: [{ item: 'divinatory tokens', cost: '25 gp' }],
+    Augury: [{ item: 'tokens', cost: '25 gp' }],
     Awaken: [{ item: 'agate', cost: '1,000 gp', consumed: true }],
     'Circle of Death': [{ item: 'black pearl', cost: '500 gp' }],
     Clairvoyance: [{ item: 'focus', cost: '100 gp' }],
@@ -3788,14 +3791,16 @@ const VALUED_COMPONENTS = {
     ],
     Contingency: [{ item: 'statuette', cost: '1,500 gp' }],
     'Continual Flame': [{ item: 'ruby dust', cost: '50 gp', consumed: true }],
-    'Create Undead': [{ item: 'black onyx', cost: '150 gp', consumed: true }],
+    'Create Undead': [{ item: 'black onyx', cost: '150 gp' }],
+    'Detect Thoughts': [{ item: 'copper piece', cost: '1 cp' }],
     Divination: [{ item: 'incense', cost: '25 gp', consumed: true }],
     'Find Familiar': [{ item: 'incense', cost: '10 gp', consumed: true }],
-    'Find the Path': [{ item: 'divination tools', cost: '100 gp' }],
-    Forbiddance: [{ item: 'ruby dust', cost: '1,000 gp' }],
+    'Find the Path': [{ item: 'divinatory tools', cost: '100 gp' }],
+    Forbiddance: [{ item: 'powdered ruby', cost: '1,000 gp' }],
     Forcecage: [{ item: 'ruby dust', cost: '1,500 gp' }],
     Gate: [{ item: 'diamond', cost: '5,000 gp' }],
-    'Glyph of Warding': [{ item: 'diamond dust', cost: '200 gp', consumed: true }],
+    'Gentle Repose': [{ item: 'copper piece', cost: '2 cp' }],
+    'Glyph of Warding': [{ item: 'powdered diamond', cost: '200 gp', consumed: true }],
     'Greater Restoration': [{ item: 'diamond dust', cost: '100 gp', consumed: true }],
     'Guards and Wards': [{ item: 'silver rod', cost: '10 gp' }],
     Hallow: [{ item: 'incense', cost: '1,000 gp', consumed: true }],
@@ -3856,7 +3861,7 @@ const VALUED_COMPONENTS = {
     ],
     Contingency: [{ item: 'statuette', cost: '1,500 gp' }],
     'Continual Flame': [{ item: 'ruby dust', cost: '50 gp', consumed: true }],
-    'Create Undead': [{ item: 'black onyx', cost: '150 gp', consumed: true }],
+    'Create Undead': [{ item: 'black onyx', cost: '150 gp' }],
     'Detect Thoughts': [{ item: 'copper piece', cost: '1 cp' }],
     Divination: [{ item: 'incense', cost: '25 gp', consumed: true }],
     'Find Familiar': [{ item: 'incense', cost: '10 gp', consumed: true }],
@@ -3865,7 +3870,7 @@ const VALUED_COMPONENTS = {
     Forcecage: [{ item: 'ruby dust', cost: '1,500 gp', consumed: true }],
     Gate: [{ item: 'diamond', cost: '5,000 gp' }],
     'Gentle Repose': [{ item: 'copper pieces', cost: '2 cp', consumed: true }],
-    'Glyph of Warding': [{ item: 'diamond dust', cost: '200 gp', consumed: true }],
+    'Glyph of Warding': [{ item: 'powdered diamond', cost: '200 gp', consumed: true }],
     'Greater Restoration': [{ item: 'diamond dust', cost: '100 gp', consumed: true }],
     'Guards and Wards': [{ item: 'silver rod', cost: '10 gp' }],
     Hallow: [{ item: 'incense', cost: '1,000 gp', consumed: true }],

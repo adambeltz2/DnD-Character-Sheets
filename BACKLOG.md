@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.66.0 | Every row of the priced-component list is read back against the printed SRD 5.1 and 5.2.1 stat blocks — item, price and consume word — which adds the two copper-piece spells 5.1 prints (*detect thoughts*, *gentle repose*), names the powdered ruby of *forbiddance* and the powdered diamond of *glyph of warding*, and stops *create undead* spending an onyx the book does not consume |
 | 1.65.0 | A cast spends the priced component its printed line uses up, names a focus it only needs to hold, and names a component the pack is missing, from a checked list of 52 spells in 5.1 and 59 in 5.2.1 |
 | 1.64.0 | A companions and summons card holds a familiar, a beast companion or a conjured creature — name, AC, HP and maximum, an attack line and a note — ticks its hit points off there, saves, prints, and is left off the sheet while empty |
 | 1.63.0 | A higher slot that buys targets, a duration, a summon or a flat number is declared text only on the `cast` toast and in the README, while damage and healing steps keep rolling |

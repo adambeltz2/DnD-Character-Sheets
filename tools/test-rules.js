@@ -1762,7 +1762,7 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
 
 /* 9c-c. Priced spell components come out of the pack                */
 {
-  eq('SRD 5.1 prices 52 spells', Object.keys(api.VALUED_COMPONENTS[2014]).length, 52);
+  eq('SRD 5.1 prices 54 spells', Object.keys(api.VALUED_COMPONENTS[2014]).length, 54);
   eq('SRD 5.2.1 prices 59 spells', Object.keys(api.VALUED_COMPONENTS[2024]).length, 59);
 
   // Every priced spell is a spell the bundle carries, in that edition.
@@ -1797,9 +1797,29 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('5.2.1 Bless prices a holy symbol', api.spellComponents('Bless', 2024)[0].item, 'holy symbol');
   eq('5.1 Bless prices nothing', api.spellComponents('Bless', 2014).length, 0);
   eq('5.2.1 prices the copper piece of detect thoughts', api.spellComponents('Detect Thoughts', 2024)[0].cost, '1 cp');
-  eq('5.1 detect thoughts prices nothing', api.spellComponents('Detect Thoughts', 2014).length, 0);
+  eq('5.1 prices the same copper piece', api.spellComponents('Detect Thoughts', 2014)[0].cost, '1 cp');
   eq('5.1 Forcecage keeps its ruby dust', api.spellComponents('Forcecage', 2014)[0].consumed, undefined);
   eq('5.2.1 Forcecage spends its ruby dust', api.spellComponents('Forcecage', 2024)[0].consumed, true);
+
+  // Read off the printed stat block: the item, the price and the consume word.
+  eq('5.1 forbiddance names the powdered ruby it prints',
+    api.spellComponents('Forbiddance', 2014)[0].item, 'powdered ruby');
+  eq('5.1 glyph of warding names the powdered diamond it prints',
+    api.spellComponents('Glyph of Warding', 2014)[0].item, 'powdered diamond');
+  eq('5.2.1 glyph of warding names the powdered diamond it prints',
+    api.spellComponents('Glyph of Warding', 2024)[0].item, 'powdered diamond');
+  eq('5.1 create undead does not spend its onyx',
+    api.spellComponents('Create Undead', 2014)[0].consumed, undefined);
+  eq('5.2.1 create undead does not spend its onyx',
+    api.spellComponents('Create Undead', 2024)[0].consumed, undefined);
+  eq('5.1 detect thoughts prices its copper piece',
+    `${api.spellComponents('Detect Thoughts', 2014)[0].item} ${api.spellComponents('Detect Thoughts', 2014)[0].cost}`,
+    'copper piece 1 cp');
+  eq('5.1 gentle repose prices two copper pieces and keeps them',
+    `${api.spellComponents('Gentle Repose', 2014)[0].cost} ${api.spellComponents('Gentle Repose', 2014)[0].consumed}`,
+    '2 cp undefined');
+  eq('5.2.1 gentle repose spends its two copper pieces',
+    api.spellComponents('Gentle Repose', 2024)[0].consumed, true);
 
   const inventory = [
     { id: 'i1', name: 'Diamond (300 gp)', qty: 2, weight: 0 },
@@ -1844,6 +1864,21 @@ eq('2024 ruleset is kept', normalized((s) => { s.meta.ruleset = '2024'; }).meta.
   eq('a spell with two components names both',
     api.spendComponents(kit, 'Secret Chest', 2014).length, 2);
   eq('a focus among two is not spent', kit.inventory[0].qty, 1);
+
+  const glyphPack = { inventory: [{ name: 'Powdered diamond (200 gp)', qty: 1 }] };
+  eq('the printed powdered diamond pays for glyph of warding',
+    api.spendComponents(glyphPack, 'Glyph of Warding', 2014).join(), 'powdered diamond worth 200 gp spent, none left');
+  const onyxPack = { inventory: [{ name: 'Black onyx (150 gp)', qty: 1 }] };
+  eq('create undead names its onyx but keeps it',
+    api.spendComponents(onyxPack, 'Create Undead', 2014).join(), 'black onyx worth 150 gp in the pack');
+  eq('the onyx stays for the next corpse', onyxPack.inventory[0].qty, 1);
+  const copperPack = { inventory: [{ name: 'Copper piece', qty: 3 }] };
+  eq('5.1 detect thoughts names its held copper piece',
+    api.spendComponents(copperPack, 'Detect Thoughts', 2014).join(), 'copper piece worth 1 cp in the pack');
+  const piecesPack = { inventory: [{ name: 'Copper pieces', qty: 2 }] };
+  eq('5.2.1 gentle repose spends two copper pieces',
+    api.spendComponents(piecesPack, 'Gentle Repose', 2024).join(), 'copper pieces worth 2 cp spent');
+  eq('one of the two copper pieces is spent', piecesPack.inventory[0].qty, 1);
 
   eq('a sheet with no pack names the component missing',
     api.spendComponents({}, 'Revivify', 2014).join(), 'missing diamond worth 300 gp');
