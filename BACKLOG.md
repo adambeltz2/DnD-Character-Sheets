@@ -42,9 +42,52 @@ changing the code.
 
 ## Next
 
-Nothing is queued for the next release. The open pieces under **Needs a
-decision** each change the product's shape, so one of them gets picked before
-it moves up here.
+Ranked by value on 2026-12-09. Each one is a release of its own; only the first
+still needs a decision before code.
+
+### 1. Import a character from another sheet (L)
+
+Most players arrive with a sheet somewhere else. A mapping for common exports
+(D&D Beyond JSON, Foundry) would remove the retyping that loses people, but the
+formats are unofficial and move. **Decide first:** which format to track, and
+how much of it. D&D Beyond JSON is the smallest useful slice; this app's own
+share link (the sheet deflated into the URL hash) already covers handing a
+character to the DM.
+
+**Done when.** A saved D&D Beyond JSON file opens into a sheet that agrees with
+the source on name, class, level, scores, HP, AC, skills, attacks and spells,
+and every field it could not map is named in the result instead of dropped.
+
+### 2. A companion and summon card (M)
+
+The sheet counts Wild Shape uses and prints the conjure spells, but the
+creature itself has nowhere to live: a familiar, a beast companion, a conjured
+animal or the druid's current form needs HP, AC, an attack and a place to tick
+damage. Today that is scrap paper beside a sheet that knows everything else.
+
+**Done when.** A card holds a name, AC, HP and maximum, an attack line and a
+note for each companion; damage ticks off there; the list saves with the sheet,
+prints, and the card is left off while there are none.
+
+### 3. Costly spell components (S)
+
+*Identify* consumes a 100 gp pearl and *revivify* a 300 gp diamond, but a cast
+changes neither the pack nor the coin, so the audit cannot warn that the
+diamond is gone. The one rule that matters at 0 HP is the one the sheet forgets.
+
+**Done when.** A cast of a spell whose printed text names a valued component
+spends it from the pack or says in the toast which component is missing, and an
+older sheet without component notes still loads.
+
+### 4. A screen-reader pass (S)
+
+Print and contrast are strong, but many pips and icon buttons read as a bare
+“+” or “×”, and the grid of inputs gives a reader little to announce. It is
+small, checkable, and nothing else on the sheet helps a blind player.
+
+**Done when.** Every control the sheet draws has an accessible name, the pip
+rows announce what they count and their state, and a pass with a screen reader
+reaches HP, a slot, a save, a spell and the journal without a pointer.
 
 ## Needs a decision
 
@@ -70,15 +113,6 @@ formula rolls only.
 
 Decide which first: journaling all eighteen skills plus every save and attack
 could bury a session in roll lines, which is why this was left out.
-
-### Import an existing character (L)
-
-Most players arrive with a sheet somewhere else. A mapping for common exports
-(D&D Beyond JSON, Foundry) would remove the retyping that loses people, but the
-formats are unofficial and move. This app's own share link (the sheet deflated
-into the URL hash) now covers handing a character to the DM; an external
-importer is still the open piece, and needs a decision on how much of another
-product's unofficial format to track.
 
 ## Later / parked
 
