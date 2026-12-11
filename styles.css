@@ -54,6 +54,33 @@ h1, h2, h3 { margin: 0; font-family: var(--font-display); font-weight: 600; lett
 }
 .skip-link:focus { left: 0; }
 
+/* The Tab stops after it jump to the parts a turn actually reaches for. */
+.sheet-jumps {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 10px 16px;
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 0 0 10px 0;
+}
+.sheet-jumps:focus-within { left: 0; }
+.sheet-jumps-label { font-weight: 600; }
+.sheet-jumps a { color: var(--text); }
+
+/* A jump lands under the sticky toolbar, not behind it. */
+#combat-hp,
+#saving-throws,
+#spell-slots,
+#spell-list,
+#journal { scroll-margin-top: 96px; }
+
 /* ----------------------------- top bar ----------------------------- */
 
 .topbar {
@@ -2342,6 +2369,7 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 
   /* Screen-only chrome. */
   .topbar,
+  .sheet-jumps,
   .toast,
   .srd-overlay,
   .hint,

@@ -3201,6 +3201,36 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
   eq('replacing the sheet clears the undo stack', api.getUndoDepth(), 0);
   ok('undo never reaches into History',
     !/restoreHistory\(/.test(api.undoLast.toString()), api.undoLast.toString());
+
+  /* A pip row speaks as one group: the label carries what it counts and how
+     many are spent, and each pip carries only its own state. These read the
+     rendered templates in app.js, so a row cannot lose its name unnoticed. */
+  const markup = (needle, label) => ok(label, source.includes(needle), `app.js is missing ${needle}`);
+  markup('aria-label="Level ${index + 1} spell slots: ${used} of ${total} spent"',
+    'a spell-slot pip row is a group labelled with its count');
+  markup('aria-label="Slot ${pipIndex + 1}, ${pipIndex < used ? \'spent\' : \'available\'}"',
+    'a spell-slot pip gives its own state');
+  markup('aria-label="Pact Magic slots: ${pact.used} of ${pact.total} spent"',
+    'a Pact Magic pip row is a group labelled with its count');
+  markup('aria-label="Pact slot ${pipIndex + 1}, ${pipIndex < pact.used ? \'spent\' : \'available\'}"',
+    'a Pact Magic pip gives its own state');
+  markup('aria-label="${title}: ${count} of 3 marked"',
+    'a death-save pip row is a group labelled with its count');
+  markup('aria-label="${one} ${index + 1}, ${index < count ? \'marked\' : \'not marked\'}"',
+    'a death-save pip says whether it is marked');
+  markup('aria-label="${esc(resource.name)}: ${unlimited ? \'unlimited\' : `${used} of ${max} spent`}"',
+    'a class-resource pip row is a group labelled with its count');
+  markup('aria-label="Use ${pipIndex + 1}, ${pipIndex < used ? \'spent\' : \'available\'}"',
+    'a class-resource pip gives its own state');
+  ok('every pip is a button with an accessible name',
+    !/<button[^>]*class="pip[^"]*"(?![^>]*aria-label)/.test(source));
+
+  /* The five stops a turn reaches for, each one an anchor onto a real id. */
+  for (const [href, id] of [['#combat-hp', 'combat-hp'], ['#saving-throws', 'saving-throws'],
+    ['#spell-slots', 'spell-slots'], ['#spell-list', 'spell-list'], ['#journal', 'journal']]) {
+    ok(`the ${href} jump link has a target`, source.includes(`href="${href}"`) && source.includes(`id="${id}"`));
+  }
+  ok('a jump target takes focus so the reader lands on it', source.includes('id="spell-slots" role="group" aria-label="Spell slots" tabindex="-1"'));
 }
 
 if (failures.length) {

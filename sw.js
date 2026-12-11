@@ -10,7 +10,7 @@
  * only thing on the page that comes from another origin.
  */
 
-const CACHE = 'ledger-v1.66.0';
+const CACHE = 'ledger-v1.67.0';
 const FONT_CACHE = 'ledger-fonts-v1';
 const SHELL = [
   './',

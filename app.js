@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.66.0';
+const APP_VERSION = '1.67.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -9161,7 +9161,7 @@ function renderAbilities(pb) {
           <button type="button" class="btn small" data-action="build-abilities" title="Point buy, standard array or manual scores">Build scores</button>
         </div>
       </div>
-      <div class="ability-grid">
+      <div class="ability-grid" id="saving-throws" role="group" aria-label="Ability scores and saving throws" tabindex="-1">
         ${ABILITIES.map((ability) => {
           const score = state.abilities[ability.key];
           const modifier = abilityMod(score);
@@ -9383,13 +9383,13 @@ function renderDeathSaves() {
     : now === 'stable'
       ? 'Stable at 0 HP. Any healing brings the character back; until then they stay unconscious.'
       : '10 or higher succeeds. Three successes stabilise, three failures kill. A natural 1 counts twice, a natural 20 returns 1 HP.';
-  const pipRow = (kind, title, count) => `
+  const pipRow = (kind, title, one, count) => `
         <div class="death-row">
-          <span class="death-title">${title}</span>
-          <div class="death-pips">
+          <span class="death-title" aria-hidden="true">${title}</span>
+          <div class="death-pips" role="group" aria-label="${title}: ${count} of 3 marked">
             ${[0, 1, 2].map((index) => `<button type="button" class="death-pip${index < count ? ' on' : ''}"
               data-action="death-pip" data-kind="${kind}" data-index="${index}"
-              aria-pressed="${index < count}" aria-label="${title} ${index + 1} of 3"></button>`).join('')}
+              aria-pressed="${index < count}" aria-label="${one} ${index + 1}, ${index < count ? 'marked' : 'not marked'}"></button>`).join('')}
           </div>
         </div>`;
 
@@ -9399,8 +9399,8 @@ function renderDeathSaves() {
           <span class="label">Death saves</span>
           <strong class="death-state">${esc(label)}</strong>
         </div>
-        ${pipRow('successes', 'Successes', successes)}
-        ${pipRow('failures', 'Failures', failures)}
+        ${pipRow('successes', 'Successes', 'Success', successes)}
+        ${pipRow('failures', 'Failures', 'Failure', failures)}
         <p class="hint">${esc(note)}</p>
         <div class="death-actions">
           <button type="button" class="btn primary" data-action="roll-death-save"${now === 'dying' ? '' : ' disabled'}>Roll death save</button>
@@ -9656,7 +9656,7 @@ function renderCombat(pb) {
       </div>
       ${renderArmorClass(combat)}
 
-      <div class="hp-numbers">
+      <div class="hp-numbers" id="combat-hp" role="group" aria-label="Hit points" tabindex="-1">
         <label class="field"><span class="label">Current HP</span>
           <input type="number" data-path="combat.curHp" data-focus-key="combat.curHp" value="${esc(combat.curHp)}" aria-label="Current hit points">
         </label>
@@ -9916,22 +9916,22 @@ function renderSpells() {
         </div>` : ''}
       ${casting.spells.length ? renderSpellFilters(shownSpells.length, casting.spells.length) : ''}
 
-      <div class="slots">
+      <div class="slots" id="spell-slots" role="group" aria-label="Spell slots" tabindex="-1">
         ${casting.slots.map((slot, index) => {
           const total = num(slot.total);
           const used = clamp(num(slot.used), 0, total);
           const pips = Array.from({ length: Math.min(total, 12) }, (_, pipIndex) => `
             <button type="button" class="pip ${pipIndex < used ? 'filled' : ''}"
               data-action="slot-pip" data-level="${index + 1}" data-index="${pipIndex}"
-              aria-label="Level ${index + 1} slot ${pipIndex + 1}${pipIndex < used ? ', spent' : ', available'}"
+              aria-label="Slot ${pipIndex + 1}, ${pipIndex < used ? 'spent' : 'available'}"
               aria-pressed="${pipIndex < used}"></button>`).join('');
           return `
             <div class="slot-row">
-              <span class="slot-level">L${index + 1}</span>
+              <span class="slot-level" aria-hidden="true">L${index + 1}</span>
               <input class="slot-total" type="number" min="0" max="12"
                 data-list="slots" data-id="${index}" data-field="total" data-focus-key="slot-${index}-total"
                 value="${esc(total)}" aria-label="Level ${index + 1} spell slots total">
-              <div class="pips">${pips || '<span class="muted small">—</span>'}</div>
+              <div class="pips" role="group" aria-label="Level ${index + 1} spell slots: ${used} of ${total} spent">${pips || '<span class="muted small" aria-hidden="true">—</span>'}</div>
               <span class="slot-used">${used}/${total}</span>
             </div>`;
         }).join('')}
@@ -9941,10 +9941,10 @@ function renderSpells() {
             <input class="slot-total" type="number" min="0" max="12"
               data-path="spellcasting.pact.total" data-focus-key="pact.total"
               value="${esc(pact.total)}" aria-label="Pact Magic slots total">
-            <div class="pips">${Array.from({ length: Math.min(pact.total, 12) }, (_, pipIndex) => `
+            <div class="pips" role="group" aria-label="Pact Magic slots: ${pact.used} of ${pact.total} spent">${Array.from({ length: Math.min(pact.total, 12) }, (_, pipIndex) => `
               <button type="button" class="pip ${pipIndex < pact.used ? 'filled' : ''}"
                 data-action="pact-pip" data-index="${pipIndex}"
-                aria-label="Pact slot ${pipIndex + 1}${pipIndex < pact.used ? ', spent' : ', available'}"
+                aria-label="Pact slot ${pipIndex + 1}, ${pipIndex < pact.used ? 'spent' : 'available'}"
                 aria-pressed="${pipIndex < pact.used}"></button>`).join('')}</div>
             <span class="slot-used">${pact.used}/${pact.total}</span>
           </div>` : `
@@ -9952,7 +9952,7 @@ function renderSpells() {
             title="Warlock Pact Magic slots, which return on a short rest">+ Pact Magic slots</button>`}
       </div>
 
-      <div class="spell-list">
+      <div class="spell-list" id="spell-list" role="group" aria-label="Spell list" tabindex="-1">
         ${shownSpells.length ? shownSpells.map((entry) => {
           const known = spellForRow(entry);
           const stat = known ? spellStatLine(known) : '';
@@ -10074,7 +10074,7 @@ function renderClassResources() {
             const pips = unlimited ? '' : Array.from({ length: Math.min(max, 20) }, (_, pipIndex) => `
               <button type="button" class="pip ${pipIndex < used ? 'filled' : ''}"
                 data-action="resource-pip" data-resource="${esc(resource.key)}" data-index="${pipIndex}"
-                aria-label="${esc(resource.name)} use ${pipIndex + 1}${pipIndex < used ? ', spent' : ', available'}"
+                aria-label="Use ${pipIndex + 1}, ${pipIndex < used ? 'spent' : 'available'}"
                 aria-pressed="${pipIndex < used}"></button>`).join('');
             return `
             <div class="resource-row">
@@ -10082,7 +10082,7 @@ function renderClassResources() {
                 <strong>${esc(resource.name)}</strong>
                 <small>${esc(details)}</small>
               </div>
-              <div class="pips resource-pips">${pips || '<span class="muted small">—</span>'}</div>
+              <div class="pips resource-pips" role="group" aria-label="${esc(resource.name)}: ${unlimited ? 'unlimited' : `${used} of ${max} spent`}">${pips || '<span class="muted small" aria-hidden="true">—</span>'}</div>
               <span class="resource-count">${unlimited ? 'Unlimited' : max === 0 ? 'none' : `${Math.max(0, max - used)} of ${max} left`}</span>
             </div>`;
           }).join('')}
@@ -10222,7 +10222,7 @@ function renderJournal() {
   const recap = journalRecap(journalSession(entries));
   const recapLine = journalRecapText(recap);
   return `
-    <section class="card" aria-label="Journal" data-empty="${entries.length ? 'false' : 'true'}">
+    <section class="card" id="journal" aria-label="Journal" tabindex="-1" data-empty="${entries.length ? 'false' : 'true'}">
       <div class="card-head">
         <h2>Journal</h2>
         <span class="hint">${entries.length ? `Newest first · ${entries.length} kept` : 'Rests, levels, casts, HP, rolls'}</span>
@@ -10386,6 +10386,14 @@ function startView() {
 function view() {
   const pb = profBonus(state.meta.level);
   return `
+    <nav class="sheet-jumps" aria-label="Sheet sections">
+      <span class="sheet-jumps-label">Jump to</span>
+      <a href="#combat-hp">Hit points</a>
+      <a href="#saving-throws">Saving throws</a>
+      <a href="#spell-slots">Spell slots</a>
+      <a href="#spell-list">Spells</a>
+      <a href="#journal">Journal</a>
+    </nav>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">⚔</span>

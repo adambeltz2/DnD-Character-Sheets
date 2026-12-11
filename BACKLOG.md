@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.67.0 | A screen-reader pass: every control carries an accessible name, each pip row is one labelled group that states its count and each pip its state (`Level 1 spell slots: 1 of 2 spent`; `Slot 1, available`), and a **Jump to** menu reaches hit points, saving throws, spell slots, spells and the journal without a pointer |
 | 1.66.0 | Every row of the priced-component list is read back against the printed SRD 5.1 and 5.2.1 stat blocks — item, price and consume word — which adds the two copper-piece spells 5.1 prints (*detect thoughts*, *gentle repose*), names the powdered ruby of *forbiddance* and the powdered diamond of *glyph of warding*, and stops *create undead* spending an onyx the book does not consume |
 | 1.65.0 | A cast spends the priced component its printed line uses up, names a focus it only needs to hold, and names a component the pack is missing, from a checked list of 52 spells in 5.1 and 59 in 5.2.1 |
 | 1.64.0 | A companions and summons card holds a familiar, a beast companion or a conjured creature — name, AC, HP and maximum, an attack line and a note — ticks its hit points off there, saves, prints, and is left off the sheet while empty |
@@ -60,16 +61,6 @@ character to the DM.
 **Done when.** A saved D&D Beyond JSON file opens into a sheet that agrees with
 the source on name, class, level, scores, HP, AC, skills, attacks and spells,
 and every field it could not map is named in the result instead of dropped.
-
-### 2. A screen-reader pass (S)
-
-Print and contrast are strong, but many pips and icon buttons read as a bare
-“+” or “×”, and the grid of inputs gives a reader little to announce. It is
-small, checkable, and nothing else on the sheet helps a blind player.
-
-**Done when.** Every control the sheet draws has an accessible name, the pip
-rows announce what they count and their state, and a pass with a screen reader
-reaches HP, a slot, a save, a spell and the journal without a pointer.
 
 ## Needs a decision
 
