@@ -113,7 +113,7 @@ with a pencil, and the journal on its own page.
 - **Minion encounters** counts to ten. The tenth earns an XP roll by itself, writes it in the journal and starts the count again; **−** corrects a miscount.
 - **Save this monster** keeps the monster on the sheet — name, level, life and undead — in a list of up to twenty-four. **Load** puts it back in one click next time, and an edited monster with the same name replaces the old one.
 - **Lay to rest** on a character at 0 life writes the name, class, level and adventure into the **Fallen** list under the journal, clears the card for a new adventurer and keeps the death in the journal. The list stays when you switch parties, so a campaign's dead stay with the browser rather than with one party.
-- **Print this card** prints one adventurer on a page of its own, and **Pocket card** prints the same card smaller for the player at the other end of the table.
+- **Print this card** prints one adventurer on a page of its own, and **Pocket card** prints the same card at half width with a dashed edge to cut along, for the player at the other end of the table.
 - **Export journal** writes the whole journal as a Markdown file, one heading per adventure, because a text file outlives a browser.
 
 ## Saving, backup and offline
