@@ -195,4 +195,15 @@ const restored = app.decodeShare(app.encodeShare(linkParty));
 check('a shared party comes back whole', restored, linkParty);
 check('a share code holds no slash or plus', /[/+]/.test(app.encodeShare(linkParty)), false);
 
+/* A link has to survive the trip, so the cap is a real URL length: a party
+   with a long journal is sent as a file instead. */
+check('the share cap is under 8 KB', app.SHARE_LIMIT <= 8000, true);
+const smallParty = blankParty();
+check('a small party fits a link', app.encodeShare(smallParty).length < app.SHARE_LIMIT, true);
+const longJournal = blankParty();
+for (let n = 0; n < app.JOURNAL_LIMIT; n += 1) {
+  longJournal.journal.push({ at: Date.now(), kind: 'note', text: 'x'.repeat(300), adventure: 1 });
+}
+check('a long journal does not fit a link', app.encodeShare(longJournal).length > app.SHARE_LIMIT, true);
+
 console.log(`test-rules.js: ${checks} checks passed.`);

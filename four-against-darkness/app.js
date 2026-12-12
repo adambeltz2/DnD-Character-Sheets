@@ -12,7 +12,7 @@ const LIBRARY_KEY = 'four-against-darkness-v2-library';
 const CHECKPOINT_KEY = 'four-against-darkness-v2-checkpoints';
 const MONSTER_KEY = 'four-against-darkness-v2-monsters';
 const FALLEN_KEY = 'four-against-darkness-v2-fallen';
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 const JOURNAL_LIMIT = 200;
 const LOG_LIMIT = 60;
 const RESURRECTION_COST = 500;
@@ -21,7 +21,7 @@ const CHECKPOINT_LIMIT = 20;
 const MONSTER_LIMIT = 24;
 const FALLEN_LIMIT = 40;
 const UNDO_LIMIT = 40;
-const SHARE_LIMIT = 120000;
+const SHARE_LIMIT = 8000; // the whole link, in characters: servers, proxies and chat apps cut at about 8 KB
 
 /* The four classes of the base game, plus the four race-classes the same
  * book prints. `life` is the number the rules add the level to; a character
@@ -953,13 +953,17 @@ function decodeShare(text) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+/* A link is only good if it survives the trip: past about 8,000 characters
+ * servers, proxies and chat apps shorten or refuse it. The journal is what
+ * makes a party grow, so a long campaign is sent as a file instead. */
 function shareLink() {
   const encoded = encodeShare(state);
-  if (encoded.length > SHARE_LIMIT) return 'This party is too big for a link. Export it instead.';
-  const linkLen = `${location.origin}${location.pathname}#party=${encoded}`.length;
-  if (linkLen > 200000) return 'This party is too big for a link. Export it instead.';
+  const link = `${location.origin}${location.pathname}#party=${encoded}`;
+  if (link.length > SHARE_LIMIT) {
+    return `Too big for a link: ${link.length} characters, and a safe link is under ${SHARE_LIMIT}. Export the party instead.`;
+  }
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(`${location.origin}${location.pathname}#party=${encoded}`)
+    navigator.clipboard.writeText(link)
       .then(() => toast('Link copied. Opening it loads this party.'))
       .catch(() => { location.hash = `party=${encoded}`; toast('Copy the link from the address bar.'); });
     return 'Link copied to the clipboard.';
@@ -1975,6 +1979,6 @@ if (typeof module !== 'undefined' && module.exports) {
     maxLifeOf, preparedLimit, classAttackOf, attackBonusOf, defenseBonusOf, spellBonusOf,
     blankCharacter, blankParty, sanitizeParty, readSavedParty, rollDie,
     sanitizeMonster, sanitizeFallen, encodeShare, decodeShare, nextMinionCount,
-    APP_VERSION, JOURNAL_LIMIT, PARTY_LIMIT,
+    APP_VERSION, JOURNAL_LIMIT, PARTY_LIMIT, SHARE_LIMIT,
   };
 }

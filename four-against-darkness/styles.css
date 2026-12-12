@@ -714,7 +714,11 @@ select:focus {
   body.print-one .party-grid { display: block !important; }
   body.print-one .party-grid > .char { display: none !important; }
   body.print-one .party-grid > .char.is-focus { display: flex !important; }
-  body.print-pocket .party-grid > .char.is-focus { font-size: 9px; }
-  body.print-pocket .party-grid > .char.is-focus .char-name { font-size: 13px; }
-  body.print-pocket .party-grid > .char.is-focus .pip { width: 9px; height: 9px; }
+  /* The pocket card is the same card at four-fifths size, with a dashed edge
+     to cut along, so it fits a pocket and a hand. */
+  body.print-pocket .party-grid > .char.is-focus {
+    zoom: 0.8;
+    border: 1px dashed #000;
+    border-radius: 0;
+  }
 }

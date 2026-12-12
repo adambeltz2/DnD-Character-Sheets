@@ -105,7 +105,7 @@ with a pencil, and the journal on its own page.
 - **Undo** (or Ctrl/Cmd+Z) steps back one action: every button, pip and field remembers the sheet as it was, and a burst of typing is undone as one step. Roll log lines stay, so the dice you threw are still written down.
 - **History** holds the last twenty restore points. One is taken before a new party, an import, a restore, a death, a party switch and a new adventure, so the destructive buttons all have a way back. Restoring keeps the roll log you have.
 - **The sheet says when it cannot save.** If the browser refuses to store the sheet, the save badge turns red and a banner says so with an **Export** button beside it. If the same page is open in a second tab and that tab saves something different, this tab stops saving rather than overwrite it, says so, and offers **Load the other version** or **Keep this tab**.
-- **Share** copies a link that carries the whole party in the address bar, so it can go to another device with no file. Opening it asks first, then adds the party to your library and opens it. A party too big for a link is refused and pointed at **Export**.
+- **Share** copies a link that carries the whole party in the address bar, so it can go to another device with no file. Opening it asks first, then adds the party to your library and opens it. The link must stay under 8,000 characters, which is about what a server, a proxy and a chat app will carry; a party past that — in practice a long journal — is refused with its size in characters and pointed at **Export**.
 
 ## The run, the monsters and the fallen
 
