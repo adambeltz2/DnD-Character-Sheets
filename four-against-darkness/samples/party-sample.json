@@ -1,0 +1,53 @@
+{
+  "app": "four-against-darkness",
+  "version": "1.0.0",
+  "party": {
+    "partyName": "The Broken Blades",
+    "gold": 37,
+    "adventure": 2,
+    "xp": { "rolls": 1, "minion": false },
+    "light": { "dark": false, "sources": [{ "id": "torch-1", "label": "Torch", "turns": 4 }] },
+    "encounter": { "name": "Goblins", "level": 3, "life": 4, "undead": false },
+    "journal": [
+      { "at": 1765411200000, "kind": "session", "text": "Adventure 2 begins under the old mill." },
+      { "at": 1765413000000, "kind": "life", "text": "Silk is hit: 5 → 3 life." },
+      { "at": 1765413300000, "kind": "note", "text": "Found the stair down. Two torches left." }
+    ],
+    "characters": [
+      {
+        "id": "c1", "name": "Aria", "cls": "Warrior", "level": 2, "life": 7,
+        "armor": "light", "shield": true, "weapon": "hand",
+        "atkExtra": 0, "defExtra": 0, "outnumbered": false,
+        "used": { "blessing": 0, "healing": 0, "rage": 0, "luck": 0 },
+        "prepared": [], "notes": "Carries the map."
+      },
+      {
+        "id": "c2", "name": "Brother Odd", "cls": "Cleric", "level": 2, "life": 6,
+        "armor": "light", "shield": true, "weapon": "hand",
+        "atkExtra": 0, "defExtra": 0, "outnumbered": false,
+        "used": { "blessing": 1, "healing": 0, "rage": 0, "luck": 0 },
+        "prepared": [], "notes": "Two blessings left."
+      },
+      {
+        "id": "c3", "name": "Silk", "cls": "Rogue", "level": 2, "life": 3,
+        "armor": "light", "shield": false, "weapon": "light",
+        "atkExtra": 0, "defExtra": 0, "outnumbered": false,
+        "used": { "blessing": 0, "healing": 0, "rage": 0, "luck": 0 },
+        "prepared": [], "notes": "Lock picks, rope."
+      },
+      {
+        "id": "c4", "name": "Vell", "cls": "Wizard", "level": 2, "life": 4,
+        "armor": "none", "shield": false, "weapon": "light",
+        "atkExtra": 0, "defExtra": 0, "outnumbered": false,
+        "used": { "blessing": 0, "healing": 0, "rage": 0, "luck": 0 },
+        "prepared": [
+          { "id": "s1", "name": "Sleep", "cast": false },
+          { "id": "s2", "name": "Protect", "cast": false },
+          { "id": "s3", "name": "Fireball", "cast": true },
+          { "id": "s4", "name": "Blessing", "cast": false }
+        ],
+        "notes": "Sleep is spoken for."
+      }
+    ]
+  }
+}

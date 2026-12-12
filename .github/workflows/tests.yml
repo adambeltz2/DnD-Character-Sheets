@@ -20,3 +20,6 @@ jobs:
         run: node tools/test-homebrew.js
       - name: SRD data
         run: node tools/verify-srd.js
+      - name: Four Against Darkness rules
+        run: node tools/test-rules.js
+        working-directory: four-against-darkness

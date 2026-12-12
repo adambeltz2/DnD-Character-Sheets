@@ -6,6 +6,8 @@ A single-page character sheet for one character. Plain HTML, CSS and JavaScript 
 
 Live on GitHub Pages: **https://adambeltz2.github.io/DnD-Character-Sheets/** — nothing to install. Your character is saved in your own browser, not uploaded anywhere.
 
+Also in this repository: **[Four Against Darkness — Party Ledger](four-against-darkness/README.md)**, a one-page party sheet for the solo dungeon game.
+
 ## Files
 
 | File | What it is |

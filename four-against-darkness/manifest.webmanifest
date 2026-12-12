@@ -1,0 +1,15 @@
+{
+  "name": "Four Against Darkness — Party Ledger",
+  "short_name": "4AD Ledger",
+  "description": "A one-page party sheet for Four Against Darkness. Four adventurers, life, gear, XP, light and a journal. Saves in this browser and works offline.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f6f3ec",
+  "theme_color": "#141414",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
