@@ -22,7 +22,8 @@ this page is not affiliated with them.
 | `sw.js` | Service worker: network-first caching, so the sheet opens offline. |
 | `icons/` | The two app icons, drawn by `tools/make-icons.js`. |
 | `tools/make-icons.js` | Icon generator. `node tools/make-icons.js`, no dependencies. |
-| `tools/test-rules.js` | Rules-maths and saved-party test. `node tools/test-rules.js`. |
+| `tools/test-rules.js` | Rules-maths, saved-party, monster, fallen and share-link test. `node tools/test-rules.js`. |
+| `tools/test-offline.js` | Install and offline check: manifest, icons, service worker and its cache list. `node tools/test-offline.js`. |
 | `samples/party-sample.json` | A worked party of four. **Import** it to see the sheet filled in. |
 
 ## Running it
@@ -98,11 +99,33 @@ explode on a six.
 **Print** gives a paper sheet: white background, no buttons, pips you can tick
 with a pencil, and the journal on its own page.
 
+## More than one party, and a way back
+
+- **Parties** keeps every party in this browser: up to twelve, each with its own gold, adventure number, run, journal and four adventurers. **Open** puts one on the sheet and **Delete** removes one, after asking. A new party joins the list instead of replacing the one you have, so two campaigns never overwrite each other. An older saved sheet is turned into the first party the first time this version opens.
+- **Undo** (or Ctrl/Cmd+Z) steps back one action: every button, pip and field remembers the sheet as it was, and a burst of typing is undone as one step. Roll log lines stay, so the dice you threw are still written down.
+- **History** holds the last twenty restore points. One is taken before a new party, an import, a restore, a death, a party switch and a new adventure, so the destructive buttons all have a way back. Restoring keeps the roll log you have.
+- **The sheet says when it cannot save.** If the browser refuses to store the sheet, the save badge turns red and a banner says so with an **Export** button beside it. If the same page is open in a second tab and that tab saves something different, this tab stops saving rather than overwrite it, says so, and offers **Load the other version** or **Keep this tab**.
+- **Share** copies a link that carries the whole party in the address bar, so it can go to another device with no file. Opening it asks first, then adds the party to your library and opens it. A party too big for a link is refused and pointed at **Export**.
+
+## The run, the monsters and the fallen
+
+- **The run** counts the rooms you enter and the rooms you clear, and **Wandering check** rolls a d6 and writes the result to the roll log. The monster table itself stays in the book: the sheet rolls the die and stops there. Spending a turn stays in the Light card.
+- **Minion encounters** counts to ten. The tenth earns an XP roll by itself, writes it in the journal and starts the count again; **−** corrects a miscount.
+- **Save this monster** keeps the monster on the sheet — name, level, life and undead — in a list of up to twenty-four. **Load** puts it back in one click next time, and an edited monster with the same name replaces the old one.
+- **Lay to rest** on a character at 0 life writes the name, class, level and adventure into the **Fallen** list under the journal, clears the card for a new adventurer and keeps the death in the journal. The list stays when you switch parties, so a campaign's dead stay with the browser rather than with one party.
+- **Print this card** prints one adventurer on a page of its own, and **Pocket card** prints the same card smaller for the player at the other end of the table.
+- **Export journal** writes the whole journal as a Markdown file, one heading per adventure, because a text file outlives a browser.
+
 ## Saving, backup and offline
 
-- Everything autosaves to this browser's localStorage (key
-  `four-against-darkness-v1`), so it survives closing the tab but not clearing
-  site data or switching browsers.
+- Everything autosaves to this browser's localStorage: the parties live under
+  `four-against-darkness-v2-library`, restore points under
+  `four-against-darkness-v2-checkpoints`, saved monsters under
+  `four-against-darkness-v2-monsters` and the fallen under
+  `four-against-darkness-v2-fallen`. The older single-party key
+  `four-against-darkness-v1` is still written, so an older copy of the page can
+  read the party on the sheet. All of it survives closing the tab but not
+  clearing site data or switching browsers.
 - **Export** writes the whole party as JSON, named
   `four-against-darkness-YYYY-MM-DD.json`. **Import** replaces the party after
   asking, and refuses a file that is not a party.
@@ -112,6 +135,21 @@ with a pencil, and the journal on its own page.
 - **New party** resets everything, after asking.
 - Served over http(s), `sw.js` caches the page and its files, so the sheet opens
   with no connection. The manifest lets Chrome, Edge and Safari install it.
+
+## Keys
+
+While no field has focus and no panel is open: `t` spends a turn, `a` sends the
+party in, `w` makes a wandering check, `r` opens the next room, `n` jumps to the
+journal box, and `u` or Ctrl/Cmd+Z undoes the last action.
+
+## Tests
+
+Two plain Node tests need no dependencies and run in CI on every push:
+
+```
+node tools/test-rules.js     # rules maths, saved party, monsters, share link
+node tools/test-offline.js   # manifest, icons, service worker cache list
+```
 
 ## Using it at the table
 

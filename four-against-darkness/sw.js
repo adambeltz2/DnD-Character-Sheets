@@ -6,7 +6,7 @@
  * what lets the sheet open with no signal.
  */
 
-const CACHE = 'four-against-darkness-v1.0.0';
+const CACHE = 'four-against-darkness-v2.0.0';
 const SHELL = [
   './',
   './index.html',

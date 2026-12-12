@@ -8,10 +8,20 @@
    ========================================================= */
 
 const STORAGE_KEY = 'four-against-darkness-v1';
-const APP_VERSION = '1.0.0';
+const LIBRARY_KEY = 'four-against-darkness-v2-library';
+const CHECKPOINT_KEY = 'four-against-darkness-v2-checkpoints';
+const MONSTER_KEY = 'four-against-darkness-v2-monsters';
+const FALLEN_KEY = 'four-against-darkness-v2-fallen';
+const APP_VERSION = '2.0.0';
 const JOURNAL_LIMIT = 200;
 const LOG_LIMIT = 60;
 const RESURRECTION_COST = 500;
+const PARTY_LIMIT = 12;
+const CHECKPOINT_LIMIT = 20;
+const MONSTER_LIMIT = 24;
+const FALLEN_LIMIT = 40;
+const UNDO_LIMIT = 40;
+const SHARE_LIMIT = 120000;
 
 /* The four classes of the base game, plus the four race-classes the same
  * book prints. `life` is the number the rules add the level to; a character
@@ -92,7 +102,19 @@ const DEFAULT_CLASSES = ['Warrior', 'Cleric', 'Rogue', 'Wizard'];
 
 /* ------------------------------- state ------------------------------- */
 
-let state = loadParty() || blankParty();
+/* The library holds every saved party; `state` is the one on the sheet. */
+let library = loadLibrary();
+let state = activeParty();
+let monsters = loadList(MONSTER_KEY, sanitizeMonster, MONSTER_LIMIT);
+let fallen = loadList(FALLEN_KEY, sanitizeFallen, FALLEN_LIMIT);
+
+let undoStack = [];
+let lastRememberAt = 0;
+let panel = null;             // 'parties' or 'history' while a panel is open
+let pausedByOtherTab = false; // another tab wrote a different party
+let saveFailed = false;
+let printOne = null;          // index of the card printed on its own
+let printPocket = false;
 let draftNote = '';
 let lastSaved = null;
 let focusSelector = null;
@@ -124,10 +146,12 @@ function blankCharacter(cls) {
 
 function blankParty() {
   return {
+    id: uid(),
     partyName: 'The Four',
     gold: 0,
     adventure: 1,
-    xp: { rolls: 0, minion: false },
+    xp: { rolls: 0, minions: 0, minion: false },
+    run: { rooms: 0, cleared: 0, wander: 0 },
     light: { dark: false, sources: [{ id: uid(), label: 'Torch', turns: 6 }] },
     encounter: { name: '', level: 3, life: 1, undead: false },
     journal: [],
@@ -235,7 +259,7 @@ function pushLog(text) {
 }
 
 function pushJournal(kind, text) {
-  state.journal.unshift({ at: Date.now(), kind, text });
+  state.journal.unshift({ at: Date.now(), kind, text, adventure: state.adventure });
   state.journal = state.journal.slice(0, JOURNAL_LIMIT);
 }
 
@@ -246,21 +270,297 @@ function scheduleSave() {
   saveTimer = setTimeout(saveNow, 250);
 }
 
+/* The whole library is written at once, so every party keeps its own copy and
+ * a second campaign can never overwrite the first. */
 function saveNow() {
+  if (pausedByOtherTab) return;
   try {
+    const item = library.items.find((entry) => entry.id === library.activeId);
+    if (item) {
+      state.id = item.id;
+      item.party = state;
+      item.name = state.partyName.trim() || 'Untitled party';
+      item.updatedAt = Date.now();
+    }
+    localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    saveFailed = false;
     lastSaved = Date.now();
-    updateSaveBadge();
   } catch (error) {
-    const badge = document.getElementById('save-state');
-    if (badge) badge.textContent = 'Not saved — storage is full';
+    const firstFailure = !saveFailed;
+    saveFailed = true;
+    if (firstFailure) {
+      // Draw the warning banner at once, not on the next redraw.
+      render();
+      return;
+    }
   }
+  updateSaveBadge();
 }
 
 function updateSaveBadge() {
   const badge = document.getElementById('save-state');
   if (!badge) return;
+  if (saveFailed) {
+    badge.textContent = 'Not saved — storage is full or blocked';
+    badge.classList.add('is-warning');
+    return;
+  }
+  if (pausedByOtherTab) {
+    badge.textContent = 'Not saving — another tab saved';
+    badge.classList.add('is-warning');
+    return;
+  }
+  badge.classList.remove('is-warning');
   badge.textContent = lastSaved ? `Saved ${fmtTime(lastSaved)}` : 'Saved';
+}
+
+/* ------------------------------- library ------------------------------- */
+
+function emptyLibrary() {
+  const party = blankParty();
+  return { activeId: party.id, items: [{ id: party.id, name: party.partyName, updatedAt: Date.now(), party }] };
+}
+
+/* The library is read on every load, and the old single-party key is turned
+ * into a library the first time this version opens. */
+function loadLibrary() {
+  try {
+    const raw = localStorage.getItem(LIBRARY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const items = (Array.isArray(parsed.items) ? parsed.items : [])
+        .filter((entry) => entry && entry.party)
+        .slice(0, PARTY_LIMIT)
+        .map((entry) => {
+          const party = sanitizeParty(entry.party);
+          return {
+            id: typeof entry.id === 'string' && entry.id ? entry.id : party.id,
+            name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.slice(0, 40) : party.partyName,
+            updatedAt: Number(entry.updatedAt) || Date.now(),
+            party,
+          };
+        });
+      if (items.length) {
+        const activeId = items.some((entry) => entry.id === parsed.activeId) ? parsed.activeId : items[0].id;
+        return { activeId, items };
+      }
+    }
+  } catch (error) { /* a broken store falls through to a new party */ }
+  try {
+    const oldRaw = localStorage.getItem(STORAGE_KEY);
+    const old = oldRaw ? readSavedParty(oldRaw) : null;
+    if (old) {
+      return { activeId: old.id, items: [{ id: old.id, name: old.partyName, updatedAt: Date.now(), party: old }] };
+    }
+  } catch (error) { /* the older key is a bonus, not a requirement */ }
+  return emptyLibrary();
+}
+
+function activeParty() {
+  const item = library ? library.items.find((entry) => entry.id === library.activeId) : null;
+  if (item) {
+    item.party.id = item.id;
+    return item.party;
+  }
+  return blankParty();
+}
+
+function switchParty(id) {
+  const item = library.items.find((entry) => entry.id === id);
+  if (!item) return 'That party is gone.';
+  if (id === library.activeId) { panel = null; return ''; }
+  takeCheckpoint('Before switching party');
+  saveNow();
+  library.activeId = item.id;
+  state = item.party;
+  state.id = item.id;
+  undoStack = [];
+  panel = null;
+  return `${item.name} is on the sheet.`;
+}
+
+function newPartyInLibrary() {
+  if (library.items.length >= PARTY_LIMIT) return `The library holds ${PARTY_LIMIT} parties. Delete one first.`;
+  if (!confirm('Start a new party? It joins your library and opens on the sheet. The party on the sheet is kept.')) return '';
+  takeCheckpoint('Before a new party');
+  saveNow();
+  const party = blankParty();
+  library.items.push({ id: party.id, name: party.partyName, updatedAt: Date.now(), party });
+  library.activeId = party.id;
+  state = party;
+  undoStack = [];
+  draftNote = '';
+  panel = null;
+  return 'A new party. The old one is in Parties.';
+}
+
+function deleteParty(id) {
+  if (library.items.length <= 1) return 'Keep at least one party.';
+  const item = library.items.find((entry) => entry.id === id);
+  if (!item) return 'That party is gone.';
+  if (!confirm(`Delete ${item.name}? Export it first if you want a copy.`)) return '';
+  takeCheckpoint('Before deleting a party');
+  library.items = library.items.filter((entry) => entry.id !== id);
+  if (id === library.activeId) {
+    library.activeId = library.items[0].id;
+    state = library.items[0].party;
+    state.id = library.activeId;
+    undoStack = [];
+  }
+  return 'Party deleted.';
+}
+
+/* ------------------------------- undo ------------------------------- */
+
+function snapshotOf(party) {
+  return JSON.stringify(party);
+}
+
+/* A burst of typing is one step: the first keystroke remembers the sheet as it
+ * was, and the rest of the burst is undone with it. */
+function remember(force) {
+  const now = Date.now();
+  if (!force && now - lastRememberAt < 900) return;
+  const snapshot = snapshotOf(state);
+  if (undoStack.length && undoStack[undoStack.length - 1] === snapshot) return;
+  undoStack.push(snapshot);
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  lastRememberAt = now;
+}
+
+function undoLast() {
+  if (!undoStack.length) return 'Nothing to undo yet.';
+  const previous = undoStack.pop();
+  const log = state.log;
+  const id = state.id;
+  state = sanitizeParty(JSON.parse(previous));
+  state.id = id;
+  state.log = log;
+  return 'Undone.';
+}
+
+/* --------------------------- restore points --------------------------- */
+
+function loadCheckpoints() {
+  try {
+    const raw = localStorage.getItem(CHECKPOINT_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return (Array.isArray(parsed) ? parsed : [])
+      .filter((entry) => entry && entry.party)
+      .slice(0, CHECKPOINT_LIMIT)
+      .map((entry) => ({
+        id: typeof entry.id === 'string' ? entry.id : uid(),
+        at: Number(entry.at) || Date.now(),
+        label: String(entry.label || 'Restore point').slice(0, 60),
+        party: entry.party,
+      }));
+  } catch (error) {
+    return [];
+  }
+}
+
+function takeCheckpoint(label) {
+  try {
+    const entry = { id: uid(), at: Date.now(), label, party: sanitizeParty(state) };
+    const next = [entry, ...loadCheckpoints().filter((old) => old.id !== entry.id)].slice(0, CHECKPOINT_LIMIT);
+    localStorage.setItem(CHECKPOINT_KEY, JSON.stringify(next));
+  } catch (error) { /* a full store must not block the action itself */ }
+}
+
+function restoreCheckpoint(id) {
+  const entry = loadCheckpoints().find((row) => row.id === id);
+  if (!entry) return 'That restore point is gone.';
+  takeCheckpoint('Before a restore');
+  const log = state.log;
+  const activeId = library.activeId;
+  state = sanitizeParty(entry.party);
+  state.id = activeId;
+  state.log = log;
+  undoStack = [];
+  panel = null;
+  return 'Restored. The roll log you had is kept.';
+}
+
+/* --------------------------- other tabs --------------------------- */
+
+/* A second tab keeps its own copy, so a tab that falls behind stops writing
+ * rather than quietly overwriting the other one. */
+function watchOtherTabs() {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== LIBRARY_KEY || !event.newValue || pausedByOtherTab) return;
+    let other = null;
+    try {
+      const parsed = JSON.parse(event.newValue);
+      const item = (parsed.items || []).find((entry) => entry.id === parsed.activeId);
+      other = item ? item.party : null;
+    } catch (error) {
+      return;
+    }
+    if (!other) return;
+    if (JSON.stringify(other) === JSON.stringify(state)) return;
+    pausedByOtherTab = true;
+    render();
+    toast('Another tab saved a different party. This tab stopped saving.');
+  });
+}
+
+function loadOtherTab() {
+  const fresh = loadLibrary();
+  const item = fresh.items.find((entry) => entry.id === fresh.activeId);
+  if (!item) return 'Nothing to load.';
+  takeCheckpoint('Before loading another tab');
+  library = fresh;
+  state = item.party;
+  state.id = item.id;
+  pausedByOtherTab = false;
+  undoStack = [];
+  return 'Loaded the version the other tab saved.';
+}
+
+/* --------------------------- saved lists --------------------------- */
+
+function loadList(key, sanitize, limit) {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return (Array.isArray(parsed) ? parsed : []).map(sanitize).filter(Boolean).slice(0, limit);
+  } catch (error) {
+    return [];
+  }
+}
+
+function saveList(key, list) {
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+  } catch (error) { /* the sheet still works with no store */ }
+}
+
+function sanitizeMonster(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 60) : '';
+  if (!name) return null;
+  return {
+    id: typeof raw.id === 'string' ? raw.id : uid(),
+    name,
+    level: clampWhole(raw.level, 1, 12, 3),
+    life: clampWhole(raw.life, 1, 99, 1),
+    undead: Boolean(raw.undead),
+  };
+}
+
+function sanitizeFallen(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 40) : '';
+  if (!name) return null;
+  return {
+    id: typeof raw.id === 'string' ? raw.id : uid(),
+    name,
+    cls: CLASSES[raw.cls] ? raw.cls : 'Adventurer',
+    level: clampWhole(raw.level, 1, 5, 1),
+    adventure: clampWhole(raw.adventure, 1, 999, 1),
+    at: Number(raw.at) || Date.now(),
+  };
 }
 
 /* ------------------------------- actions ------------------------------- */
@@ -495,7 +795,9 @@ function addNote() {
 }
 
 function newAdventure() {
+  takeCheckpoint(`Before adventure ${state.adventure + 1}`);
   state.adventure += 1;
+  state.run = { rooms: 0, cleared: 0, wander: 0 };
   state.characters.forEach((ch) => {
     Object.keys(ch.used).forEach((key) => { ch.used[key] = 0; });
     ch.prepared.forEach((spell) => { spell.cast = false; });
@@ -525,6 +827,198 @@ function rollTray(count, explode) {
     }
   }
   pushLog(`${count}d6${explode ? ' exploding' : ''}: ${parts.join(' ')} = ${total}.`);
+}
+
+/* ------------------------------- the run ------------------------------- */
+
+function nextRoom() {
+  state.run.rooms += 1;
+  pushLog(`Room ${state.run.rooms}.`);
+  return `Room ${state.run.rooms}.`;
+}
+
+function roomCleared() {
+  state.run.cleared += 1;
+  pushJournal('run', `Room ${state.run.rooms || 1} cleared. Rooms cleared: ${state.run.cleared}.`);
+  return `Rooms cleared: ${state.run.cleared}.`;
+}
+
+/* The wandering-monster table is printed in the book, so this rolls the die
+ * and stops there. */
+function wanderCheck() {
+  state.run.wander += 1;
+  const face = plainDie();
+  pushLog(`Wandering check ${state.run.wander}: d6 [${face}].`);
+  return `Wandering check: ${face}. Read the book for what arrives.`;
+}
+
+/* ------------------------------- experience ------------------------------- */
+
+function nextMinionCount(count) {
+  const next = (clampWhole(count, 0, 9, 0) + 1) % 10;
+  return { count: next, earned: next === 0 };
+}
+
+function minionFound() {
+  const next = nextMinionCount(state.xp.minions);
+  state.xp.minions = next.count;
+  if (!next.earned) return `Minion encounters: ${state.xp.minions} of 10.`;
+  state.xp.rolls = clamp(state.xp.rolls + 1, 0, 9);
+  pushJournal('xp', 'Tenth minion encounter: an XP roll is earned.');
+  pushLog('Ten minion encounters: one XP roll earned.');
+  return 'Ten minion encounters: one XP roll earned.';
+}
+
+function minionLess() {
+  state.xp.minions = (state.xp.minions + 9) % 10;
+  return `Minion encounters: ${state.xp.minions} of 10.`;
+}
+
+/* --------------------------- saved monsters --------------------------- */
+
+function saveMonster() {
+  const enc = state.encounter;
+  const name = enc.name.trim();
+  if (!name) return 'Name the monster first.';
+  const entry = {
+    id: uid(),
+    name: name.slice(0, 60),
+    level: encounterLevel(),
+    life: Math.max(1, enc.life),
+    undead: enc.undead,
+  };
+  const existing = monsters.findIndex((row) => row.name.toLowerCase() === entry.name.toLowerCase());
+  if (existing >= 0) {
+    entry.id = monsters[existing].id;
+    monsters[existing] = entry;
+  } else {
+    monsters.unshift(entry);
+  }
+  monsters = monsters.slice(0, MONSTER_LIMIT);
+  saveList(MONSTER_KEY, monsters);
+  return `${entry.name} is kept with its level and life.`;
+}
+
+function loadMonster(id) {
+  const entry = monsters.find((row) => row.id === id);
+  if (!entry) return 'Save a monster first.';
+  state.encounter = { name: entry.name, level: entry.level, life: entry.life, undead: entry.undead };
+  pushLog(`${entry.name} takes the field.`);
+  return `${entry.name}: level ${entry.level}, ${entry.life} life.`;
+}
+
+function deleteMonster(id) {
+  const entry = monsters.find((row) => row.id === id);
+  if (!entry) return 'Save a monster first.';
+  monsters = monsters.filter((row) => row.id !== id);
+  saveList(MONSTER_KEY, monsters);
+  return `${entry.name} is gone from the list.`;
+}
+
+/* ------------------------------- deaths ------------------------------- */
+
+function layToRest(ch, index) {
+  const name = nameOf(ch);
+  if (!confirm(`Lay ${name} to rest? The card is cleared for a new adventurer and the name joins the Fallen list.`)) return '';
+  takeCheckpoint('Before a death');
+  fallen.unshift({
+    id: uid(),
+    name: ch.name.trim() || `The ${ch.cls.toLowerCase()}`,
+    cls: ch.cls,
+    level: ch.level,
+    adventure: state.adventure,
+    at: Date.now(),
+  });
+  fallen = fallen.slice(0, FALLEN_LIMIT);
+  saveList(FALLEN_KEY, fallen);
+  pushJournal('death', `${name} of the ${ch.cls} (level ${ch.level}) is laid to rest in adventure ${state.adventure}.`);
+  state.characters[index] = blankCharacter(ch.cls);
+  return `${name} joins the Fallen. A new ${ch.cls.toLowerCase()} can take the card.`;
+}
+
+/* ------------------------------- share ------------------------------- */
+
+function encodeShare(party) {
+  const bytes = new TextEncoder().encode(JSON.stringify(party));
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 1) binary += String.fromCharCode(bytes[index]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeShare(text) {
+  const plain = String(text || '').replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(plain + '='.repeat((4 - (plain.length % 4)) % 4));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+function shareLink() {
+  const encoded = encodeShare(state);
+  if (encoded.length > SHARE_LIMIT) return 'This party is too big for a link. Export it instead.';
+  const linkLen = `${location.origin}${location.pathname}#party=${encoded}`.length;
+  if (linkLen > 200000) return 'This party is too big for a link. Export it instead.';
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(`${location.origin}${location.pathname}#party=${encoded}`)
+      .then(() => toast('Link copied. Opening it loads this party.'))
+      .catch(() => { location.hash = `party=${encoded}`; toast('Copy the link from the address bar.'); });
+    return 'Link copied to the clipboard.';
+  }
+  location.hash = `party=${encoded}`;
+  return 'Copy the link from the address bar.';
+}
+
+function readShareLink() {
+  const match = /(?:^#|&)party=([A-Za-z0-9\-_]+)/.exec(location.hash || '');
+  if (!match) return;
+  let incoming = null;
+  try {
+    incoming = decodeShare(match[1]);
+  } catch (error) {
+    incoming = null;
+  }
+  if (!incoming || !Array.isArray(incoming.characters) || !incoming.characters.length) {
+    toast('That link does not hold a party.');
+    history.replaceState(null, '', location.pathname + location.search);
+    return;
+  }
+  const name = typeof incoming.partyName === 'string' && incoming.partyName.trim() ? incoming.partyName.trim() : 'a party';
+  if (!confirm(`Open ${name} from the link? It joins your library and opens on the sheet.`)) {
+    history.replaceState(null, '', location.pathname + location.search);
+    return;
+  }
+  takeCheckpoint('Before a shared link');
+  saveNow();
+  const party = sanitizeParty(incoming);
+  party.id = uid();
+  if (library.items.length >= PARTY_LIMIT) library.items = library.items.slice(0, PARTY_LIMIT - 1);
+  library.items.push({ id: party.id, name: party.partyName, updatedAt: Date.now(), party });
+  library.activeId = party.id;
+  state = party;
+  undoStack = [];
+  history.replaceState(null, '', location.pathname + location.search);
+  scheduleSave();
+  render();
+  toast(`${name} is on the sheet.`);
+}
+
+/* ------------------------------- printing ------------------------------- */
+
+function printCharacter(index, pocket) {
+  printOne = index;
+  printPocket = Boolean(pocket);
+  document.body.classList.add('print-one');
+  document.body.classList.toggle('print-pocket', printPocket);
+  render();
+  window.print();
+}
+
+function endPrintOne() {
+  if (printOne === null) return;
+  printOne = null;
+  printPocket = false;
+  document.body.classList.remove('print-one', 'print-pocket');
+  render();
 }
 
 /* ------------------------------- render ------------------------------- */
@@ -595,7 +1089,7 @@ function charCard(ch, index) {
     }
   }
   return `
-  <article class="card char ${down ? 'is-down' : ''}" data-card="${index}">
+  <article class="card char ${down ? 'is-down' : ''}${printOne === index ? ' is-focus' : ''}" data-card="${index}">
     <header class="char-head">
       <span class="char-mark" aria-hidden="true">${index + 1}</span>
       <input class="char-name" type="text" value="${esc(ch.name)}" placeholder="Name"
@@ -699,6 +1193,7 @@ function charCard(ch, index) {
     ${down ? `<div class="down-box">
       <span>${ch.life === 0 ? 'Out of the fight.' : ''}</span>
       <button class="btn small" data-action="resurrect" data-i="${index}">Resurrect — ${RESURRECTION_COST} gp</button>
+      <button class="btn small ghost no-print" data-action="lay-rest" data-i="${index}">Lay to rest</button>
     </div>` : ''}
 
     <label class="field notes"><span>Notes</span>
@@ -711,6 +1206,8 @@ function charCard(ch, index) {
         XP roll
       </button>
       <span class="hint-inline">roll above ${ch.level} to reach level ${Math.min(ch.level + 1, info.peak)}</span>
+      <button class="btn small ghost" data-action="print-one" data-i="${index}">Print this card</button>
+      <button class="btn small ghost" data-action="print-pocket" data-i="${index}">Pocket card</button>
     </div>
   </article>`;
 }
@@ -723,8 +1220,25 @@ function logList() {
 
 function journalList() {
   if (!state.journal.length) return '<p class="empty">Nothing written yet.</p>';
-  return `<ol class="journal">${state.journal.map((entry) => `
-    <li><time>${fmtTime(entry.at)}</time><span>${esc(entry.text)}</span></li>`).join('')}</ol>`;
+  const rows = [];
+  let adventure = null;
+  state.journal.forEach((entry) => {
+    if (entry.adventure !== adventure) {
+      adventure = entry.adventure;
+      rows.push(`<li class="journal-sep">Adventure ${adventure}</li>`);
+    }
+    rows.push(`<li><time>${fmtTime(entry.at)}</time><span>${esc(entry.text)}</span></li>`);
+  });
+  return `<ol class="journal">${rows.join('')}</ol>`;
+}
+
+function fallenHtml() {
+  if (!fallen.length) return '';
+  return `
+    <div class="fallen">
+      <h3>Fallen</h3>
+      <ul>${fallen.map((row) => `<li>${esc(row.name)} — ${esc(row.cls)} ${row.level}, adventure ${row.adventure}</li>`).join('')}</ul>
+    </div>`;
 }
 
 function topbar() {
@@ -747,7 +1261,11 @@ function topbar() {
       <span class="adventure">Adventure ${state.adventure}</span>
     </div>
     <div class="topbar-actions no-print">
-      <span class="save-state" id="save-state" aria-live="polite">Saved</span>
+      <span class="save-state${saveFailed || pausedByOtherTab ? ' is-warning' : ''}" id="save-state" aria-live="polite">Saved</span>
+      <button class="btn small" data-action="undo">Undo</button>
+      <button class="btn small" data-action="parties">Parties</button>
+      <button class="btn small" data-action="history">History</button>
+      <button class="btn small" data-action="share">Share</button>
       <button class="btn small" data-action="new-adventure">New adventure</button>
       <button class="btn small" data-action="export">Export</button>
       <button class="btn small" data-action="import">Import</button>
@@ -755,7 +1273,29 @@ function topbar() {
       <button class="btn small ghost" data-action="new-party">New party</button>
       <input type="file" id="import-file" accept="application/json,.json" hidden>
     </div>
-  </header>`;
+  </header>
+  ${banner()}`;
+}
+
+function banner() {
+  if (pausedByOtherTab) {
+    return `
+    <div class="banner no-print" role="status">
+      <p>Another tab saved a different party. This tab stopped saving so it cannot overwrite it.</p>
+      <div class="actions">
+        <button class="btn small primary" data-action="tab-load">Load the other version</button>
+        <button class="btn small" data-action="tab-keep">Keep this tab</button>
+      </div>
+    </div>`;
+  }
+  if (saveFailed) {
+    return `
+    <div class="banner is-warning no-print" role="status">
+      <p>This browser will not save the sheet: storage is full or blocked. Export a copy before you close the page.</p>
+      <div class="actions"><button class="btn small" data-action="export">Export</button></div>
+    </div>`;
+  }
+  return '';
 }
 
 function encounterCard() {
@@ -778,6 +1318,7 @@ function encounterCard() {
     </div>
     <label class="check"><input type="checkbox" data-change="undead" ${enc.undead ? 'checked' : ''}>
       Undead (a cleric adds full level)</label>
+    ${monsterBar()}
     <div class="actions no-print">
       <button class="btn primary" data-action="party-attacks" ${defeated ? 'disabled' : ''}>Party attacks</button>
       <button class="btn" data-action="monster-attacks" ${defeated ? 'disabled' : ''}>Monsters attack</button>
@@ -832,18 +1373,56 @@ function lightCard() {
   </section>`;
 }
 
+function monsterBar() {
+  if (!monsters.length) {
+    return `
+    <div class="monster-bar no-print">
+      <button class="btn small" data-action="monster-save">Save this monster</button>
+      <span class="hint-inline">Keep a boss or a minion group, then load it in one click next time.</span>
+    </div>`;
+  }
+  return `
+    <div class="monster-bar no-print">
+      <select id="monster-pick" aria-label="Saved monsters">
+        ${monsters.map((row) => `<option value="${row.id}">${esc(row.name)} — level ${row.level}, ${row.life} life</option>`).join('')}
+      </select>
+      <button class="btn small" data-action="monster-load">Load</button>
+      <button class="btn small" data-action="monster-save">Save this monster</button>
+      <button class="btn small ghost" data-action="monster-delete">Delete</button>
+    </div>`;
+}
+
 function journalCard() {
   return `
   <section class="card" id="journal">
     <h2>Journal</h2>
     <div class="note-add no-print">
-      <input type="text" value="${esc(draftNote)}" placeholder="What happened?" data-input="note" aria-label="Journal entry">
+      <input type="text" id="note-input" value="${esc(draftNote)}" placeholder="What happened?" data-input="note" aria-label="Journal entry">
       <button class="btn" data-action="note">Add</button>
     </div>
     ${journalList()}
+    ${fallenHtml()}
     <div class="actions no-print">
+      <button class="btn ghost small" data-action="journal-export">Export journal</button>
       <button class="btn ghost small" data-action="journal-clear">Clear journal</button>
     </div>
+  </section>`;
+}
+
+function runCard() {
+  return `
+  <section class="card" id="run">
+    <h2>The run</h2>
+    <div class="run-row">
+      <div class="stat room-stat"><span>Room</span><b>${state.run.rooms}</b></div>
+      <button class="btn small no-print" data-action="room-next">Next room</button>
+      <button class="btn small no-print" data-action="room-clear">Room cleared</button>
+    </div>
+    <p class="run-line">Rooms cleared <b>${state.run.cleared}</b> · wandering checks <b>${state.run.wander}</b></p>
+    <div class="actions no-print">
+      <button class="btn" data-action="wander-check">Wandering check</button>
+    </div>
+    <p class="hint">Spend a turn in the Light card as you cross a room. The check rolls the d6 and stops there: the monster table stays in the book.</p>
   </section>`;
 }
 
@@ -855,6 +1434,59 @@ function footer() {
   </footer>`;
 }
 
+function panelHtml() {
+  if (!panel) return '';
+  const title = panel === 'parties' ? 'Saved parties' : 'Restore points';
+  return `
+  <div class="panel-wrap no-print" role="dialog" aria-modal="true" aria-label="${title}">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>${title}</h2>
+        <button class="icon" data-action="panel-close" aria-label="Close">×</button>
+      </div>
+      ${panel === 'parties' ? partiesList() : checkpointsList()}
+    </div>
+  </div>`;
+}
+
+function partiesList() {
+  return `
+    <ul class="party-list">
+      ${library.items.map((item) => `
+        <li class="${item.id === library.activeId ? 'is-active' : ''}">
+          <span class="party-line">
+            <b>${esc(item.name)}</b>
+            <small>Adventure ${item.party.adventure} · ${item.party.characters.filter((ch) => ch.life > 0).length} standing · saved ${fmtTime(item.updatedAt)}</small>
+          </span>
+          <button class="btn small" data-action="party-switch" data-party="${item.id}" ${item.id === library.activeId ? 'disabled' : ''}>Open</button>
+          <button class="btn small ghost" data-action="party-delete" data-party="${item.id}" ${library.items.length <= 1 ? 'disabled' : ''}>Delete</button>
+        </li>`).join('')}
+    </ul>
+    <p class="hint">${library.items.length} of ${PARTY_LIMIT} parties. Each one keeps its own gold, adventure, journal and four adventurers.</p>
+    <div class="actions">
+      <button class="btn primary" data-action="party-new">New party</button>
+    </div>`;
+}
+
+function checkpointsList() {
+  const list = loadCheckpoints();
+  if (!list.length) {
+    return '<p class="empty">No restore points yet. One is taken before a new party, an import, a restore, a death, a party switch and a new adventure.</p>';
+  }
+  return `
+    <ul class="party-list">
+      ${list.map((entry) => `
+        <li>
+          <span class="party-line">
+            <b>${esc(entry.party.partyName || 'Untitled party')}</b>
+            <small>${esc(entry.label)} · ${fmtTime(entry.at)} · adventure ${entry.party.adventure}</small>
+          </span>
+          <button class="btn small" data-action="checkpoint-restore" data-checkpoint="${entry.id}">Restore</button>
+        </li>`).join('')}
+    </ul>
+    <p class="hint">The last ${CHECKPOINT_LIMIT} restore points are kept. Restoring keeps the roll log you have.</p>`;
+}
+
 function render() {
   const app = document.getElementById('app');
   app.innerHTML = `
@@ -863,15 +1495,24 @@ function render() {
       <section class="section">
         <div class="section-head">
           <h2>Party</h2>
-          <div class="xp-pool no-print">
-            <span>XP rolls</span>
-            <button class="mini" data-action="xp-minus" aria-label="Spend one XP roll">−</button>
-            <b data-xp>${state.xp.rolls}</b>
-            <button class="mini" data-action="xp-plus" aria-label="Earn one XP roll">+</button>
-            <label class="check"><input type="checkbox" data-change="minionXp" ${state.xp.minion ? 'checked' : ''}> minion (−1)</label>
+          <div class="party-tools no-print">
+            <div class="xp-pool">
+              <span>XP rolls</span>
+              <button class="mini" data-action="xp-minus" aria-label="Spend one XP roll">−</button>
+              <b data-xp>${state.xp.rolls}</b>
+              <button class="mini" data-action="xp-plus" aria-label="Earn one XP roll">+</button>
+              <label class="check"><input type="checkbox" data-change="minionXp" ${state.xp.minion ? 'checked' : ''}> minion (−1)</label>
+            </div>
+            <div class="xp-pool minion-pool">
+              <span>Minion encounters</span>
+              <button class="mini" data-action="minion-less" aria-label="One fewer minion encounter">−</button>
+              <b>${state.xp.minions}</b>
+              <span>/ 10</span>
+              <button class="mini" data-action="minion-more" aria-label="One more minion encounter">+</button>
+            </div>
           </div>
         </div>
-        <p class="hint">Earn an XP roll for each boss, quest, or ten minion encounters. Roll above your level to gain one.</p>
+        <p class="hint">Earn an XP roll for each boss, quest, or ten minion encounters. Keys: t spends a turn, a sends the party in, w checks for wandering monsters, r opens the next room.</p>
         <div class="party-grid">
           ${state.characters.map((ch, index) => charCard(ch, index)).join('')}
         </div>
@@ -881,11 +1522,13 @@ function render() {
         ${diceCard()}
       </div>
       <div class="two-col">
+        ${runCard()}
         ${lightCard()}
-        ${journalCard()}
       </div>
+      ${journalCard()}
     </main>
-    ${footer()}`;
+    ${footer()}
+    ${panelHtml()}`;
   updateSaveBadge();
   if (focusSelector) {
     const el = document.querySelector(focusSelector);
@@ -910,6 +1553,22 @@ const ACTION_FOCUS = {
   counter: (btn) => `[data-action="counter"][data-i="${btn.dataset.i}"][data-counter="${btn.dataset.counter}"][data-value="${btn.dataset.value}"]`,
 };
 
+/* Actions that change the sheet remember it first, so Undo has a step to
+ * go back to. Panels, printing and a plain roll of the dice do not. */
+const MUTATING_ACTIONS = new Set([
+  'life', 'life-minus', 'life-plus', 'level-up', 'level-down', 'xp', 'attack', 'defend', 'spell-roll',
+  'heal', 'resurrect', 'counter', 'prepare', 'cast', 'unprepare', 'party-attacks', 'monster-attacks',
+  'enc-clear', 'xp-plus', 'xp-minus', 'roll-d6', 'roll-2d6', 'roll-3d6', 'light-add', 'light-spend',
+  'light-remove', 'note', 'journal-clear', 'new-adventure', 'monster-save', 'monster-load', 'monster-delete',
+  'lay-rest', 'room-next', 'room-clear', 'wander-check', 'minion-more', 'minion-less', 'party-new',
+  'party-switch', 'party-delete', 'checkpoint-restore', 'tab-keep', 'tab-load',
+]);
+
+const CHANGE_KEYS = new Set([
+  'cls', 'armor', 'shield', 'weapon', 'life', 'atkExtra', 'defExtra', 'outnumbered', 'rage', 'gold',
+  'dark', 'minionXp', 'undead', 'encLevel', 'encLife', 'turn',
+]);
+
 function onClick(event) {
   const btn = event.target.closest('[data-action]');
   if (!btn) return;
@@ -917,6 +1576,8 @@ function onClick(event) {
   const index = btn.dataset.i !== undefined ? Number(btn.dataset.i) : -1;
   const ch = index >= 0 ? state.characters[index] : null;
   let message = '';
+
+  if (MUTATING_ACTIONS.has(action)) remember(true);
 
   switch (action) {
     case 'life': ch.life = clampWhole(btn.dataset.value, 0, maxLifeOf(ch), ch.life); break;
@@ -956,19 +1617,45 @@ function onClick(event) {
     case 'journal-clear':
       if (confirm('Clear the journal? The sheet and the party stay as they are.')) state.journal = [];
       break;
+    case 'journal-export': message = exportJournal(); break;
     case 'new-adventure': newAdventure(); break;
-    case 'new-party':
-      if (confirm('Start a new party? The four adventurers on this sheet are replaced.')) {
-        state = blankParty();
-        draftNote = '';
-      }
+    case 'undo': message = undoLast(); break;
+    case 'parties': panel = 'parties'; break;
+    case 'history': panel = 'history'; break;
+    case 'panel-close': panel = null; break;
+    case 'party-switch': message = switchParty(btn.dataset.party); break;
+    case 'party-new': message = newPartyInLibrary(); break;
+    case 'party-delete': message = deleteParty(btn.dataset.party); break;
+    case 'checkpoint-restore': message = restoreCheckpoint(btn.dataset.checkpoint); break;
+    case 'tab-load': message = loadOtherTab(); break;
+    case 'tab-keep': pausedByOtherTab = false; message = 'This tab saves again.'; break;
+    case 'room-next': message = nextRoom(); break;
+    case 'room-clear': message = roomCleared(); break;
+    case 'wander-check': message = wanderCheck(); break;
+    case 'minion-more': message = minionFound(); break;
+    case 'minion-less': message = minionLess(); break;
+    case 'monster-save': message = saveMonster(); break;
+    case 'monster-load': {
+      const pick = document.getElementById('monster-pick');
+      message = pick ? loadMonster(pick.value) : 'Save a monster first.';
       break;
+    }
+    case 'monster-delete': {
+      const pick = document.getElementById('monster-pick');
+      message = pick ? deleteMonster(pick.value) : 'Save a monster first.';
+      break;
+    }
+    case 'lay-rest': message = layToRest(ch, index); break;
+    case 'print-one': printCharacter(index, false); break;
+    case 'print-pocket': printCharacter(index, true); break;
+    case 'new-party': message = newPartyInLibrary(); break;
     case 'export': exportJson(); message = 'Party exported.'; break;
     case 'import': {
       const input = document.getElementById('import-file');
       if (input) input.click();
       break;
     }
+    case 'share': message = shareLink(); break;
     case 'print': window.print(); break;
     default: return;
   }
@@ -989,6 +1676,8 @@ function onChange(event) {
   const index = target.dataset.i !== undefined ? Number(target.dataset.i) : -1;
   const ch = index >= 0 ? state.characters[index] : null;
   let message = '';
+
+  if (CHANGE_KEYS.has(target.dataset.change)) remember(true);
 
   switch (target.dataset.change) {
     case 'cls': if (ch) setClass(ch, target.value); break;
@@ -1025,6 +1714,7 @@ function onChange(event) {
 
 function onInput(event) {
   const target = event.target;
+  if (['name', 'notes', 'partyName', 'encName', 'lightLabel'].includes(target.dataset.input)) remember();
   if (target.dataset.input === 'name') {
     state.characters[Number(target.dataset.i)].name = target.value.slice(0, 40);
   } else if (target.dataset.input === 'notes') {
@@ -1052,17 +1742,39 @@ function dateStamp() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-function exportJson() {
-  const data = { app: 'four-against-darkness', version: APP_VERSION, exportedAt: new Date().toISOString(), party: state };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+function downloadBlob(name, blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `four-against-darkness-${dateStamp()}.json`;
+  link.download = name;
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportJson() {
+  const data = { app: 'four-against-darkness', version: APP_VERSION, exportedAt: new Date().toISOString(), party: state };
+  downloadBlob(`four-against-darkness-${dateStamp()}.json`, new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+}
+
+/* The journal leaves as plain Markdown, one heading per adventure, because a
+ * text file outlives a browser. */
+function exportJournal() {
+  if (!state.journal.length) return 'The journal is empty.';
+  const lines = [`# ${state.partyName.trim() || 'The party'} — journal`, ''];
+  let adventure = null;
+  [...state.journal].reverse().forEach((entry) => {
+    if (entry.adventure !== adventure) {
+      adventure = entry.adventure;
+      lines.push('', `## Adventure ${adventure}`, '');
+    }
+    const date = new Date(entry.at);
+    const stamp = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    lines.push(`- ${stamp} — ${entry.text}`);
+  });
+  downloadBlob(`four-against-darkness-journal-${dateStamp()}.md`, new Blob([`${lines.join('\n')}\n`], { type: 'text/markdown' }));
+  return 'Journal exported.';
 }
 
 function importFile(file) {
@@ -1074,7 +1786,10 @@ function importFile(file) {
       const incoming = parsed && parsed.party ? parsed.party : parsed;
       if (!incoming || !Array.isArray(incoming.characters) || !incoming.characters.length) throw new Error('shape');
       if (!confirm('Replace the party on this sheet with the imported one?')) return;
+      takeCheckpoint('Before an import');
       state = sanitizeParty(incoming);
+      state.id = library.activeId;
+      undoStack = [];
       pushLog('Party imported.');
       scheduleSave();
       render();
@@ -1094,11 +1809,19 @@ function sanitizeParty(raw) {
   const xp = source.xp && typeof source.xp === 'object' ? source.xp : {};
   const encounter = source.encounter && typeof source.encounter === 'object' ? source.encounter : {};
   const light = source.light && typeof source.light === 'object' ? source.light : {};
+  const run = source.run && typeof source.run === 'object' ? source.run : {};
+  const adventure = clampWhole(source.adventure, 1, 999, 1);
   const party = {
+    id: typeof source.id === 'string' && source.id ? source.id : base.id,
     partyName: typeof source.partyName === 'string' ? source.partyName.slice(0, 40) : base.partyName,
     gold: clampWhole(source.gold, 0, 999999, 0),
-    adventure: clampWhole(source.adventure, 1, 999, 1),
-    xp: { rolls: clampWhole(xp.rolls, 0, 9, 0), minion: Boolean(xp.minion) },
+    adventure,
+    xp: { rolls: clampWhole(xp.rolls, 0, 9, 0), minions: clampWhole(xp.minions, 0, 9, 0), minion: Boolean(xp.minion) },
+    run: {
+      rooms: clampWhole(run.rooms, 0, 999, 0),
+      cleared: clampWhole(run.cleared, 0, 999, 0),
+      wander: clampWhole(run.wander, 0, 999, 0),
+    },
     light: {
       dark: Boolean(light.dark),
       sources: Array.isArray(light.sources)
@@ -1118,7 +1841,12 @@ function sanitizeParty(raw) {
     journal: Array.isArray(source.journal)
       ? source.journal.filter((entry) => entry && typeof entry.text === 'string')
         .slice(0, JOURNAL_LIMIT)
-        .map((entry) => ({ at: Number(entry.at) || Date.now(), kind: String(entry.kind || 'note'), text: entry.text.slice(0, 300) }))
+        .map((entry) => ({
+          at: Number(entry.at) || Date.now(),
+          kind: String(entry.kind || 'note'),
+          text: entry.text.slice(0, 300),
+          adventure: clampWhole(entry.adventure, 1, 999, adventure),
+        }))
       : [],
     log: [],
     characters: [],
@@ -1189,13 +1917,52 @@ function readSavedParty(raw) {
 
 /* ------------------------------- boot ------------------------------- */
 
+const KEY_ACTIONS = { t: 'light-spend', a: 'party-attacks', w: 'wander-check', r: 'room-next', u: 'undo' };
+
+function pressAction(action) {
+  const btn = document.querySelector(`[data-action="${action}"]`);
+  if (btn && !btn.disabled) btn.click();
+}
+
+/* Keys stay out of the way while a field has focus, and a letter never types
+ * into the sheet behind a panel. */
+function onKey(event) {
+  const tag = (event.target.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'select' || tag === 'textarea' || event.target.isContentEditable;
+  if (event.metaKey || event.ctrlKey) {
+    if (!typing && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      pressAction('undo');
+    }
+    return;
+  }
+  if (typing || event.altKey || panel) return;
+  const key = event.key.toLowerCase();
+  if (key === 'n') {
+    const input = document.getElementById('note-input');
+    if (input) {
+      event.preventDefault();
+      input.focus();
+    }
+    return;
+  }
+  if (KEY_ACTIONS[key]) {
+    event.preventDefault();
+    pressAction(KEY_ACTIONS[key]);
+  }
+}
+
 function boot() {
   const app = document.getElementById('app');
   app.addEventListener('click', onClick);
   app.addEventListener('change', onChange);
   app.addEventListener('input', onInput);
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('afterprint', endPrintOne);
+  watchOtherTabs();
   render();
   saveNow();
+  readShareLink();
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -1207,5 +1974,7 @@ if (typeof module !== 'undefined' && module.exports) {
     CLASSES, WEAPONS, ARMORS, SPELLS,
     maxLifeOf, preparedLimit, classAttackOf, attackBonusOf, defenseBonusOf, spellBonusOf,
     blankCharacter, blankParty, sanitizeParty, readSavedParty, rollDie,
+    sanitizeMonster, sanitizeFallen, encodeShare, decodeShare, nextMinionCount,
+    APP_VERSION, JOURNAL_LIMIT, PARTY_LIMIT,
   };
 }

@@ -137,4 +137,62 @@ check('life is clamped to the maximum', clamped.characters[1].life, maxLifeOf(cl
 check('an unknown class falls back', clamped.characters[2].cls, 'Rogue');
 check('unknown armour is dropped', clamped.characters[3].armor, 'none');
 
+/* A party carries its library id, its run and its minion count, so switching
+   to another party and back cannot lose the room it was in. */
+const carried = blankParty();
+carried.id = 'party-a';
+carried.xp.minions = 7;
+carried.run = { rooms: 4, cleared: 3, wander: 2 };
+const kept = readSavedParty(JSON.stringify(carried));
+check('a party keeps its id', kept.id, 'party-a');
+check('a party keeps its minion count', kept.xp.minions, 7);
+check('a party keeps its rooms', kept.run, { rooms: 4, cleared: 3, wander: 2 });
+const wildRun = JSON.parse(JSON.stringify(carried));
+wildRun.run.rooms = 5000;
+wildRun.xp.minions = 40;
+const clampedRun = readSavedParty(JSON.stringify(wildRun));
+check('rooms are clamped', clampedRun.run.rooms, 999);
+check('a minion count stops at ten', clampedRun.xp.minions, 9);
+const noRun = readSavedParty(JSON.stringify({ partyName: 'Bare', characters: carried.characters }));
+check('a party with no run starts at room 0', noRun.run, { rooms: 0, cleared: 0, wander: 0 });
+
+/* The tenth minion encounter earns an XP roll and starts the count again. */
+check('ninth minion encounter', app.nextMinionCount(8), { count: 9, earned: false });
+check('tenth minion encounter', app.nextMinionCount(9), { count: 0, earned: true });
+
+/* A journal line remembers which adventure wrote it. */
+const withJournal = readSavedParty(JSON.stringify({
+  partyName: 'Journal test',
+  adventure: 4,
+  run: { rooms: 1, cleared: 1, wander: 0 },
+  journal: [
+    { at: 1, kind: 'note', text: 'older' },
+    { at: 2, kind: 'note', text: 'newer', adventure: 2 },
+  ],
+  characters: carried.characters,
+}));
+check('a journal line keeps its adventure', withJournal.journal[1].adventure, 2);
+check('a journal line with no adventure takes the party one', withJournal.journal[0].adventure, 4);
+
+/* A saved monster and a fallen row are clamped like everything else. */
+const troll = app.sanitizeMonster({ name: ' Troll ', level: 40, life: 0, undead: true });
+check('a monster keeps its name', troll.name, 'Troll');
+check('a monster level stops at twelve', troll.level, 12);
+check('a monster keeps at least one life', troll.life, 1);
+check('a monster with no name is refused', app.sanitizeMonster({ level: 3 }), null);
+check('a fallen row with no name is refused', app.sanitizeFallen({ level: 3 }), null);
+const dead = app.sanitizeFallen({ name: 'Aria', cls: 'Warrior', level: 9, adventure: 2 });
+check('a fallen row keeps its name', dead.name, 'Aria');
+check('a fallen level stops at the class peak', dead.level, 5);
+
+/* A shared link carries the whole party, accents and all. */
+const linkParty = blankParty();
+linkParty.partyName = 'The Link';
+linkParty.adventure = 2;
+linkParty.characters[1].name = 'Ódd the Elf';
+linkParty.characters[1].notes = 'a note — with a dash';
+const restored = app.decodeShare(app.encodeShare(linkParty));
+check('a shared party comes back whole', restored, linkParty);
+check('a share code holds no slash or plus', /[/+]/.test(app.encodeShare(linkParty)), false);
+
 console.log(`test-rules.js: ${checks} checks passed.`);

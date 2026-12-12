@@ -23,3 +23,6 @@ jobs:
       - name: Four Against Darkness rules
         run: node tools/test-rules.js
         working-directory: four-against-darkness
+      - name: Four Against Darkness offline install
+        run: node tools/test-offline.js
+        working-directory: four-against-darkness

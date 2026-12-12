@@ -1,17 +1,18 @@
 {
   "app": "four-against-darkness",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "party": {
     "partyName": "The Broken Blades",
     "gold": 37,
     "adventure": 2,
-    "xp": { "rolls": 1, "minion": false },
+    "xp": { "rolls": 1, "minions": 4, "minion": false },
+    "run": { "rooms": 3, "cleared": 2, "wander": 1 },
     "light": { "dark": false, "sources": [{ "id": "torch-1", "label": "Torch", "turns": 4 }] },
     "encounter": { "name": "Goblins", "level": 3, "life": 4, "undead": false },
     "journal": [
-      { "at": 1765411200000, "kind": "session", "text": "Adventure 2 begins under the old mill." },
-      { "at": 1765413000000, "kind": "life", "text": "Silk is hit: 5 → 3 life." },
-      { "at": 1765413300000, "kind": "note", "text": "Found the stair down. Two torches left." }
+      { "at": 1765411200000, "kind": "session", "text": "Adventure 2 begins under the old mill.", "adventure": 2 },
+      { "at": 1765413000000, "kind": "life", "text": "Silk is hit: 5 → 3 life.", "adventure": 2 },
+      { "at": 1765413300000, "kind": "note", "text": "Found the stair down. Two torches left.", "adventure": 2 }
     ],
     "characters": [
       {

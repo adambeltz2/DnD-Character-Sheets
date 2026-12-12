@@ -133,6 +133,20 @@ h3 { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: 
   color: var(--muted);
   padding-right: 4px;
 }
+.save-state.is-warning { color: #8a2b16; }
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px clamp(14px, 3vw, 32px);
+  background: #f1ece1;
+  border-bottom: 1.5px solid var(--line);
+}
+.banner p { margin: 0; flex: 1 1 260px; font-size: 12.5px; }
+.banner .actions { margin: 0; }
+.banner.is-warning { background: #f7e3da; }
 
 /* ----------------------------- controls ----------------------------- */
 
@@ -247,6 +261,8 @@ select:focus {
   color: var(--muted);
 }
 .xp-pool b { font-size: 16px; color: var(--ink); min-width: 14px; text-align: center; }
+
+.party-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 
 .hint { margin: 6px 0 12px; font-size: 12px; color: var(--muted); }
 .hint-inline { font-size: 11px; color: var(--muted); }
@@ -456,6 +472,19 @@ select:focus {
 
 .xp { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
+/* ----------------------------- the run ----------------------------- */
+
+.run-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.room-stat { min-width: 96px; }
+.room-stat b { font-size: 18px; }
+.run-line { margin: 0 0 4px; font-size: 12.5px; color: var(--muted); }
+.run-line b { color: var(--ink); }
+
+/* ----------------------------- saved monsters ----------------------------- */
+
+.monster-bar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 9px; }
+.monster-bar select { flex: 1 1 170px; }
+
 /* ----------------------------- encounter / dice / light ----------------------------- */
 
 .fields { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -496,6 +525,22 @@ select:focus {
 .journal li { border-bottom-style: solid; border-bottom-color: #eee9dd; }
 .journal li span { line-height: 1.45; }
 
+/* A heading each time the adventure changes, so a long campaign reads in order. */
+.journal li.journal-sep {
+  display: block;
+  padding: 12px 0 3px;
+  border-bottom: 0;
+  font-family: var(--serif);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.fallen { margin-top: 14px; padding-top: 9px; border-top: 1px dotted var(--line-soft); }
+.fallen ul { list-style: none; margin: 4px 0 0; padding: 0; font-size: 12px; }
+.fallen li { padding: 2px 0; color: var(--muted); }
+
 .switch {
   display: flex;
   align-items: center;
@@ -515,6 +560,42 @@ select:focus {
 .note-add { display: flex; gap: 7px; margin-bottom: 10px; }
 .note-add input { flex: 1; }
 .note-add .btn { flex: none; }
+
+/* ----------------------------- panels ----------------------------- */
+
+.panel-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(20, 20, 20, 0.35);
+}
+.panel {
+  width: min(560px, 100%);
+  max-height: 84vh;
+  overflow: auto;
+  padding: 16px;
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.party-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.party-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.party-list li.is-active { border-color: var(--ink); background: #fbf9f4; }
+.party-line { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.party-line b { font-size: 13px; }
+.party-line small { font-size: 11px; color: var(--muted); }
 
 /* ----------------------------- footer ----------------------------- */
 
@@ -556,6 +637,7 @@ select:focus {
   .topbar { position: static; }
   .topbar-actions { margin-left: 0; width: 100%; }
   .meta-field input { width: 120px; }
+  .monster-bar select { flex: 1 1 100%; }
 }
 
 @media (max-width: 520px) {
@@ -564,6 +646,9 @@ select:focus {
   .pip { width: 22px; height: 22px; }
   .mini { min-height: 32px; min-width: 32px; }
   .log li, .journal li { grid-template-columns: 1fr; gap: 1px; }
+  .topbar-actions .btn, .actions .btn, .xp .btn, .monster-bar .btn { min-height: 44px; }
+  .panel { padding: 12px; }
+  .party-list li { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -577,6 +662,8 @@ select:focus {
   @page { margin: 12mm; }
 
   body { background: #fff; font-size: 11px; }
+
+  .no-print { display: none !important; }
 
   .topbar {
     position: static;
@@ -617,4 +704,17 @@ select:focus {
   .log li, .journal li { font-size: 9px; }
   .log span { font-size: 9px; }
   .log-wrap { break-inside: avoid; }
+
+  /* One card on its own page, for the player sitting at the other end of the table. */
+  body.print-one .topbar,
+  body.print-one .footer,
+  body.print-one .section-head,
+  body.print-one .card:not(.char) { display: none !important; }
+  body.print-one .wrap { padding: 0; }
+  body.print-one .party-grid { display: block !important; }
+  body.print-one .party-grid > .char { display: none !important; }
+  body.print-one .party-grid > .char.is-focus { display: flex !important; }
+  body.print-pocket .party-grid > .char.is-focus { font-size: 9px; }
+  body.print-pocket .party-grid > .char.is-focus .char-name { font-size: 13px; }
+  body.print-pocket .party-grid > .char.is-focus .pip { width: 9px; height: 9px; }
 }
