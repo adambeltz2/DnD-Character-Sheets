@@ -3231,6 +3231,27 @@ eq('while saveNow reports a refused save', /blocked/.test(api.saveNow.toString()
     ok(`the ${href} jump link has a target`, source.includes(`href="${href}"`) && source.includes(`id="${id}"`));
   }
   ok('a jump target takes focus so the reader lands on it', source.includes('id="spell-slots" role="group" aria-label="Spell slots" tabindex="-1"'));
+
+  /* The D&D Beyond import result names every field it could not map, and an
+     imported spell outside the SRD shows its own description. */
+  markup('<h3>Fields not mapped${unmapped.length ? ` (${unmapped.length})` : \'\'}</h3>',
+    'the import result panel heads the list of fields not mapped');
+  markup('<h3>Modifiers not carried${modifiers.length ? ` (${report.modifiersNotAppliedTotal || modifiers.length})` : \'\'}</h3>',
+    'the import result panel heads the list of modifiers not carried');
+  markup('${item.label ? ` — ${esc(item.label)}` : \'\'}',
+    'an unmapped field shows its label beside the path');
+  markup('${entry.notes ? `<details class="item-detail spell-note"><summary>Description</summary><p>${esc(entry.notes)}</p></details>` : \'\'}',
+    'a spell with notes shows its description');
+  markup('${entry.notes ? `<span class="print-pack-note">${esc(entry.notes)}</span>` : \'\'}',
+    'a spell with notes prints its description');
+  markup('data-import-result-action="close"',
+    'the import result panel has a close control');
+  markup('auditOverlay, importResultOverlay]',
+    'the import result panel blocks sheet shortcuts while open');
+  markup('if (ddbCharacterData(parsed)) {',
+    'the import handler recognises a D&D Beyond character file');
+  markup('A JSON backup, a saved D&D Beyond character (v5), or a CSV from this sheet.',
+    'the start screen mentions the D&D Beyond import');
 }
 
 if (failures.length) {

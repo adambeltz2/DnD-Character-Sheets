@@ -15,6 +15,7 @@ changing the code.
 
 | Version | Change |
 |---|---|
+| 1.68.0 | D&D Beyond v5 JSON import: a saved character file opens onto the sheet — identity, class and level, scores, HP, AC with its parts, saves, skills, tools and languages, attacks, spells with slots and Pact Magic, features, inventory and coins — and an import result names every field it did not map and every modifier it did not carry |
 | 1.67.0 | A screen-reader pass: every control carries an accessible name, each pip row is one labelled group that states its count and each pip its state (`Level 1 spell slots: 1 of 2 spent`; `Slot 1, available`), and a **Jump to** menu reaches hit points, saving throws, spell slots, spells and the journal without a pointer |
 | 1.66.0 | Every row of the priced-component list is read back against the printed SRD 5.1 and 5.2.1 stat blocks — item, price and consume word — which adds the two copper-piece spells 5.1 prints (*detect thoughts*, *gentle repose*), names the powdered ruby of *forbiddance* and the powdered diamond of *glyph of warding*, and stops *create undead* spending an onyx the book does not consume |
 | 1.65.0 | A cast spends the priced component its printed line uses up, names a focus it only needs to hold, and names a component the pack is missing, from a checked list of 52 spells in 5.1 and 59 in 5.2.1 |
@@ -46,23 +47,18 @@ changing the code.
 
 ## Next
 
-Ranked by value on 2026-12-09. Each one is a release of its own; only the first
-still needs a decision before code.
-
-### 1. Import a character from another sheet (L)
-
-Most players arrive with a sheet somewhere else. A mapping for common exports
-(D&D Beyond JSON, Foundry) would remove the retyping that loses people, but the
-formats are unofficial and move. **Decide first:** which format to track, and
-how much of it. D&D Beyond JSON is the smallest useful slice; this app's own
-share link (the sheet deflated into the URL hash) already covers handing a
-character to the DM.
-
-**Done when.** A saved D&D Beyond JSON file opens into a sheet that agrees with
-the source on name, class, level, scores, HP, AC, skills, attacks and spells,
-and every field it could not map is named in the result instead of dropped.
+Nothing is queued for the next release. The remaining items below need a
+decision first.
 
 ## Needs a decision
+
+### A second external sheet format (L)
+
+D&D Beyond v5 JSON shipped in 1.68.0. A Foundry export is the next format
+offered, but it is unofficial and moves between versions. Decide first whether
+it is worth tracking, and how much of it (identity, scores and attacks, or the
+whole sheet). The sheet's own share link already covers handing a character to
+the DM.
 
 ### Multiple characters (L)
 

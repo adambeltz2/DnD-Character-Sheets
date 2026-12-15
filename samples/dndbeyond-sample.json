@@ -1,0 +1,1181 @@
+{
+  "id": 42424242,
+  "readonlyUrl": "https://www.dndbeyond.com/characters/42424242",
+  "avatarUrl": "https://www.dndbeyond.com/avatars/example.png",
+  "decorations": {
+    "avatarUrl": null,
+    "themeColor": null
+  },
+  "themeColor": null,
+  "name": "Borin Ironfist",
+  "playerName": "Alex",
+  "socialName": "",
+  "gender": "male",
+  "faith": "The Forgefather",
+  "age": 54,
+  "hair": "Iron-grey",
+  "eyes": "Grey",
+  "skin": "Tanned",
+  "height": "4 ft 5 in",
+  "weight": 160,
+  "inspiration": true,
+  "baseHitPoints": 34,
+  "bonusHitPoints": 2,
+  "overrideHitPoints": null,
+  "removedHitPoints": 5,
+  "temporaryHitPoints": 3,
+  "currentXp": 6500,
+  "alignmentId": 2,
+  "stats": [
+    {
+      "id": 1,
+      "name": null,
+      "value": 15
+    },
+    {
+      "id": 2,
+      "name": null,
+      "value": 10
+    },
+    {
+      "id": 3,
+      "name": null,
+      "value": 14
+    },
+    {
+      "id": 4,
+      "name": null,
+      "value": 8
+    },
+    {
+      "id": 5,
+      "name": null,
+      "value": 10
+    },
+    {
+      "id": 6,
+      "name": null,
+      "value": 13
+    }
+  ],
+  "bonusStats": [
+    {
+      "id": 1,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 2,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 3,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 4,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 5,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 6,
+      "name": null,
+      "value": null
+    }
+  ],
+  "overrideStats": [
+    {
+      "id": 1,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 2,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 3,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 4,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 5,
+      "name": null,
+      "value": null
+    },
+    {
+      "id": 6,
+      "name": null,
+      "value": null
+    }
+  ],
+  "background": {
+    "hasCustomBackground": false,
+    "definition": {
+      "id": 11,
+      "entityTypeId": 1669830167,
+      "name": "Acolyte",
+      "snippet": "You served a temple before taking up the adventurer's life.",
+      "description": "<p>You served a temple before taking up the adventurer's life.</p>",
+      "sources": [
+        {
+          "sourceId": 2,
+          "pageNumber": 127,
+          "sourceType": 1
+        }
+      ]
+    }
+  },
+  "race": {
+    "isSubRace": true,
+    "baseRaceName": "Dwarf",
+    "fullName": "Hill Dwarf",
+    "baseName": "Dwarf",
+    "subRaceShortName": "Hill",
+    "isLegacy": true,
+    "size": "Medium",
+    "sizeId": 3,
+    "sources": [
+      {
+        "sourceId": 2,
+        "pageNumber": 20,
+        "sourceType": 1
+      }
+    ],
+    "weightSpeeds": {
+      "normal": {
+        "walk": 25,
+        "fly": 0,
+        "burrow": 0,
+        "swim": 0,
+        "climb": 0
+      },
+      "override": null
+    },
+    "racialTraits": [
+      {
+        "definition": {
+          "id": 10,
+          "name": "Darkvision",
+          "description": "<p>You can see in dim light within 60 feet of you as if it were bright light.</p>",
+          "snippet": "You can see in dim light within 60 feet."
+        }
+      },
+      {
+        "definition": {
+          "id": 11,
+          "name": "Dwarven Resilience",
+          "description": "<p>You have advantage on saving throws against poison, and you have resistance against poison damage.</p>",
+          "snippet": ""
+        }
+      },
+      {
+        "definition": {
+          "id": 12,
+          "name": "Dwarven Toughness",
+          "description": "<p>Your hit point maximum increases by 1, and it increases by 1 every time you gain a level.</p>",
+          "snippet": ""
+        }
+      }
+    ]
+  },
+  "classes": [
+    {
+      "id": 7770001,
+      "entityTypeId": 1446578651,
+      "level": 5,
+      "isStartingClass": true,
+      "hitDiceUsed": 1,
+      "definition": {
+        "id": 7,
+        "name": "Paladin",
+        "hitDice": 10,
+        "spellCastingAbilityId": 6,
+        "description": "<p>A holy warrior bound to a sacred oath.</p>",
+        "sources": [
+          {
+            "sourceId": 1,
+            "pageNumber": 82,
+            "sourceType": 1
+          }
+        ]
+      },
+      "subclassDefinition": {
+        "id": 33,
+        "name": "Oath of Devotion",
+        "isLegacy": true,
+        "description": "<p>The Oath of Devotion binds a paladin to the loftiest ideals of justice.</p>",
+        "sources": [
+          {
+            "sourceId": 1,
+            "pageNumber": 85,
+            "sourceType": 1
+          }
+        ],
+        "classFeatures": [
+          {
+            "name": "Oath of Devotion Spells",
+            "requiredLevel": 3,
+            "description": "<p>You gain the oath spells listed for your paladin level, which are always prepared.</p>",
+            "isSubClassFeature": true
+          },
+          {
+            "name": "Channel Divinity: Sacred Weapon",
+            "requiredLevel": 3,
+            "description": "<p>As an action, you can imbue one weapon you hold with positive energy.</p>",
+            "isSubClassFeature": true
+          },
+          {
+            "name": "Aura of Devotion",
+            "requiredLevel": 7,
+            "description": "<p>You and friendly creatures within 10 feet cannot be charmed.</p>",
+            "isSubClassFeature": true
+          }
+        ]
+      },
+      "classFeatures": [
+        {
+          "definition": {
+            "name": "Hit Points",
+            "requiredLevel": 1,
+            "description": "<p>Hit Dice: 1d10 per paladin level.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Proficiencies",
+            "requiredLevel": 1,
+            "description": "<p>Armor, weapons, tools and saving throws.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Divine Sense",
+            "requiredLevel": 1,
+            "description": "<p>The presence of strong evil registers on your senses like a noxious odor.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Lay on Hands",
+            "requiredLevel": 1,
+            "description": "<p>Your blessed touch can heal wounds. You have a pool of healing power that replenishes on a long rest.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Fighting Style",
+            "requiredLevel": 2,
+            "description": "<p>You adopt a particular style of fighting as your specialty.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Spellcasting",
+            "requiredLevel": 2,
+            "description": "<p>You have learned to draw on divine magic through meditation and prayer to cast spells as a paladin.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Divine Smite",
+            "requiredLevel": 2,
+            "description": "<p>When you hit a creature with a melee weapon attack, you can expend one spell slot to deal radiant damage to the target.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Divine Health",
+            "requiredLevel": 3,
+            "description": "<p>The divine magic flowing through you makes you immune to disease.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Sacred Oath",
+            "requiredLevel": 3,
+            "description": "<p>You swear the oath that binds you as a paladin forever.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Ability Score Improvement",
+            "requiredLevel": 4,
+            "description": "<p>You can increase one ability score by 2, or two ability scores by 1.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Extra Attack",
+            "requiredLevel": 5,
+            "description": "<p>You can attack twice, instead of once, whenever you take the Attack action on your turn.</p>",
+            "isSubClassFeature": false
+          }
+        },
+        {
+          "definition": {
+            "name": "Aura of Protection",
+            "requiredLevel": 6,
+            "description": "<p>You emanate a magical aura of protection while you are conscious.</p>",
+            "isSubClassFeature": false
+          }
+        }
+      ]
+    }
+  ],
+  "feats": [
+    {
+      "componentId": 43510,
+      "componentTypeId": 67468084,
+      "definition": {
+        "id": 900100,
+        "name": "Steady Eye",
+        "description": "<p>You have trained your eye to notice what others miss. You gain expertise in Perception.</p>",
+        "snippet": "You gain expertise in Perception.",
+        "categories": [
+          {
+            "name": "General"
+          }
+        ]
+      }
+    }
+  ],
+  "options": {
+    "class": [
+      {
+        "componentId": 30,
+        "componentTypeId": 12168134,
+        "definition": {
+          "id": 30,
+          "name": "Great Weapon Fighting",
+          "description": "<p>When you roll a 1 or 2 on a damage die for an attack you make with a melee weapon that you are wielding with two hands, you can reroll the die.</p>",
+          "snippet": "Reroll 1 or 2 on a two-handed melee weapon damage die."
+        }
+      }
+    ],
+    "race": [],
+    "feat": []
+  },
+  "inventory": [
+    {
+      "id": 1001,
+      "quantity": 1,
+      "isAttuned": false,
+      "equipped": true,
+      "definition": {
+        "id": 9002,
+        "entityTypeId": 701257905,
+        "name": "Chain Mail",
+        "type": "Heavy Armor",
+        "filterType": "Armor",
+        "armorClass": 16,
+        "armorTypeId": 3,
+        "strengthRequirement": 13,
+        "stealthCheck": 2,
+        "weight": 55,
+        "weightMultiplier": 1,
+        "rarity": "Common",
+        "magic": false,
+        "canAttune": false,
+        "description": "<p>Made of interlocking metal rings, chain mail includes a layer of quilted fabric worn underneath.</p>",
+        "tags": [
+          "Armor"
+        ]
+      }
+    },
+    {
+      "id": 1002,
+      "quantity": 1,
+      "isAttuned": false,
+      "equipped": true,
+      "definition": {
+        "id": 9003,
+        "entityTypeId": 701257905,
+        "name": "Shield",
+        "type": "Shield",
+        "filterType": "Armor",
+        "armorClass": 2,
+        "armorTypeId": 4,
+        "strengthRequirement": null,
+        "stealthCheck": 1,
+        "weight": 6,
+        "weightMultiplier": 1,
+        "rarity": "Common",
+        "magic": false,
+        "canAttune": false,
+        "description": "<p>A shield is made from wood or metal and is carried in one hand.</p>",
+        "tags": [
+          "Armor"
+        ]
+      }
+    },
+    {
+      "id": 1003,
+      "quantity": 1,
+      "isAttuned": false,
+      "equipped": true,
+      "definition": {
+        "id": 9001,
+        "entityTypeId": 1782728300,
+        "name": "Longsword, +1",
+        "type": "Longsword",
+        "filterType": "Weapon",
+        "attackType": 1,
+        "range": 5,
+        "longRange": 5,
+        "damage": {
+          "diceCount": 1,
+          "diceValue": 8,
+          "diceMultiplier": null,
+          "fixedValue": null,
+          "diceString": "1d8"
+        },
+        "damageType": "Slashing",
+        "properties": [
+          {
+            "id": 1,
+            "name": "Versatile"
+          }
+        ],
+        "magic": true,
+        "weight": 3,
+        "weightMultiplier": 1,
+        "rarity": "Uncommon",
+        "canAttune": false,
+        "description": "<p>A longsword with a gleaming edge that strikes true.</p>",
+        "tags": [
+          "Damage",
+          "Combat"
+        ]
+      }
+    },
+    {
+      "id": 1004,
+      "quantity": 1,
+      "isAttuned": false,
+      "equipped": false,
+      "definition": {
+        "id": 9004,
+        "entityTypeId": 1782728300,
+        "name": "Dagger",
+        "type": "Dagger",
+        "filterType": "Weapon",
+        "attackType": 1,
+        "damage": {
+          "diceCount": 1,
+          "diceValue": 4,
+          "diceString": "1d4"
+        },
+        "damageType": "Piercing",
+        "properties": [
+          {
+            "name": "Finesse"
+          },
+          {
+            "name": "Light"
+          },
+          {
+            "name": "Thrown"
+          }
+        ],
+        "magic": false,
+        "weight": 1,
+        "weightMultiplier": 1,
+        "rarity": "Common",
+        "canAttune": false
+      }
+    },
+    {
+      "id": 1005,
+      "quantity": 1,
+      "isAttuned": false,
+      "equipped": false,
+      "definition": {
+        "id": 9008,
+        "entityTypeId": 112130694,
+        "name": "Backpack",
+        "type": "Adventuring Gear",
+        "filterType": "Gear",
+        "weight": 5,
+        "weightMultiplier": 1,
+        "rarity": "Common",
+        "magic": false,
+        "canAttune": false
+      }
+    },
+    {
+      "id": 1006,
+      "quantity": 1,
+      "isAttuned": true,
+      "equipped": false,
+      "definition": {
+        "id": 9005,
+        "entityTypeId": 112130694,
+        "name": "Gauntlets of Ogre Power",
+        "type": "Wondrous Item",
+        "filterType": "Wondrous Item",
+        "weight": 1,
+        "weightMultiplier": 1,
+        "rarity": "Uncommon",
+        "magic": true,
+        "canAttune": true
+      }
+    },
+    {
+      "id": 1007,
+      "quantity": 1,
+      "isAttuned": true,
+      "equipped": false,
+      "definition": {
+        "id": 9006,
+        "entityTypeId": 112130694,
+        "name": "Cloak of Protection",
+        "type": "Wondrous Item",
+        "filterType": "Wondrous Item",
+        "weight": 1,
+        "weightMultiplier": 1,
+        "rarity": "Uncommon",
+        "magic": true,
+        "canAttune": true
+      }
+    },
+    {
+      "id": 1008,
+      "quantity": 1,
+      "isAttuned": false,
+      "equipped": false,
+      "definition": {
+        "id": 9007,
+        "entityTypeId": 112130694,
+        "name": "Ring of Protection",
+        "type": "Ring",
+        "filterType": "Ring",
+        "weight": 0,
+        "weightMultiplier": 1,
+        "rarity": "Rare",
+        "magic": true,
+        "canAttune": true
+      }
+    }
+  ],
+  "customItems": [
+    {
+      "id": 2001,
+      "name": "Torch",
+      "quantity": 3,
+      "weight": 1,
+      "cost": 1,
+      "description": "<p>A torch burns for 1 hour, shedding bright light.</p>"
+    }
+  ],
+  "characterValues": [
+    {
+      "typeId": 8,
+      "valueId": "1005",
+      "value": "Explorer's pack",
+      "valueTypeId": 1439493548
+    },
+    {
+      "typeId": 3,
+      "valueId": "favorite-color",
+      "value": "Forge orange",
+      "valueTypeId": 1439493548
+    }
+  ],
+  "currencies": {
+    "cp": 15,
+    "sp": 2,
+    "ep": 0,
+    "gp": 37,
+    "pp": 1
+  },
+  "customProficiencies": [
+    {
+      "name": "Glassblowing",
+      "type": 1,
+      "statId": 2,
+      "proficiencyLevel": 3
+    },
+    {
+      "name": "Stone Cant",
+      "type": 3,
+      "statId": null,
+      "proficiencyLevel": 3
+    }
+  ],
+  "spellSlots": [
+    {
+      "level": 1,
+      "used": 1,
+      "available": 0
+    },
+    {
+      "level": 2,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 3,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 4,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 5,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 6,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 7,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 8,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 9,
+      "used": 0,
+      "available": 0
+    }
+  ],
+  "pactMagic": [
+    {
+      "level": 1,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 2,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 3,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 4,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 5,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 6,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 7,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 8,
+      "used": 0,
+      "available": 0
+    },
+    {
+      "level": 9,
+      "used": 0,
+      "available": 0
+    }
+  ],
+  "spells": {
+    "race": [
+      {
+        "id": 3001,
+        "prepared": false,
+        "alwaysPrepared": true,
+        "usesSpellSlot": true,
+        "definition": {
+          "id": 7001,
+          "definitionKey": "420821570:7001",
+          "name": "Stone Whisper",
+          "level": 2,
+          "school": "Divination",
+          "concentration": false,
+          "ritual": false,
+          "components": [
+            1,
+            2
+          ],
+          "range": "Touch",
+          "duration": "Instantaneous",
+          "description": "<p>You touch a stone surface and ask the spirits of the stone what happened here in the past day.</p>"
+        }
+      }
+    ],
+    "class": [],
+    "background": [],
+    "item": [
+      {
+        "id": 3002,
+        "prepared": true,
+        "alwaysPrepared": false,
+        "usesSpellSlot": false,
+        "definition": {
+          "id": 7002,
+          "name": "Fire Bolt",
+          "level": 0,
+          "school": "Evocation",
+          "concentration": false,
+          "ritual": false,
+          "description": "<p>You hurl a mote of fire at a creature or object within range.</p>"
+        }
+      }
+    ],
+    "feat": [
+      {
+        "id": 3003,
+        "prepared": false,
+        "alwaysPrepared": false,
+        "usesSpellSlot": false,
+        "definition": {
+          "id": 7002,
+          "name": "Fire Bolt",
+          "level": 0,
+          "school": "Evocation",
+          "concentration": false,
+          "ritual": false,
+          "description": "<p>You hurl a mote of fire at a creature or object within range.</p>"
+        }
+      }
+    ]
+  },
+  "classSpells": [
+    {
+      "entityTypeId": 1446578651,
+      "characterClassId": 7770001,
+      "spells": [
+        {
+          "id": 3101,
+          "prepared": true,
+          "alwaysPrepared": false,
+          "usesSpellSlot": true,
+          "definition": {
+            "id": 7101,
+            "definitionKey": "1446578651:7101",
+            "name": "Bless",
+            "level": 1,
+            "school": "Enchantment",
+            "concentration": true,
+            "ritual": false,
+            "description": "<p>You bless up to three creatures of your choice within range.</p>"
+          }
+        },
+        {
+          "id": 3102,
+          "prepared": false,
+          "alwaysPrepared": false,
+          "usesSpellSlot": true,
+          "definition": {
+            "id": 7102,
+            "name": "Cure Wounds",
+            "level": 1,
+            "school": "Evocation",
+            "concentration": false,
+            "ritual": false,
+            "description": "<p>A creature you touch regains a number of hit points.</p>"
+          }
+        },
+        {
+          "id": 3103,
+          "prepared": false,
+          "alwaysPrepared": true,
+          "usesSpellSlot": true,
+          "definition": {
+            "id": 7103,
+            "name": "Protection from Evil and Good",
+            "level": 1,
+            "school": "Abjuration",
+            "concentration": true,
+            "ritual": false,
+            "description": "<p>Until the spell ends, one willing creature you touch is protected against certain types of creatures.</p>"
+          }
+        },
+        {
+          "id": 3104,
+          "prepared": false,
+          "alwaysPrepared": true,
+          "usesSpellSlot": true,
+          "definition": {
+            "id": 7104,
+            "name": "Sanctuary",
+            "level": 1,
+            "school": "Abjuration",
+            "concentration": false,
+            "ritual": false,
+            "description": "<p>You ward a creature within range against attack.</p>"
+          }
+        },
+        {
+          "id": 3105,
+          "prepared": false,
+          "alwaysPrepared": false,
+          "usesSpellSlot": true,
+          "definition": {
+            "id": 7105,
+            "name": "Lesser Restoration",
+            "level": 2,
+            "school": "Abjuration",
+            "concentration": false,
+            "ritual": false,
+            "description": "<p>You touch a creature and can end either one disease or one condition afflicting it.</p>"
+          }
+        }
+      ]
+    }
+  ],
+  "modifiers": {
+    "race": [
+      {
+        "type": "bonus",
+        "subType": "constitution-score",
+        "value": 2,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Constitution Score"
+      },
+      {
+        "type": "bonus",
+        "subType": "wisdom-score",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Wisdom Score",
+        "isGranted": false
+      },
+      {
+        "type": "bonus",
+        "subType": "hit-points-per-level",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Hit Points per Level"
+      },
+      {
+        "type": "resistance",
+        "subType": "poison",
+        "value": null,
+        "friendlyTypeName": "Resistance",
+        "friendlySubtypeName": "Poison"
+      },
+      {
+        "type": "set-base",
+        "subType": "darkvision",
+        "value": 60,
+        "friendlyTypeName": "Set Base",
+        "friendlySubtypeName": "Darkvision"
+      },
+      {
+        "type": "language",
+        "subType": "common",
+        "value": null,
+        "friendlyTypeName": "Language",
+        "friendlySubtypeName": "Common"
+      },
+      {
+        "type": "language",
+        "subType": "dwarvish",
+        "value": null,
+        "friendlyTypeName": "Language",
+        "friendlySubtypeName": "Dwarvish"
+      },
+      {
+        "type": "proficiency",
+        "subType": "battleaxe",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Battleaxe"
+      },
+      {
+        "type": "proficiency",
+        "subType": "smiths-tools",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Smith's Tools"
+      },
+      {
+        "type": "advantage",
+        "subType": "poison-saving-throws",
+        "value": null,
+        "friendlyTypeName": "Advantage",
+        "friendlySubtypeName": "Poison Saving Throws"
+      }
+    ],
+    "class": [
+      {
+        "type": "proficiency",
+        "subType": "wisdom-saving-throws",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Wisdom Saving Throws"
+      },
+      {
+        "type": "proficiency",
+        "subType": "charisma-saving-throws",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Charisma Saving Throws"
+      },
+      {
+        "type": "proficiency",
+        "subType": "light-armor",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Light Armor"
+      },
+      {
+        "type": "proficiency",
+        "subType": "medium-armor",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Medium Armor"
+      },
+      {
+        "type": "proficiency",
+        "subType": "heavy-armor",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Heavy Armor"
+      },
+      {
+        "type": "proficiency",
+        "subType": "shields",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Shields"
+      },
+      {
+        "type": "proficiency",
+        "subType": "simple-weapons",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Simple Weapons"
+      },
+      {
+        "type": "proficiency",
+        "subType": "martial-weapons",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Martial Weapons"
+      },
+      {
+        "type": "proficiency",
+        "subType": "athletics",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Athletics",
+        "isGranted": false
+      },
+      {
+        "type": "proficiency",
+        "subType": "persuasion",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Persuasion",
+        "isGranted": false
+      },
+      {
+        "type": "set",
+        "subType": "subclass",
+        "value": null,
+        "friendlyTypeName": "Set",
+        "friendlySubtypeName": "Subclass"
+      },
+      {
+        "type": "set",
+        "subType": "extra-attacks",
+        "value": 1,
+        "friendlyTypeName": "Set",
+        "friendlySubtypeName": "Extra Attacks"
+      }
+    ],
+    "background": [
+      {
+        "type": "proficiency",
+        "subType": "insight",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Insight",
+        "isGranted": false
+      },
+      {
+        "type": "proficiency",
+        "subType": "religion",
+        "value": null,
+        "friendlyTypeName": "Proficiency",
+        "friendlySubtypeName": "Religion"
+      },
+      {
+        "type": "language",
+        "subType": "celestial",
+        "value": null,
+        "friendlyTypeName": "Language",
+        "friendlySubtypeName": "Celestial"
+      },
+      {
+        "type": "language",
+        "subType": "elvish",
+        "value": null,
+        "friendlyTypeName": "Language",
+        "friendlySubtypeName": "Elvish"
+      }
+    ],
+    "feat": [
+      {
+        "type": "expertise",
+        "subType": "perception",
+        "value": null,
+        "friendlyTypeName": "Expertise",
+        "friendlySubtypeName": "Perception",
+        "isGranted": false
+      }
+    ],
+    "item": [
+      {
+        "type": "bonus",
+        "subType": "magic",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Magic",
+        "componentId": 9001,
+        "componentTypeId": 1782728300
+      },
+      {
+        "type": "set",
+        "subType": "strength-score",
+        "value": 19,
+        "friendlyTypeName": "Set",
+        "friendlySubtypeName": "Strength Score",
+        "componentId": 9005,
+        "componentTypeId": 112130694,
+        "requiresAttunement": true
+      },
+      {
+        "type": "bonus",
+        "subType": "armor-class",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Armor Class",
+        "componentId": 9006,
+        "componentTypeId": 112130694,
+        "requiresAttunement": true
+      },
+      {
+        "type": "bonus",
+        "subType": "saving-throws",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Saving Throws",
+        "componentId": 9006,
+        "componentTypeId": 112130694,
+        "requiresAttunement": true
+      },
+      {
+        "type": "bonus",
+        "subType": "ability-checks",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Ability Checks",
+        "componentId": 9006,
+        "componentTypeId": 112130694,
+        "requiresAttunement": true
+      },
+      {
+        "type": "bonus",
+        "subType": "armor-class",
+        "value": 1,
+        "friendlyTypeName": "Bonus",
+        "friendlySubtypeName": "Armor Class",
+        "componentId": 9007,
+        "componentTypeId": 112130694,
+        "requiresAttunement": true
+      }
+    ],
+    "condition": []
+  },
+  "deathSaves": {
+    "failCount": null,
+    "successCount": null,
+    "isStabilized": false
+  },
+  "conditions": [],
+  "actions": {
+    "class": [
+      {
+        "name": "Divine Sense",
+        "description": "<p>You can use your action to sense nearby celestials, fiends and undead.</p>",
+        "limitedUse": {
+          "maxUses": 4,
+          "numberUsed": 1
+        }
+      }
+    ]
+  },
+  "traits": {
+    "personalityTraits": "I judge people by their deeds, not their words.",
+    "ideals": "Honor.",
+    "bonds": "My temple is my home.",
+    "flaws": "I am stubborn."
+  },
+  "notes": {
+    "backstory": "Borin served a mountain temple before taking up the adventurer's life.",
+    "allies": "Priestess Hilda"
+  },
+  "campaign": {
+    "id": 999,
+    "name": "The Iron Hills"
+  },
+  "preferences": {
+    "encumbranceType": 1,
+    "showUnarmedStrike": true
+  },
+  "configuration": {},
+  "customDefenseAdjustments": [],
+  "customSenses": [],
+  "customSpeeds": [],
+  "activeSourceCategories": [
+    1
+  ],
+  "adjustmentXp": 0,
+  "lifestyleId": 2,
+  "mysteryHomebrewFlag": true
+}

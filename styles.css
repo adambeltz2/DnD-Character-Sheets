@@ -1656,6 +1656,33 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
 .audit-meta strong { font-size: 13.5px; font-weight: 600; }
 .audit-meta span { font-size: 11.5px; color: var(--muted); }
 .audit-item .btn { flex: none; }
+
+/* The D&D Beyond import result: what reached the sheet and what did not. */
+.import-result-panel { width: min(680px, 100%); }
+.import-result-section { margin-top: 14px; }
+.import-result-section h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.import-result-notes, .import-result-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.import-result-unmapped { max-height: 180px; overflow: auto; padding-right: 6px; }
+.import-result-list code { font-size: 11.5px; color: var(--gold-soft); }
+.import-result-grid { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 14px; }
+.import-result-grid div { min-width: 0; }
+.import-result-grid dt { font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.import-result-grid dd { margin: 1px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.import-result-actions { margin-top: 16px; display: flex; justify-content: flex-end; }
+.spell-note { margin-left: 0; }
 /* On a phone the card button goes under the text rather than squeezing it. */
 @media (max-width: 560px) {
   .audit-item { grid-template-columns: minmax(0, 1fr); }
@@ -2372,6 +2399,7 @@ select:disabled { cursor: not-allowed; opacity: 0.65; }
   .sheet-jumps,
   .toast,
   .srd-overlay,
+  .import-result-overlay,
   .hint,
   .legend,
   .head-actions,

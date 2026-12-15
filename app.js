@@ -24,7 +24,7 @@ const CHECKPOINT_IDLE = 20000;
 const CHECKPOINT_INTERVAL = 60000;
 const SAVE_DELAY = 220;
 const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000;
-const APP_VERSION = '1.67.0';
+const APP_VERSION = '1.68.0';
 const HOMEBREW_KEY = 'solo-dnd-homebrew-v1';
 const HOMEBREW_BACKUP_KEY = 'solo-dnd-homebrew-backup-v1';
 const HOMEBREW_LIMIT = 500;
@@ -958,10 +958,13 @@ function normalize(sheet) {
   } else {
     delete sheet.spellcasting.proposed;
   }
-  sheet.spellcasting.spells = sheet.spellcasting.spells.map((spell) => ({
-    ...spell,
-    level: clamp(num(spell.level), 0, 9),
-  }));
+  sheet.spellcasting.spells = sheet.spellcasting.spells.map((spell) => {
+    const next = { ...spell, level: clamp(num(spell.level), 0, 9) };
+    const notes = typeof spell.notes === 'string' ? spell.notes.trim().slice(0, 3000) : '';
+    if (notes) next.notes = notes;
+    else delete next.notes;
+    return next;
+  });
   const ensureIds = (list) => {
     list.forEach((item) => {
       if (!item.id) item.id = uid();
@@ -2064,13 +2067,14 @@ srdOverlay.addEventListener('click', (event) => {
 
 /** True while a dialog or the SRD library is covering the sheet. */
 function sheetOverlayOpen() {
-  return [asiOverlay, builderOverlay, buildOverlay, levelOverlay, homebrewOverlay, srdOverlay, historyOverlay, auditOverlay]
+  return [asiOverlay, builderOverlay, buildOverlay, levelOverlay, homebrewOverlay, srdOverlay, historyOverlay, auditOverlay, importResultOverlay]
     .some((overlay) => overlay && !overlay.hidden);
 }
 
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
-    if (!asiOverlay.hidden) closeAsiDialog();
+    if (!importResultOverlay.hidden) closeImportResult();
+    else if (!asiOverlay.hidden) closeAsiDialog();
     else if (!builderOverlay.hidden) closeBuilder();
     else if (!buildOverlay.hidden) closeBuild();
     else if (!levelOverlay.hidden) closeLevelUp();
@@ -5717,6 +5721,1511 @@ function importCsv(text, filename) {
   startPrompt = false;
   commit();
   toast('CSV imported', `${result.updated} updated · ${result.added} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* D&D Beyond character import (v5 JSON)                              */
+/* ------------------------------------------------------------------ */
+
+/*
+ * A saved D&D Beyond character (the v5 character-service JSON, bare or wrapped
+ * in a `data` envelope) is a different shape from this sheet: `classes`,
+ * `stats`, `inventory`, `spells` and every rule as a modifier. The importer is
+ * a pure function from that document to a new sheet plus a report. It never
+ * calls the network, never keeps the source file and names in the report every
+ * field it could not carry, so nothing is dropped without a line in the result.
+ *
+ * Only SRD text comes from the bundled files; any description that arrives
+ * from the file is shown as plain text the reader supplied.
+ */
+
+/* D&D Beyond alignment ids 1–10 are the ten a character can hold; higher ids
+   are for monsters ("Typically Lawful Evil" and the like) and are left blank. */
+const DDB_ALIGNMENTS = {
+  1: 'Lawful Good',
+  2: 'Neutral Good',
+  3: 'Chaotic Good',
+  4: 'Lawful Neutral',
+  5: 'Neutral',
+  6: 'Chaotic Neutral',
+  7: 'Lawful Evil',
+  8: 'Neutral Evil',
+  9: 'Chaotic Evil',
+  10: 'Unaligned',
+};
+
+const DDB_ABILITY_WORDS = {
+  strength: 'str', str: 'str',
+  dexterity: 'dex', dex: 'dex',
+  constitution: 'con', con: 'con',
+  intelligence: 'int', int: 'int',
+  wisdom: 'wis', wis: 'wis',
+  charisma: 'cha', cha: 'cha',
+};
+
+const DDB_DAMAGE_TYPES = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+
+const DDB_SENSE_WORDS = {
+  darkvision: 'Darkvision',
+  blindsight: 'Blindsight',
+  tremorsense: 'Tremorsense',
+  truesight: 'Truesight',
+};
+
+const DDB_ARMOR_WORDS = {
+  'light-armor': 'Light Armor',
+  'medium-armor': 'Medium Armor',
+  'heavy-armor': 'Heavy Armor',
+  shields: 'Shields',
+  shield: 'Shields',
+};
+
+/* Weapon proficiency slugs D&D Beyond writes as a modifier subtype. */
+const DDB_WEAPON_PROFICIENCIES = new Set([
+  'club', 'dagger', 'greatclub', 'handaxe', 'javelin', 'light-hammer', 'mace', 'quarterstaff', 'sickle', 'spear',
+  'light-crossbow', 'crossbow-light', 'dart', 'shortbow', 'sling',
+  'battleaxe', 'flail', 'glaive', 'greataxe', 'greatsword', 'halberd', 'lance', 'longsword', 'maul', 'morningstar',
+  'pike', 'rapier', 'scimitar', 'shortsword', 'trident', 'war-pick', 'warhammer', 'whip',
+  'blowgun', 'crossbow-hand', 'hand-crossbow', 'crossbow-heavy', 'heavy-crossbow', 'longbow', 'net', 'musket', 'pistol',
+  'simple-weapons', 'martial-weapons', 'improvised-weapons', 'unarmed-strikes',
+]);
+
+const DDB_WEAPON_WORD = /sword|axe|bow|crossbow|mace|dagger|staff|spear|hammer|flail|glaive|halberd|lance|maul|war-pick|rapier|scimitar|sickle|sling|blowgun|dart|club|javelin|pike|trident|whip|\bnet\b|musket|pistol|weapon/;
+
+/* Boilerplate class features the sheet already states elsewhere (hit die,
+   proficiencies, starting kit, Ability Score Improvement). */
+const DDB_FEATURE_SKIP = /^(hit points|proficiencies|equipment|ability score improvements?|\d+:\s*ability score improvements?)$/i;
+
+/* Root keys the importer reads. Everything else is reported in full. */
+const DDB_HANDLED_ROOTS = new Set([
+  'name', 'playerName', 'inspiration', 'alignment', 'alignmentId', 'currentXp',
+  'baseHitPoints', 'bonusHitPoints', 'overrideHitPoints', 'removedHitPoints', 'temporaryHitPoints',
+  'stats', 'bonusStats', 'overrideStats', 'modifiers',
+  'classes', 'race', 'background', 'feats', 'options',
+  'inventory', 'customItems', 'currencies', 'characterValues', 'customProficiencies',
+  'spellSlots', 'pactMagic', 'spells', 'classSpells',
+]);
+
+/* Roots handled as a whole: modifiers are itemised in their own section of the
+   report, and the ability tables are three columns per row. */
+const DDB_WHOLE_ROOTS = new Set(['modifiers']);
+
+/* Subtrees that are read as a unit and reported as one named entry rather than
+   one line per leaf (the upcast table D&D Beyond writes on every spell). */
+const DDB_COLLAPSED_PATHS = {
+  'classSpells[].spells[].definition.atHigherLevels': 'Spell upcast text',
+  'spells.class[].definition.atHigherLevels': 'Spell upcast text',
+  'spells.race[].definition.atHigherLevels': 'Spell upcast text',
+  'spells.background[].definition.atHigherLevels': 'Spell upcast text',
+  'spells.item[].definition.atHigherLevels': 'Spell upcast text',
+  'spells.feat[].definition.atHigherLevels': 'Spell upcast text',
+};
+
+/* Every leaf path inside a handled root that the importer reads or knowingly
+   tolerates. A path that is not here lands in the "Fields not mapped" list. */
+const DDB_MAPPED_PATTERNS = [
+  'name', 'playerName', 'inspiration', 'alignment', 'alignmentId', 'currentXp',
+  'baseHitPoints', 'bonusHitPoints', 'overrideHitPoints', 'removedHitPoints', 'temporaryHitPoints',
+  ...['stats', 'bonusStats', 'overrideStats'].flatMap((key) => [`${key}`, `${key}[].id`, `${key}[].name`, `${key}[].value`]),
+  'currencies', 'currencies.cp', 'currencies.sp', 'currencies.ep', 'currencies.gp', 'currencies.pp',
+  // classes and subclass
+  'classes', 'classes[].level', 'classes[].isStartingClass', 'classes[].hitDiceUsed',
+  'classes[].definition', 'classes[].definition.name', 'classes[].definition.hitDice',
+  'classes[].definition.spellCastingAbilityId', 'classes[].definition.isLegacy',
+  'classes[].definition.sources', 'classes[].definition.sources[].sourceId', 'classes[].definition.sources[].sourceName',
+  'classes[].subclassDefinition', 'classes[].subclassDefinition.name', 'classes[].subclassDefinition.isLegacy',
+  'classes[].subclassDefinition.sources', 'classes[].subclassDefinition.sources[].sourceId',
+  'classes[].subclassDefinition.sources[].sourceName',
+  ...['classes[].classFeatures[]', 'classes[].subclassDefinition.classFeatures[]'].flatMap((base) => [
+    `${base}.definition`, `${base}.definition.name`, `${base}.definition.requiredLevel`, `${base}.definition.description`,
+    `${base}.definition.snippet`, `${base}.definition.isSubClassFeature`, `${base}.definition.hideInSheet`,
+    `${base}.name`, `${base}.requiredLevel`, `${base}.description`, `${base}.snippet`, `${base}.isSubClassFeature`,
+    `${base}.hideInSheet`,
+  ]),
+  'classes[].classFeatures', 'classes[].subclassDefinition.classFeatures',
+  // species
+  'race', 'race.definition', 'race.baseName', 'race.baseRaceName', 'race.fullName', 'race.subRaceShortName',
+  'race.subRaceName', 'race.isLegacy', 'race.isSubRace',
+  'race.definition.name', 'race.definition.baseName', 'race.definition.isLegacy',
+  'race.definition.subRaceName', 'race.definition.subRaceShortName', 'race.definition.sources',
+  'race.definition.sources[].sourceId', 'race.definition.sources[].sourceName',
+  'race.sources', 'race.sources[].sourceId', 'race.sources[].sourceName',
+  'race.racialTraits', 'race.racialTraits[].definition', 'race.racialTraits[].definition.name',
+  'race.racialTraits[].definition.description', 'race.racialTraits[].definition.snippet',
+  'race.racialTraits[].name', 'race.racialTraits[].description', 'race.racialTraits[].snippet',
+  'race.weightSpeeds', 'race.weightSpeeds.normal', 'race.weightSpeeds.normal.walk', 'race.weightSpeeds.normal.fly',
+  'race.weightSpeeds.normal.swim', 'race.weightSpeeds.normal.climb', 'race.weightSpeeds.normal.burrow',
+  'race.weightSpeeds.override', 'race.weightSpeeds.override.walk',
+  // background
+  'background', 'background.hasCustomBackground', 'background.definition', 'background.customBackground',
+  'background.definition.name', 'background.definition.sources', 'background.definition.sources[].sourceId',
+  'background.definition.sources[].sourceName', 'background.customBackground.name',
+  // feats and class options
+  'feats', 'feats[].definition', 'feats[].definition.name', 'feats[].definition.description', 'feats[].definition.snippet',
+  'options', 'options.class', 'options.class[].definition', 'options.class[].definition.name',
+  'options.class[].definition.description', 'options.class[].definition.snippet',
+  // inventory and custom items
+  'inventory', 'inventory[].id', 'inventory[].quantity', 'inventory[].equipped', 'inventory[].isAttuned',
+  'inventory[].definition', 'inventory[].definition.id', 'inventory[].definition.entityTypeId',
+  'inventory[].definition.name', 'inventory[].definition.type', 'inventory[].definition.filterType',
+  'inventory[].definition.weight', 'inventory[].definition.weightMultiplier', 'inventory[].definition.armorClass',
+  'inventory[].definition.armorTypeId', 'inventory[].definition.attackType', 'inventory[].definition.category',
+  'inventory[].definition.damage', 'inventory[].definition.damage.diceString', 'inventory[].definition.damage.diceCount',
+  'inventory[].definition.damage.diceValue', 'inventory[].definition.damage.fixedValue',
+  'inventory[].definition.damageType', 'inventory[].definition.fixedDamage', 'inventory[].definition.properties',
+  'inventory[].definition.properties[].name', 'inventory[].definition.magic',
+  'customItems', 'customItems[].name', 'customItems[].quantity', 'customItems[].weight',
+  // stored values and custom proficiencies
+  'characterValues', 'characterValues[].typeId', 'characterValues[].valueId', 'characterValues[].value',
+  'customProficiencies', 'customProficiencies[].name', 'customProficiencies[].type', 'customProficiencies[].statId',
+  'customProficiencies[].proficiencyLevel',
+  // slots and spells
+  'spellSlots', 'spellSlots[].level', 'spellSlots[].used', 'spellSlots[].available',
+  'pactMagic', 'pactMagic[].level', 'pactMagic[].used', 'pactMagic[].available',
+  'pactMagic.level', 'pactMagic.used', 'pactMagic.available',
+  'classSpells', 'classSpells[].spells',
+  'spells', 'spells.race', 'spells.class', 'spells.background', 'spells.item', 'spells.feat',
+  ...['classSpells[].spells[]', 'spells.race[]', 'spells.class[]', 'spells.background[]', 'spells.item[]', 'spells.feat[]']
+    .flatMap((base) => [
+      `${base}.prepared`, `${base}.alwaysPrepared`,
+      `${base}.definition.id`, `${base}.definition.definitionKey`, `${base}.definition.name`,
+      `${base}.definition.level`, `${base}.definition.description`, `${base}.definition.snippet`,
+    ]),
+];
+
+/* Labels for root fields that are not carried. A field with no label is shown
+   by its path alone, so a new field in a later file is still named. */
+const DDB_UNMAPPED_LABELS = {
+  id: 'D&D Beyond character id',
+  readonlyUrl: 'D&D Beyond character link',
+  avatarUrl: 'Portrait and theme',
+  decorations: 'Portrait and theme',
+  themeColor: 'Theme colour',
+  themeColorId: 'Theme colour',
+  defaultBackdrop: 'Theme',
+  gender: 'Gender (roleplay)',
+  age: 'Age (roleplay)',
+  hair: 'Hair (roleplay)',
+  eyes: 'Eyes (roleplay)',
+  skin: 'Skin (roleplay)',
+  height: 'Height (roleplay)',
+  weight: 'Weight (roleplay)',
+  size: 'Size (roleplay)',
+  faith: 'Faith (roleplay)',
+  socialName: 'Pronouns and social name (roleplay)',
+  personalityTraits: 'Personality traits, ideals, bonds and flaws',
+  traits: 'Personality traits, ideals, bonds, flaws and appearance',
+  notes: 'Backstory, allies and other notes',
+  campaign: 'Campaign link and name',
+  campaignSetting: 'Campaign setting',
+  conditions: 'Active conditions and exhaustion',
+  deathSaves: 'Death saves',
+  actions: 'Actions, limited uses and spell uses',
+  choices: 'Builder choices',
+  optionalOrigins: 'Optional origins',
+  optionalClassFeatures: 'Optional class features',
+  features: 'Legacy feature list',
+  creatures: 'Sidekicks and summoned creatures',
+  vehicles: 'Vehicles',
+  components: 'Custom spell components',
+  configuration: 'Sheet configuration',
+  preferences: 'Sheet preferences',
+  lifestyle: 'Lifestyle',
+  lifestyleId: 'Lifestyle',
+  activeSourceCategories: 'Source filters',
+  customDefenseAdjustments: 'Custom defense adjustments',
+  customSenses: 'Custom senses',
+  customSpeeds: 'Custom speeds',
+  customActions: 'Custom actions',
+  adjustmentXp: 'Adjusted experience',
+  status: 'Sheet status',
+  statusSlug: 'Sheet status',
+  canEdit: 'Edit permission',
+  dateModified: 'Last modified date',
+  providedFrom: 'Sharing source',
+  userId: 'D&D Beyond account id',
+  username: 'D&D Beyond account name',
+  isAssignedToPlayer: 'Assigned-player flag',
+  raceDefinitionId: 'Species definition id',
+  raceDefinitionTypeId: 'Species definition id',
+};
+
+/** Plain words for a slug or id: "saving-throws" becomes "Saving Throws". */
+function ddbPretty(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/** A lowercase slug for matching weapon names: "Crossbow, Light" → "crossbow-light". */
+function ddbSlug(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/** A weapon name's words sorted, so "Crossbow, Light" and "Light Crossbow" agree. */
+function ddbWeaponKey(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .sort()
+    .join(' ');
+}
+
+/**
+ * D&D Beyond description HTML as plain text. Paragraphs, list items and table
+ * rows become their own lines; tags and entities are removed so no markup from
+ * the file is ever rendered as markup.
+ */
+function ddbText(value) {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (!text.trim()) return '';
+  text = text
+    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1\s*>/gi, ' ')
+    .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+    .replace(/<\s*\/\s*(p|div|li|tr|h[1-6]|dt|dd|table|ul|ol|blockquote)\s*>/gi, '\n')
+    .replace(/<\s*li[^>]*>/gi, '• ')
+    .replace(/<\s*\/\s*td\s*>\s*<\s*td[^>]*>/gi, ' — ')
+    .replace(/<\s*\/\s*th\s*>\s*<\s*th[^>]*>/gi, ' — ')
+    .replace(/<[^>]*>/g, '');
+  text = text
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (match, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (match, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&amp;/gi, '&');
+  const lines = text
+    .split('\n')
+    .map((line) => line.replace(/[\t\u00a0 ]+/g, ' ').trim())
+    .filter((line, index, all) => line || (index > 0 && all[index - 1]));
+  return lines.join('\n').trim();
+}
+
+/** True for a character object in the v5 shape: classes with names, stats with ids. */
+function isDdbCharacter(value) {
+  if (!isObject(value) || isObject(value.meta) || isObject(value.data)) return false;
+  if (!Array.isArray(value.classes) || !value.classes.length) return false;
+  const hasClass = value.classes.some((row) => isObject(row) && isObject(row.definition) && typeof row.definition.name === 'string' && row.definition.name.trim());
+  const hasStats = [value.stats, value.bonusStats, value.overrideStats]
+    .some((list) => Array.isArray(list) && list.some((row) => isObject(row) && typeof row.id === 'number'));
+  return hasClass && hasStats;
+}
+
+/** The character inside a parsed D&D Beyond file: the bare object or its `data` envelope. */
+function ddbCharacterData(parsed) {
+  if (isDdbCharacter(parsed)) return parsed;
+  if (isObject(parsed) && isDdbCharacter(parsed.data)) return parsed.data;
+  return null;
+}
+
+/** The base species name, before any subrace, lineage or legacy. */
+function ddbRaceBase(race) {
+  if (!isObject(race)) return '';
+  const def = isObject(race.definition) ? race.definition : {};
+  return String(race.baseName || def.name || race.baseRaceName || (race.isSubRace ? '' : race.fullName) || race.fullName || '').trim();
+}
+
+/**
+ * Which SRD printing the character belongs to. A class or species marked with
+ * the 2024 Player's Handbook source (or `isLegacy: false`) means 2024; anything
+ * else is 2014. The reason travels to the result panel so the choice is visible.
+ */
+function ddbDetectEdition(character) {
+  const source2024 = (source) => isObject(source) && (num(source.sourceId) === 145 || /2024/.test(String(source.sourceName || '')) || /2024/.test(String(source.name || '')));
+  const mark2024 = (item) => {
+    if (!isObject(item)) return '';
+    if (item.isLegacy === false) return 'isLegacy';
+    if (Array.isArray(item.sources) && item.sources.some(source2024)) return 'source';
+    return '';
+  };
+  const classes = Array.isArray(character.classes) ? character.classes : [];
+  for (const entry of classes) {
+    if (!isObject(entry)) continue;
+    const def = isObject(entry.definition) ? entry.definition : {};
+    const name = String(def.name || '').trim();
+    if (!name) continue;
+    const classMark = mark2024(def) || (isObject(entry.subclassDefinition) ? mark2024(entry.subclassDefinition) : '');
+    if (classMark) return { edition: '2024', reason: `the ${name} class uses 2024 rules` };
+  }
+  const race = isObject(character.race) ? character.race : {};
+  const raceName = ddbRaceBase(race);
+  if (raceName) {
+    const raceMark = mark2024(race) || mark2024(race.definition);
+    if (raceMark) return { edition: '2024', reason: `the ${raceName} species uses 2024 rules` };
+  }
+  return { edition: '2014', reason: 'no 2024 class or species marker was found, so 2014 rules are assumed' };
+}
+
+/**
+ * Pick the species' SRD subrace or 2024 lineage from what the file says. The
+ * candidates are the race's own names and its `options.race` entries; a match
+ * needs an exact name, a contained name or a shared distinctive word (so
+ * "Infernal Legacy" finds "Fiendish Legacy: Infernal", and "Forest Gnome"
+ * never becomes "Rock Gnome").
+ */
+function ddbSpeciesChoiceMatch(character, race, raceName, choiceNames) {
+  if (!choiceNames.length) return { name: '', candidate: '' };
+  const candidates = [];
+  const addCandidate = (value) => {
+    const text = String(value || '').trim();
+    if (!text || text.toLowerCase() === String(raceName || '').trim().toLowerCase()) return;
+    if (candidates.some((entry) => entry.toLowerCase() === text.toLowerCase())) return;
+    candidates.push(text);
+  };
+  if (isObject(race)) {
+    const def = isObject(race.definition) ? race.definition : {};
+    const base = String(race.baseName || def.name || '').trim();
+    const subShort = String(race.subRaceShortName || def.subRaceShortName || '').trim();
+    const subName = String(race.subRaceName || def.subRaceName || '').trim();
+    addCandidate(race.fullName);
+    addCandidate(subName);
+    addCandidate(subShort);
+    if (subShort && base) addCandidate(`${subShort} ${base}`);
+    if (subName && base) addCandidate(`${subName} ${base}`);
+  }
+  const raceOptions = isObject(character.options) && Array.isArray(character.options.race) ? character.options.race : [];
+  raceOptions.forEach((option) => {
+    if (isObject(option) && isObject(option.definition)) addCandidate(option.definition.name);
+  });
+  const keyOf = (text) => String(text || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const speciesWords = keyOf(raceName).split(' ').filter(Boolean);
+  const wordsOf = (text) => keyOf(text).split(' ').filter((word) => word.length >= 3
+    && !['the', 'and', 'legacy', 'lineage', 'ancestry', 'ancestor'].includes(word)
+    && !speciesWords.some((part) => word === part || word.startsWith(part)));
+  let best = '';
+  let bestScore = 0;
+  choiceNames.forEach((name) => {
+    const choiceKey = keyOf(name);
+    const choiceWords = wordsOf(name);
+    candidates.forEach((candidate) => {
+      const candidateKey = keyOf(candidate);
+      if (!candidateKey) return;
+      let score = 0;
+      if (candidateKey === choiceKey) score = 100;
+      else if (candidateKey.length >= 4 && choiceKey.includes(candidateKey)) score = 50;
+      else {
+        let overlap = 0;
+        wordsOf(candidate).forEach((word) => { if (choiceWords.includes(word)) overlap += 1; });
+        if (overlap) score = overlap * 10;
+      }
+      if (score > bestScore) { bestScore = score; best = name; }
+    });
+  });
+  return { name: bestScore > 0 ? best : '', candidate: candidates[0] || '' };
+}
+
+/** Collect the leaf paths of a value, with `[]` for each object array. */
+function ddbFlattenLeaves(value, path, out) {
+  if (Array.isArray(value)) {
+    if (!value.length) return;
+    const hasObject = value.some((item) => isObject(item));
+    if (hasObject) {
+      value.forEach((item) => {
+        if (isObject(item)) ddbFlattenLeaves(item, `${path}[]`, out);
+        else out[path] = (out[path] || 0) + 1;
+      });
+      return;
+    }
+    out[path] = (out[path] || 0) + value.length;
+    return;
+  }
+  if (isObject(value)) {
+    Object.keys(value).forEach((key) => {
+      const child = value[key];
+      const next = path ? `${path}.${key}` : key;
+      if (Array.isArray(child) && !child.length) return;
+      if (isObject(child) && !Object.keys(child).length) return;
+      if (Object.prototype.hasOwnProperty.call(DDB_COLLAPSED_PATHS, next)) {
+        out[next] = (out[next] || 0) + 1;
+        return;
+      }
+      ddbFlattenLeaves(child, next, out);
+    });
+    return;
+  }
+  out[path] = (out[path] || 0) + 1;
+}
+
+/** Every field of the character the importer did not carry, as named entries. */
+function ddbUnmappedEntries(character, extraEntries) {
+  const flattened = {};
+  Object.keys(character).forEach((key) => {
+    if (!DDB_HANDLED_ROOTS.has(key)) {
+      flattened[key] = 1 + (flattened[key] || 0);
+      return;
+    }
+    if (DDB_WHOLE_ROOTS.has(key)) return;
+    ddbFlattenLeaves(character[key], key, flattened);
+  });
+  const mapped = new Set(DDB_MAPPED_PATTERNS);
+  const collected = new Map();
+  const add = (path, label, count) => {
+    const entryKey = `${path}\u0000${label}`;
+    const existing = collected.get(entryKey);
+    if (existing) existing.count += count;
+    else collected.set(entryKey, { path, label, count });
+  };
+  Object.keys(flattened).forEach((path) => {
+    if (mapped.has(path)) return;
+    const collapsedLabel = DDB_COLLAPSED_PATHS[path] || '';
+    const isRootKey = !path.includes('.') && !path.includes('[');
+    const rootLabel = !collapsedLabel && isRootKey ? (DDB_UNMAPPED_LABELS[path] || '') : '';
+    add(path, collapsedLabel || rootLabel, flattened[path]);
+  });
+  (Array.isArray(extraEntries) ? extraEntries : []).forEach((entry) => add(entry.path, entry.label || '', entry.count || 1));
+  return [...collected.values()].sort((a, b) => a.path.localeCompare(b.path) || a.label.localeCompare(b.label));
+}
+
+/**
+ * Map a D&D Beyond v5 character to a new sheet plus the import report.
+ *
+ * `options.data` is the bundled SRD file for the detected edition (or null when
+ * it could not be loaded): it supplies weapon names, categories and props for
+ * matching, and spell names for SRD tags. The mapping still runs without it.
+ */
+function ddbToSheet(character, options = {}) {
+  const source = isObject(character) ? character : {};
+  const editionInfo = ddbDetectEdition(source);
+  const edition = editionInfo.edition;
+  const data = isObject(options.data) ? options.data : null;
+  const notes = [];
+  const extraUnmapped = [];
+  const notApplied = new Map();
+  const sheet = blankState();
+  sheet.meta.ruleset = edition;
+  sheet.meta.skillGrants = { species: [], subclass: [], background: [] };
+  sheet.meta.toolGrants = { species: [], subclass: [], background: [] };
+  sheet.meta.languageGrants = { species: [], subclass: [], background: [] };
+  sheet.combat.conditions = '';
+  sheet.combat.exhaustion = 0;
+  sheet.combat.deathSaves = { successes: 0, failures: 0 };
+
+  const addNote = (text) => {
+    const line = String(text || '').trim();
+    if (line && !notes.includes(line)) notes.push(line);
+  };
+  const addExtraUnmapped = (path, label) => {
+    extraUnmapped.push({ path, label: String(label || ''), count: 1 });
+  };
+  const modifierLabel = (m) => {
+    const type = String(m.friendlyTypeName || ddbPretty(m.type) || 'Modifier').trim();
+    const sub = String(m.friendlySubtypeName || ddbPretty(m.subType) || '').trim();
+    let label = sub ? `${type} — ${sub}` : type;
+    if (m.restriction) label += ` (${m.restriction})`;
+    return label;
+  };
+  const noteUnapplied = (m, group, reason = '') => {
+    const key = `${group}|${modifierLabel(m)}|${reason}`;
+    const existing = notApplied.get(key);
+    if (existing) existing.count += 1;
+    else notApplied.set(key, { group: String(group || ''), label: modifierLabel(m), reason, count: 1 });
+  };
+
+  /* ---- classes and level ------------------------------------------- */
+  const classEntries = (Array.isArray(source.classes) ? source.classes : [])
+    .filter((entry) => isObject(entry) && isObject(entry.definition));
+  const classes = classEntries.map((entry, index) => {
+    const def = entry.definition;
+    const dice = Math.round(num(def.hitDice, 0));
+    const hitDie = HIT_DICE.includes(`d${dice}`) ? `d${dice}` : 'd8';
+    const sub = isObject(entry.subclassDefinition) ? entry.subclassDefinition : {};
+    return {
+      entry,
+      index,
+      name: String(def.name || '').trim() || 'Adventurer',
+      level: clamp(Math.round(num(entry.level, 1)), 1, 20),
+      starting: entry.isStartingClass === true,
+      subclass: String(sub.name || '').trim(),
+      hitDie,
+    };
+  });
+  const ordered = classes.slice().sort((a, b) => (b.level - a.level)
+    || ((b.starting ? 1 : 0) - (a.starting ? 1 : 0))
+    || (a.index - b.index));
+  const kept = ordered[0] || { name: '', level: 1, subclass: '', hitDie: 'd8', entry: {}, index: 0 };
+  const summedLevel = classes.reduce((sum, entry) => sum + entry.level, 0);
+  const totalLevel = clamp(Math.round(summedLevel || 1), 1, 20);
+  if (summedLevel > 20) addNote(`Class levels add up to ${summedLevel}; the sheet stops at level 20.`);
+  sheet.meta.className = kept.name;
+  sheet.meta.subclass = kept.subclass;
+  sheet.meta.level = totalLevel;
+  if (classes.length > 1) {
+    const others = ordered.slice(1).map((entry) => `${entry.name} ${entry.level}`);
+    addNote(`Multiclass: the sheet keeps one class (${kept.name} ${kept.level}), so ${others.join(' and ')} ${others.length === 1 ? 'is' : 'are'} not kept. Features, options and class slots come from ${kept.name} ${kept.level}.`);
+  }
+  sheet.meta.name = String(source.name || '').trim().slice(0, 80);
+  if (typeof source.playerName === 'string' && source.playerName.trim()) sheet.meta.player = source.playerName.trim().slice(0, 80);
+  sheet.meta.inspiration = source.inspiration === true;
+  sheet.meta.xp = Math.max(0, Math.round(num(source.currentXp, 0)));
+  const alignmentId = Math.round(num(source.alignmentId, 0));
+  if (typeof source.alignment === 'string' && source.alignment.trim()) {
+    sheet.meta.alignment = source.alignment.trim().slice(0, 40);
+  } else if (alignmentId && DDB_ALIGNMENTS[alignmentId]) {
+    sheet.meta.alignment = DDB_ALIGNMENTS[alignmentId];
+  } else if (alignmentId) {
+    addNote(`Alignment id ${alignmentId} has no known name; the alignment was left blank.`);
+  }
+
+  /* ---- species and background -------------------------------------- */
+  const race = isObject(source.race) ? source.race : {};
+  const raceName = ddbRaceBase(race);
+  sheet.meta.race = raceName;
+  const srdRace = raceName ? srdSpecies(raceName, edition) : null;
+  const choiceList = srdRace ? speciesChoices(srdRace.name, edition) : [];
+  if (choiceList.length) {
+    const match = ddbSpeciesChoiceMatch(source, race, raceName, choiceList.map((entry) => entry.name));
+    if (match.name) sheet.meta.speciesChoice = match.name;
+    else if (match.candidate) addNote(`The file's ${raceName} choice "${match.candidate}" has no SRD ${edition === '2024' ? 'lineage' : 'subrace'} entry; the choice was left blank for you to type.`);
+  }
+  const background = isObject(source.background) ? source.background : {};
+  const bgDef = isObject(background.definition) ? background.definition : {};
+  const bgCustom = isObject(background.customBackground) ? background.customBackground : {};
+  sheet.meta.background = String(bgDef.name || bgCustom.name || '').trim().slice(0, 80);
+  const feats = (Array.isArray(source.feats) ? source.feats : []).filter(isObject);
+  const featNames = feats.map((feat) => String((isObject(feat.definition) ? feat.definition.name : feat.name) || '').trim());
+  const bgSources = Array.isArray(bgDef.sources) ? bgDef.sources : [];
+  const has2024Background = bgSources.some((entry) => isObject(entry) && (num(entry.sourceId) === 145 || /2024/.test(String(entry.sourceName || ''))))
+    || featNames.some((name) => /ability score improvements?$/i.test(name));
+  const raceIsLegacy = race.isLegacy === true || (isObject(race.definition) && race.definition.isLegacy === true);
+
+  /* ---- modifiers: only the active ones ----------------------------- */
+  const inventory = (Array.isArray(source.inventory) ? source.inventory : []).filter(isObject);
+  const itemIsActive = (modifier) => {
+    const componentId = num(modifier.componentId, NaN);
+    const componentType = num(modifier.componentTypeId, NaN);
+    if (!Number.isFinite(componentId)) return true;
+    const matches = inventory.filter((item) => {
+      const def = isObject(item.definition) ? item.definition : {};
+      const defIdMatch = num(def.id, NaN) === componentId;
+      const typeMatch = !Number.isFinite(componentType) || num(def.entityTypeId, NaN) === componentType || !Number.isFinite(num(def.entityTypeId, NaN));
+      return (defIdMatch && typeMatch) || num(item.id, NaN) === componentId;
+    });
+    if (!matches.length) return true;
+    if (modifier.requiresAttunement === true) return matches.some((item) => item.isAttuned === true);
+    return matches.some((item) => item.equipped === true || item.isAttuned === true);
+  };
+  const modifiers = [];
+  const modifierGroups = isObject(source.modifiers) ? source.modifiers : {};
+  Object.keys(modifierGroups).forEach((group) => {
+    const list = Array.isArray(modifierGroups[group]) ? modifierGroups[group] : [];
+    list.forEach((raw) => {
+      if (!isObject(raw)) return;
+      const modifier = { ...raw, _group: group, _applied: false, _inactive: false };
+      if (group === 'condition') {
+        noteUnapplied(modifier, group, 'active conditions are not imported');
+        modifier._inactive = true;
+        return;
+      }
+      // `isGranted: false` marks a modifier the player chose (a class skill, an
+      // ability increase, a background language), not one to ignore: real
+      // payloads list the chosen option that way. Unchosen options are absent.
+      // An item modifier works only while its item is equipped or attuned.
+      if (group === 'item' && !itemIsActive(raw)) { modifier._inactive = true; return; }
+      modifiers.push(modifier);
+    });
+  });
+  const typeOf = (m) => String(m.type || '').trim().toLowerCase();
+  const subtypeOf = (m) => String(m.subType || '').trim().toLowerCase();
+  const modValue = (m) => {
+    const value = m.value !== null && m.value !== undefined ? num(m.value, NaN) : num(m.fixedValue, NaN);
+    return Number.isFinite(value) ? value : 0;
+  };
+  const componentMatches = (m, record) => {
+    const componentId = num(m.componentId, NaN);
+    if (!Number.isFinite(componentId)) return false;
+    return componentId === num(record.def.id, NaN) || componentId === num(record.item.id, NaN);
+  };
+
+  /* ---- ability scores ---------------------------------------------- */
+  const statValue = (listName, id) => {
+    const list = Array.isArray(source[listName]) ? source[listName] : [];
+    const row = list.find((entry) => isObject(entry) && num(entry.id) === id);
+    if (!row || row.value === null || row.value === undefined) return NaN;
+    return num(row.value, NaN);
+  };
+  const abilityOfScoreSubtype = (sub) => {
+    const base = String(sub || '').replace(/-score$/, '');
+    return DDB_ABILITY_WORDS[base] || '';
+  };
+  const overrideScores = [];
+  const scores = {};
+  ABILITIES.forEach((ability, index) => {
+    const id = index + 1;
+    const override = statValue('overrideStats', id);
+    if (Number.isFinite(override)) {
+      scores[ability.key] = clamp(Math.round(override), 1, 30);
+      overrideScores.push(ability.short);
+      return;
+    }
+    let score = statValue('stats', id);
+    if (!Number.isFinite(score)) score = 10;
+    const bonus = statValue('bonusStats', id);
+    if (Number.isFinite(bonus)) score += bonus;
+    let setValue = -Infinity;
+    modifiers.forEach((m) => {
+      if (m._applied || m._inactive) return;
+      if (!/-score$/.test(subtypeOf(m)) && !DDB_ABILITY_WORDS[subtypeOf(m)]) return;
+      if (abilityOfScoreSubtype(subtypeOf(m)) !== ability.key) return;
+      if (typeOf(m) === 'bonus') {
+        if (m._group === 'race' && raceIsLegacy && has2024Background) {
+          noteUnapplied(m, m._group, 'the 2024 background grants the ability increases');
+          m._applied = true;
+          return;
+        }
+        score += modValue(m);
+        m._applied = true;
+      } else if (typeOf(m) === 'set') {
+        setValue = Math.max(setValue, modValue(m));
+        m._applied = true;
+      }
+    });
+    if (setValue > score) score = setValue;
+    scores[ability.key] = clamp(Math.round(score), 1, 30);
+  });
+  ABILITIES.forEach((ability) => { sheet.abilities[ability.key] = scores[ability.key]; });
+  if (overrideScores.length) {
+    addNote(`Ability scores for ${overrideScores.join(', ')} come from the file's override values.`);
+  }
+
+  /* ---- saves, skills, tools, languages, defenses, senses ----------- */
+  const saveProfs = { str: false, dex: false, con: false, int: false, wis: false, cha: false };
+  const skillProfs = {};
+  SKILLS.forEach((skill) => { skillProfs[skill.key] = 0; });
+  const normalizeName = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const saveOfSubtype = (sub) => {
+    const match = String(sub).match(/^(strength|dexterity|constitution|intelligence|wisdom|charisma|str|dex|con|int|wis|cha)-(saving-throws?|saves?)$/);
+    if (!match) return '';
+    return DDB_ABILITY_WORDS[match[1]] || '';
+  };
+  const skillOfSubtype = (sub) => {
+    const cleaned = String(sub).toLowerCase().replace(/_/g, '-').replace(/-checks?$/, '');
+    const direct = SKILLS.find((skill) => skill.key === cleaned);
+    if (direct) return direct.key;
+    const wanted = normalizeName(cleaned);
+    const found = SKILLS.find((skill) => normalizeName(skill.label) === wanted || normalizeName(skill.key) === wanted);
+    return found ? found.key : '';
+  };
+  const srdWeapons = data && Array.isArray(data.weapons) ? data.weapons.filter(isObject) : [];
+  const weaponByKey = new Map();
+  srdWeapons.forEach((weapon) => { weaponByKey.set(ddbWeaponKey(weapon.name), weapon); });
+  const isWeaponProf = (sub) => {
+    if (DDB_WEAPON_PROFICIENCIES.has(sub)) return true;
+    if (DDB_ARMOR_WORDS[sub]) return false;
+    if (srdWeapons.some((weapon) => ddbSlug(weapon.name) === sub)) return true;
+    return DDB_WEAPON_WORD.test(sub);
+  };
+  const weaponProfTokens = new Set();
+  const toolNames = [];
+  const languageNames = [];
+  const resistances = [];
+  const immunities = [];
+  const vulnerabilities = [];
+  const conditionImmunities = [];
+  const senseValues = {};
+  const addUniqueName = (list, name) => {
+    const clean = String(name || '').trim().slice(0, 60);
+    if (!clean) return;
+    if (!list.some((entry) => entry.toLowerCase() === clean.toLowerCase())) list.push(clean);
+  };
+  const customProficiencies = (Array.isArray(source.customProficiencies) ? source.customProficiencies : []).filter(isObject);
+  customProficiencies.forEach((entry) => {
+    const name = String(entry.name || '').trim().slice(0, 60);
+    if (!name) return;
+    const type = Math.round(num(entry.type, 0));
+    if (type === 1) {
+      addExtraUnmapped('customProficiencies[]', `Custom skill proficiency: ${name}`);
+    } else if (type === 3) {
+      addUniqueName(languageNames, name);
+    } else if (type === 2) {
+      const statId = Math.round(num(entry.statId, 0));
+      if (statId >= 1 && statId <= 6) saveProfs[ABILITIES[statId - 1].key] = true;
+      else addExtraUnmapped('customProficiencies[]', `Custom saving throw: ${name}`);
+    } else {
+      addExtraUnmapped('customProficiencies[]', `Custom proficiency: ${name}`);
+    }
+  });
+  modifiers.forEach((m) => {
+    if (m._applied || m._inactive) return;
+    const type = typeOf(m);
+    const sub = subtypeOf(m);
+    const friendly = String(m.friendlySubtypeName || '').trim();
+    if (type === 'proficiency') {
+      const save = saveOfSubtype(sub);
+      if (save) { saveProfs[save] = true; m._applied = true; return; }
+      const skill = skillOfSubtype(sub);
+      if (skill) { skillProfs[skill] = Math.max(skillProfs[skill], 1); m._applied = true; return; }
+      if (DDB_ARMOR_WORDS[sub] || /(^|-)(armor|shields)($|-)/.test(sub)) {
+        m._applied = true;
+        noteUnapplied(m, m._group, 'the sheet has no armor-proficiency field');
+        return;
+      }
+      if (isWeaponProf(sub)) {
+        weaponProfTokens.add(sub);
+        if (friendly) weaponProfTokens.add(ddbSlug(friendly));
+        m._applied = true;
+        return;
+      }
+      // "Choose a Rogue Skill" is a placeholder: the chosen skill arrives as its own modifier.
+      if (/^choose-|-choose-/.test(sub) || /^choose\b/i.test(friendly)) {
+        m._applied = true;
+        noteUnapplied(m, m._group, 'a choice placeholder; the chosen option is listed separately');
+        return;
+      }
+      addUniqueName(toolNames, friendly || ddbPretty(sub));
+      m._applied = true;
+      return;
+    }
+    if (type === 'expertise') {
+      const skill = skillOfSubtype(sub);
+      if (skill) { skillProfs[skill] = 2; m._applied = true; return; }
+      noteUnapplied(m, m._group);
+      m._applied = true;
+      return;
+    }
+    if (type === 'language') {
+      addUniqueName(languageNames, friendly || ddbPretty(sub));
+      m._applied = true;
+      return;
+    }
+    if (type === 'resistance') {
+      addUniqueName(resistances, friendly || ddbPretty(sub));
+      m._applied = true;
+      return;
+    }
+    if (type === 'vulnerability') {
+      addUniqueName(vulnerabilities, friendly || ddbPretty(sub));
+      m._applied = true;
+      return;
+    }
+    if (type === 'immunity') {
+      const label = friendly || ddbPretty(sub);
+      const isDamage = DDB_DAMAGE_TYPES.some((word) => sub === word || sub.startsWith(`${word}-`));
+      if (isDamage) addUniqueName(immunities, label);
+      else addUniqueName(conditionImmunities, label);
+      m._applied = true;
+      return;
+    }
+    if (DDB_SENSE_WORDS[sub] && (type === 'set-base' || type === 'set' || type === 'bonus')) {
+      const value = modValue(m);
+      if (value <= 0) return;
+      const current = senseValues[sub] || { name: friendly || DDB_SENSE_WORDS[sub], base: 0, bonus: 0 };
+      if (type === 'bonus') current.bonus += value;
+      else current.base = Math.max(current.base, value);
+      if (friendly) current.name = friendly;
+      senseValues[sub] = current;
+      m._applied = true;
+    }
+  });
+  sheet.saveProfs = saveProfs;
+  sheet.skillProfs = skillProfs;
+  sheet.tools = toolNames;
+  sheet.languages = languageNames;
+
+  /* ---- inventory --------------------------------------------------- */
+  const customNames = new Map();
+  const characterValues = (Array.isArray(source.characterValues) ? source.characterValues : []).filter(isObject);
+  characterValues.forEach((value) => {
+    if (Math.round(num(value.typeId, 0)) === 8) {
+      const valueId = value.valueId === null || value.valueId === undefined ? '' : String(value.valueId);
+      const text = String(value.value || '').trim();
+      if (valueId && text) customNames.set(valueId, text);
+      return;
+    }
+    const written = String(value.value || '').trim().slice(0, 60);
+    addExtraUnmapped(`characterValues[typeId ${Math.round(num(value.typeId, 0))}]`, `Stored sheet value${written ? `: ${written}` : ''}`);
+  });
+  const records = [];
+  const inventoryRows = [];
+  inventory.forEach((item) => {
+    const def = isObject(item.definition) ? item.definition : {};
+    const custom = customNames.get(String(item.id)) || '';
+    const name = String(custom || item.name || def.name || '').trim().slice(0, 120);
+    if (!name) { addExtraUnmapped('inventory[]', 'Item with no name'); return; }
+    const qty = Math.max(0, Math.round(num(item.quantity, 1)));
+    const multiplier = num(def.weightMultiplier, 1);
+    const weight = Math.max(0, Math.round(num(def.weight, 0) * (multiplier > 0 ? multiplier : 1) * 100) / 100);
+    const row = { id: uid(), name, qty, weight };
+    if (item.isAttuned === true) row.attuned = true;
+    inventoryRows.push(row);
+    const filter = String(def.filterType || '').toLowerCase();
+    const typeText = String(def.type || '').toLowerCase();
+    const armorValue = num(def.armorClass, NaN);
+    const isArmor = filter === 'armor' || Number.isFinite(armorValue) || (/\barmor\b|\bshield\b/.test(typeText) && /armor|shield/.test(filter || typeText));
+    const isShield = isArmor && (num(def.armorTypeId) === 4 || /\bshield\b/.test(typeText) || /\bshield\b/.test(String(def.name || '').toLowerCase()) || filter === 'shield');
+    const isBodyArmor = isArmor && !isShield && Number.isFinite(armorValue) && armorValue > 0;
+    const damage = isObject(def.damage) ? def.damage : {};
+    const hasDamage = Boolean(String(damage.diceString || '').trim()) || num(damage.diceCount) > 0 || num(def.fixedDamage) > 0;
+    const isWeapon = !isArmor && (filter === 'weapon' || (hasDamage && (num(def.attackType) === 1 || num(def.attackType) === 2)));
+    records.push({
+      item, def, row, name,
+      equipped: item.equipped === true,
+      attuned: item.isAttuned === true,
+      isArmor, isShield, isBodyArmor, isWeapon,
+    });
+  });
+  const customItems = (Array.isArray(source.customItems) ? source.customItems : []).filter(isObject);
+  customItems.forEach((entry) => {
+    const name = String(entry.name || '').trim().slice(0, 120);
+    if (!name) return;
+    inventoryRows.push({
+      id: uid(),
+      name,
+      qty: Math.max(0, Math.round(num(entry.quantity, 1))),
+      weight: Math.max(0, Math.round(num(entry.weight, 0) * 100) / 100),
+    });
+  });
+  sheet.inventory = inventoryRows;
+  const coinValues = isObject(source.currencies) ? source.currencies : {};
+  COINS.forEach((coin) => { sheet.currency[coin] = Math.max(0, Math.round(num(coinValues[coin], 0))); });
+
+  /* ---- armor class -------------------------------------------------- */
+  const dexMod = abilityMod(scores.dex);
+  const bodyArmors = records.filter((record) => record.equipped && record.isBodyArmor);
+  const shields = records.filter((record) => record.equipped && record.isShield);
+  let armorPart = 10;
+  let shieldPart = 0;
+  let dexPart = dexMod;
+  let otherPart = 0;
+  if (bodyArmors.length) {
+    const scored = bodyArmors.map((record) => {
+      const base = Math.max(0, Math.round(num(record.def.armorClass, 10)));
+      const armorTypeId = num(record.def.armorTypeId, 0);
+      const typeText = String(record.def.type || '').toLowerCase();
+      const kind = armorTypeId === 1 || /light/.test(typeText) ? 'light'
+        : armorTypeId === 2 || /medium/.test(typeText) ? 'medium'
+          : armorTypeId === 3 || /heavy/.test(typeText) ? 'heavy' : 'light';
+      const allowed = kind === 'heavy' ? 0 : kind === 'medium' ? Math.min(dexMod, 2) : dexMod;
+      return { record, base, kind, allowed, total: base + allowed };
+    }).sort((a, b) => b.total - a.total);
+    const best = scored[0];
+    armorPart = best.base;
+    dexPart = best.allowed;
+    if (bodyArmors.length > 1) addNote(`${bodyArmors.length} body armors are equipped; AC uses ${best.record.name}.`);
+  }
+  shields.forEach((record) => { shieldPart += Math.max(0, Math.round(num(record.def.armorClass, 2))); });
+  // Unarmored AC rules (Barbarian CON, Monk WIS, Draconic Resilience and the like).
+  const unarmoredRules = modifiers.filter((m) => !m._applied && !m._inactive && typeOf(m) === 'set' && subtypeOf(m) === 'unarmored-armor-class');
+  if (!bodyArmors.length && unarmoredRules.length) {
+    const candidates = unarmoredRules.map((m) => {
+      const value = modValue(m);
+      const statId = Math.round(num(m.statId, 0));
+      const statKey = statId >= 1 && statId <= 6 ? ABILITIES[statId - 1].key : '';
+      const extra = statKey ? abilityMod(scores[statKey]) : 0;
+      return { m, value, statKey, extra };
+    }).sort((a, b) => (b.value + b.extra) - (a.value + a.extra));
+    const picked = candidates[0];
+    if (picked.statKey) {
+      armorPart = 10 + picked.value;
+      otherPart += picked.extra;
+      const label = ABILITIES.find((ability) => ability.key === picked.statKey);
+      addNote(`AC includes Unarmored Defense: 10${picked.value ? ` + ${picked.value}` : ''} + ${label ? label.label : picked.statKey} (${fmt(picked.extra)}).`);
+    } else if (picked.value > 0) {
+      armorPart = 10 + picked.value;
+      addNote(`AC includes a base of ${armorPart} from an unarmored rule or item (10 + ${picked.value}) plus Dexterity.`);
+    } else {
+      noteUnapplied(picked.m, picked.m._group, 'the sheet has no rule for this unarmored AC');
+      addNote('An unarmored AC rule in the file could not be read; AC uses 10 + Dexterity.');
+    }
+    picked.m._applied = true;
+    candidates.slice(1).forEach((entry) => {
+      noteUnapplied(entry.m, entry.m._group, 'another unarmored AC rule is on the character');
+      entry.m._applied = true;
+    });
+  } else {
+    unarmoredRules.forEach((m) => { m._applied = true; });
+  }
+  modifiers.forEach((m) => {
+    if (m._applied || m._inactive) return;
+    const type = typeOf(m);
+    const sub = subtypeOf(m);
+    if (type === 'bonus' && (sub === 'armor-class' || sub === 'ac')) {
+      otherPart += modValue(m);
+      m._applied = true;
+      return;
+    }
+    if (type === 'set' && (sub === 'armor-class' || sub === 'ac') && !bodyArmors.length && modValue(m) > 0) {
+      armorPart = Math.max(armorPart, modValue(m) + dexPart);
+      m._applied = true;
+    }
+  });
+  records.filter((record) => record.equipped && record.isArmor).forEach((record) => {
+    modifiers.forEach((m) => {
+      if (m._applied || m._inactive || m._group !== 'item' || !componentMatches(m, record)) return;
+      const type = typeOf(m);
+      const sub = subtypeOf(m);
+      if (type === 'bonus' && (sub === 'magic' || sub === 'armor-class')) {
+        otherPart += modValue(m);
+        m._applied = true;
+      }
+    });
+  });
+  armorPart = Math.round(armorPart);
+  shieldPart = Math.round(shieldPart);
+  dexPart = Math.round(dexPart);
+  otherPart = Math.round(otherPart);
+  sheet.combat.ac = armorPart + shieldPart + dexPart + otherPart;
+  sheet.combat.acParts = { armor: armorPart, shield: shieldPart, dex: dexPart, other: otherPart };
+
+  /* ---- speed -------------------------------------------------------- */
+  const weightSpeeds = isObject(race.weightSpeeds) ? race.weightSpeeds : {};
+  const normalSpeeds = isObject(weightSpeeds.normal) ? weightSpeeds.normal : {};
+  const overrideSpeeds = isObject(weightSpeeds.override) ? weightSpeeds.override : {};
+  let speed = num(overrideSpeeds.walk, 0) > 0 ? num(overrideSpeeds.walk, 0) : num(normalSpeeds.walk, 0);
+  speed = Math.round(speed);
+  const otherSpeeds = [];
+  ['fly', 'swim', 'climb', 'burrow'].forEach((key) => {
+    const value = Math.round(num(normalSpeeds[key], 0));
+    if (value > 0) otherSpeeds.push(`${ddbPretty(key)} ${value} ft`);
+  });
+  modifiers.forEach((m) => {
+    if (m._applied || m._inactive || typeOf(m) !== 'bonus') return;
+    if (subtypeOf(m) === 'speed' || subtypeOf(m) === 'walking-speed') {
+      speed += modValue(m);
+      m._applied = true;
+    }
+  });
+  modifiers.forEach((m) => {
+    if (m._applied || m._inactive || typeOf(m) !== 'bonus' || subtypeOf(m) !== 'unarmored-movement') return;
+    if (bodyArmors.length || shields.length) {
+      noteUnapplied(m, m._group, 'requires no armor and no shield');
+      m._applied = true;
+    } else {
+      speed += modValue(m);
+      m._applied = true;
+    }
+  });
+  if (speed <= 0) speed = Math.round(num(speciesSpeed(srdRace ? srdRace.name : '', edition), 0));
+  if (speed <= 0) speed = 30;
+  sheet.combat.speed = speed;
+  if (otherSpeeds.length) addNote(`Other speeds in the file (${otherSpeeds.join(', ')}) are not kept: the sheet has one Speed box.`);
+
+  /* ---- hit points --------------------------------------------------- */
+  let maxHp;
+  const hpModifiers = modifiers.filter((m) => !m._applied && !m._inactive && typeOf(m) === 'bonus' && (subtypeOf(m) === 'hit-points' || subtypeOf(m) === 'hit-points-per-level'));
+  const hasOverrideHp = source.overrideHitPoints !== null && source.overrideHitPoints !== undefined && Number.isFinite(Number(source.overrideHitPoints));
+  if (hasOverrideHp) {
+    maxHp = Math.max(0, Math.round(num(source.overrideHitPoints, 0)));
+    hpModifiers.forEach((m) => { m._applied = true; });
+    addNote(`Maximum HP is the override value in the file (${maxHp}).`);
+  } else {
+    const baseHp = Math.max(0, Math.round(num(source.baseHitPoints, 0)));
+    const bonusHp = Math.max(0, Math.round(num(source.bonusHitPoints, 0)));
+    let flatHp = 0;
+    let perLevelHp = 0;
+    hpModifiers.forEach((m) => {
+      const sub = subtypeOf(m);
+      // A healing effect with dice (a potion, a staff) is not a bonus to the maximum.
+      if (sub === 'hit-points' && isObject(m.dice)) return;
+      const value = modValue(m);
+      if (sub === 'hit-points') flatHp += value; else perLevelHp += value;
+      m._applied = true;
+    });
+    const conMod = abilityMod(scores.con);
+    maxHp = Math.max(0, Math.round(baseHp + bonusHp + conMod * totalLevel + flatHp + perLevelHp * totalLevel));
+    const formula = [
+      `${baseHp} base`,
+      bonusHp ? `${bonusHp} bonus` : '',
+      conMod ? `CON ${fmt(conMod)} × ${totalLevel}` : '',
+      flatHp ? `(${fmt(flatHp)}) flat` : '',
+      perLevelHp ? `(${fmt(perLevelHp)}) per level × ${totalLevel}` : '',
+    ].filter(Boolean).join(' + ');
+    addNote(`Maximum HP = ${formula} = ${maxHp}.`);
+  }
+  const removedHp = Math.max(0, Math.round(num(source.removedHitPoints, 0)));
+  sheet.combat.maxHp = maxHp;
+  sheet.combat.curHp = clamp(maxHp - removedHp, 0, maxHp);
+  sheet.combat.tempHp = Math.max(0, Math.round(num(source.temporaryHitPoints, 0)));
+  sheet.combat.hitDie = kept.hitDie;
+  sheet.combat.hitDiceTotal = totalLevel;
+  const spentHitDice = classes.reduce((sum, entry) => sum + Math.max(0, Math.round(num(entry.entry.hitDiceUsed, 0))), 0);
+  sheet.combat.hitDiceUsed = clamp(spentHitDice, 0, totalLevel);
+  const hitDieKinds = classes.map((entry) => entry.hitDie).filter((die, index, all) => all.indexOf(die) === index);
+  if (hitDieKinds.length > 1) addNote(`Hit dice in the file are ${classes.map((entry) => `${entry.name} ${entry.hitDie}`).join(', ')}; the sheet keeps one Hit Die type (${kept.hitDie}).`);
+
+  /* ---- attacks ------------------------------------------------------ */
+  const prof = profBonus(totalLevel);
+  let extraAttacks = 0;
+  modifiers.forEach((m) => {
+    if (m._applied || m._inactive) return;
+    if (typeOf(m) === 'set' && subtypeOf(m) === 'extra-attacks' && modValue(m) > 0) {
+      extraAttacks = Math.max(extraAttacks, Math.round(modValue(m)));
+      m._applied = true;
+    }
+  });
+  const attacksPerAction = clamp(1 + extraAttacks, 1, ATTACKS_PER_ACTION_MAX);
+  const hasWeaponProf = (names, categories) => {
+    for (const token of weaponProfTokens) {
+      if (token === 'simple-weapons' && categories.some((category) => /\bsimple\b/.test(category))) return true;
+      if (token === 'martial-weapons' && categories.some((category) => /\bmartial\b/.test(category))) return true;
+      if (names.some((name) => ddbSlug(name) === token)) return true;
+    }
+    return false;
+  };
+  const attacks = [];
+  const attackNames = new Set();
+  records.filter((record) => record.equipped && record.isWeapon).forEach((record) => {
+    const def = record.def;
+    const typeName = String(def.type || '').trim();
+    const baseName = String(typeName || record.name.replace(/,\s*\+\d+\s*$/, '').replace(/\s\+\d+\s*$/, '')).trim() || record.name;
+    let magic = 0;
+    modifiers.forEach((m) => {
+      if (m._applied || m._inactive || m._group !== 'item' || !componentMatches(m, record)) return;
+      if (typeOf(m) === 'bonus' && subtypeOf(m) === 'magic') {
+        magic += Math.max(0, Math.round(modValue(m)));
+        m._applied = true;
+      }
+    });
+    const suffix = record.name.match(/,\s*\+(\d+)\s*$/) || record.name.match(/\s\+(\d+)\s*$/);
+    if (!magic && suffix) magic = Math.round(num(suffix[1], 0));
+    magic = clamp(magic, 0, 10);
+    const attackName = magic > 0 ? `${baseName} +${magic}` : baseName;
+    if (attackNames.has(attackName.toLowerCase())) return;
+    attackNames.add(attackName.toLowerCase());
+    const srdWeapon = weaponByKey.get(ddbWeaponKey(typeName)) || weaponByKey.get(ddbWeaponKey(baseName)) || null;
+    const props = new Set((Array.isArray(def.properties) ? def.properties : [])
+      .map((prop) => String(isObject(prop) ? prop.name : prop || '').toLowerCase()).filter(Boolean));
+    if (srdWeapon && Array.isArray(srdWeapon.props)) srdWeapon.props.forEach((prop) => props.add(String(prop).toLowerCase()));
+    const attackType = Math.round(num(def.attackType, 0));
+    const strMod = abilityMod(scores.str);
+    const dexModifier = abilityMod(scores.dex);
+    let abilityKey = 'str';
+    if (attackType === 2) abilityKey = 'dex';
+    else if (props.has('finesse')) abilityKey = dexModifier > strMod ? 'dex' : 'str';
+    const abilityModifier = abilityMod(scores[abilityKey]);
+    let proficient = true;
+    if (weaponProfTokens.size) {
+      const categories = [String(def.category || '').toLowerCase(), String(srdWeapon && srdWeapon.category || '').toLowerCase()].filter(Boolean);
+      const names = [typeName, baseName, srdWeapon && srdWeapon.name].filter(Boolean);
+      const directMatch = [...weaponProfTokens].some((token) => token !== 'simple-weapons' && token !== 'martial-weapons'
+        && names.some((name) => ddbSlug(name) === token));
+      const hasGroup = weaponProfTokens.has('simple-weapons') || weaponProfTokens.has('martial-weapons');
+      if (categories.length || directMatch) proficient = hasWeaponProf(names, categories);
+      // Without SRD data a simple or martial weapon cannot be classified, so it
+      // stays proficient rather than being marked untrained by mistake.
+      else if (!hasGroup) proficient = false;
+    }
+    const damage = isObject(def.damage) ? def.damage : {};
+    const diceString = String(damage.diceString || '').trim();
+    const diceOnly = (diceString.match(/^\s*\d*d\d+/i) || [''])[0].replace(/\s+/g, '');
+    let formula = diceOnly;
+    if (!formula && num(damage.diceCount) > 0 && num(damage.diceValue) > 0) formula = `${Math.round(num(damage.diceCount))}d${Math.round(num(damage.diceValue))}`;
+    if (!formula && num(def.fixedDamage, 0) > 0) formula = String(Math.round(num(def.fixedDamage, 0)));
+    if (!formula) formula = '0';
+    const damageType = String(def.damageType || (srdWeapon && srdWeapon.dtype) || '').trim().toLowerCase();
+    const damageText = `${formula}${abilityModifier ? fmt(abilityModifier) : ''}${damageType ? ` ${damageType}` : ''}`;
+    const row = {
+      id: uid(),
+      name: attackName,
+      bonus: fmt(abilityModifier + (proficient ? prof : 0)),
+      magic,
+      damage: damageText,
+    };
+    if (!proficient) row.proficient = false;
+    if (attacksPerAction > 1) row.count = attacksPerAction;
+    if (srdWeapon) row.srd = String(srdWeapon.name);
+    attacks.push(row);
+  });
+  sheet.attacks = attacks;
+
+  /* ---- spellcasting: ability, slots, spells ------------------------- */
+  const castingEntry = [kept, ...ordered.slice(1)].find((entry) => {
+    const abilityId = Math.round(num(entry.entry.definition.spellCastingAbilityId, 0));
+    return abilityId >= 1 && abilityId <= 6;
+  });
+  if (castingEntry) {
+    const abilityId = Math.round(num(castingEntry.entry.definition.spellCastingAbilityId, 0));
+    sheet.spellcasting.ability = ABILITIES[abilityId - 1].key;
+  }
+  const slotRows = (Array.isArray(source.spellSlots) ? source.spellSlots : []).filter(isObject);
+  const slotAt = (level) => slotRows.find((row) => Math.round(num(row.level, 0)) === level) || null;
+  const sourceSlotTotals = Array.from({ length: 9 }, (_, index) => Math.max(0, Math.round(num((slotAt(index + 1) || {}).available, 0))));
+  const slotUsed = Array.from({ length: 9 }, (_, index) => Math.max(0, Math.round(num((slotAt(index + 1) || {}).used, 0))));
+  const sourceHasSlots = sourceSlotTotals.some((count) => count > 0);
+  let slotTotals = sourceSlotTotals;
+  let slotsDerived = false;
+  if (!sourceHasSlots) {
+    const proposal = slotProposal(kept.name, kept.level, edition);
+    slotTotals = proposal.slots.slice(0, 9);
+    slotsDerived = slotTotals.some((count) => count > 0);
+  }
+  sheet.spellcasting.slots = Array.from({ length: 9 }, (_, index) => ({
+    total: slotTotals[index],
+    used: clamp(slotUsed[index], 0, slotTotals[index]),
+  }));
+  if (slotsDerived) {
+    const spent = slotUsed.map((count, index) => (count > 0 && count <= slotTotals[index] ? `level ${index + 1}: ${count}` : '')).filter(Boolean);
+    addNote(`Spell slots were not set in the file; the sheet uses the ${kept.name} ${kept.level} table (${slotSummary(slotTotals)}).${spent.length ? ` Spent slots from the file are kept (${spent.join(', ')}).` : ''}`);
+  } else if (sourceHasSlots) {
+    addNote(`Spell slot totals come from the file (${slotSummary(slotTotals)}).`);
+  }
+  // Pact Magic: a Warlock's own short-rest pool, separate from the slot table.
+  const warlockClass = classes.find((entry) => entry.name.toLowerCase() === 'warlock');
+  const pactRows = Array.isArray(source.pactMagic) ? source.pactMagic.filter(isObject)
+    : isObject(source.pactMagic) ? [source.pactMagic] : [];
+  const pactAvailable = pactRows.reduce((sum, row) => sum + Math.max(0, Math.round(num(row.available, 0))), 0);
+  const pactUsedSource = pactRows.reduce((sum, row) => sum + Math.max(0, Math.round(num(row.used, 0))), 0);
+  let pactTotal = 0;
+  let pactDerived = false;
+  if (pactAvailable > 0) {
+    pactTotal = pactAvailable;
+    addNote(`Pact Magic slots come from the file (${pactTotal}).`);
+  } else if (warlockClass) {
+    pactTotal = slotProposal('Warlock', warlockClass.level, edition).pact;
+    pactDerived = pactTotal > 0;
+    if (pactDerived) addNote(`Pact Magic slots were not set in the file; the Warlock ${warlockClass.level} table gives ${pactTotal}.`);
+  }
+  sheet.spellcasting.pact = { total: pactTotal, used: clamp(pactUsedSource, 0, pactTotal) };
+  if ((slotsDerived || pactDerived) && classes.length === 1) {
+    // Mark the derived totals as the class table's so a level-up keeps them in step.
+    sheet.spellcasting.proposed = {
+      className: kept.name,
+      level: kept.level,
+      ruleset: edition,
+      slots: slotTotals.slice(0, 9),
+      pact: pactTotal,
+    };
+  }
+
+  const srdSpellNames = new Map();
+  if (data && Array.isArray(data.spells)) {
+    data.spells.forEach((spell) => {
+      if (isObject(spell) && spell.name) srdSpellNames.set(String(spell.name).trim().toLowerCase(), String(spell.name));
+    });
+  }
+  const spellRows = [];
+  const spellById = new Map();
+  const spellByDefKey = new Map();
+  const spellByName = new Map();
+  const addSpell = (raw, container) => {
+    if (!isObject(raw)) return;
+    const def = isObject(raw.definition) ? raw.definition : {};
+    const name = String(def.name || raw.name || '').trim().slice(0, 80);
+    if (!name) { addExtraUnmapped(`${container}[]`, 'Spell with no name'); return; }
+    const level = clamp(Math.round(num(def.level, 0)), 0, 9);
+    const prepared = raw.prepared === true || raw.alwaysPrepared === true;
+    const idKey = def.id !== null && def.id !== undefined && def.id !== '' ? `id:${def.id}` : '';
+    const defKey = String(def.definitionKey || '').trim();
+    const nameKey = `${name.toLowerCase()}|${level}`;
+    const existing = (idKey && spellById.get(idKey)) || (defKey && spellByDefKey.get(defKey)) || spellByName.get(nameKey) || null;
+    if (existing) {
+      if (prepared) existing.prepared = true;
+      return;
+    }
+    const row = { id: uid(), name, level, prepared };
+    const srdName = srdSpellNames.get(name.toLowerCase());
+    if (srdName) {
+      row.srd = srdName;
+    } else {
+      let text = ddbText(def.description || def.snippet || '');
+      const higherBlocks = [];
+      if (typeof def.atHigherLevels === 'string') higherBlocks.push(def.atHigherLevels);
+      else if (isObject(def.atHigherLevels) && Array.isArray(def.atHigherLevels.higherLevelDefinitions)) {
+        def.atHigherLevels.higherLevelDefinitions.forEach((higher) => {
+          if (isObject(higher) && higher.description) higherBlocks.push(higher.description);
+        });
+      }
+      const higher = ddbText(higherBlocks.join('\n'));
+      if (higher) text = text ? `${text}\nAt higher levels: ${higher}` : `At higher levels: ${higher}`;
+      text = text.slice(0, 3000);
+      if (text) row.notes = text;
+    }
+    spellRows.push(row);
+    if (idKey) spellById.set(idKey, row);
+    if (defKey) spellByDefKey.set(defKey, row);
+    spellByName.set(nameKey, row);
+  };
+  const classSpells = Array.isArray(source.classSpells) ? source.classSpells : [];
+  classSpells.forEach((block) => {
+    if (!isObject(block) || !Array.isArray(block.spells)) return;
+    block.spells.forEach((spell) => addSpell(spell, 'classSpells[].spells'));
+  });
+  const spellGroups = isObject(source.spells) ? source.spells : {};
+  ['class', 'race', 'background', 'item', 'feat'].forEach((group) => {
+    const list = Array.isArray(spellGroups[group]) ? spellGroups[group] : [];
+    list.forEach((spell) => addSpell(spell, `spells.${group}`));
+  });
+  spellRows.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+  sheet.spellcasting.spells = spellRows;
+
+  /* ---- features, feats, options and species traits ------------------ */
+  const featureRows = [];
+  const featureSeen = new Map();
+  const addFeatureRow = (name, text, rank = 0) => {
+    const clean = String(name || '').trim().slice(0, 80);
+    if (!clean || DDB_FEATURE_SKIP.test(clean)) return;
+    const description = ddbText(text).slice(0, 3000);
+    const key = clean.toLowerCase();
+    const existing = featureSeen.get(key);
+    if (existing !== undefined) {
+      // The same feature is often listed at several levels; keep the highest-level text.
+      const row = featureRows[existing];
+      if (rank >= (row._rank || 0)) {
+        if (description) row.notes = description;
+        row._rank = Math.max(rank, row._rank || 0);
+      }
+      return;
+    }
+    featureSeen.set(key, featureRows.length);
+    featureRows.push({ id: uid(), name: clean, notes: description, _rank: rank });
+  };
+  const featureDefOf = (entry) => (isObject(entry) && isObject(entry.definition) ? entry.definition : (isObject(entry) ? entry : {}));
+  const addClassFeatureList = (list) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((entry) => {
+      const def = featureDefOf(entry);
+      if (def.hideInSheet === true) return;
+      const required = Math.max(0, Math.round(num(def.requiredLevel, 0)));
+      if (required > kept.level) return;
+      addFeatureRow(def.name, def.description || def.snippet || '', required);
+    });
+  };
+  addClassFeatureList(kept.entry.classFeatures);
+  if (isObject(kept.entry.subclassDefinition)) addClassFeatureList(kept.entry.subclassDefinition.classFeatures);
+  feats.forEach((feat) => {
+    const def = isObject(feat.definition) ? feat.definition : feat;
+    const name = String(def.name || '').trim();
+    if (!name) return;
+    if (/ability score improvements?$/i.test(name)) {
+      addNote(`The feat "${name}" is already in the ability scores and is not repeated as a feature row.`);
+      return;
+    }
+    addFeatureRow(name, def.description || def.snippet || '');
+  });
+  const classOptions = isObject(source.options) && Array.isArray(source.options.class) ? source.options.class : [];
+  classOptions.forEach((option) => {
+    if (!isObject(option) || !isObject(option.definition)) return;
+    addFeatureRow(option.definition.name, option.definition.description || option.definition.snippet || '');
+  });
+  if (!srdRace) {
+    const racialTraits = Array.isArray(race.racialTraits) ? race.racialTraits : [];
+    racialTraits.forEach((trait) => {
+      const def = isObject(trait) && isObject(trait.definition) ? trait.definition : (isObject(trait) ? trait : {});
+      const name = String(def.name || '').trim();
+      if (!name || /^ability score increase/i.test(name)) return;
+      addFeatureRow(name, def.description || def.snippet || '');
+    });
+    if (raceName && racialTraits.length) {
+      addNote(`${raceName} is not in the bundled SRD species list; its traits were added to Features.`);
+    }
+  } else if (Array.isArray(race.racialTraits) && race.racialTraits.length) {
+    // The sheet prints the SRD traits for a known species; the file's own trait
+    // text is not carried, so it is named in the report rather than dropped.
+    addExtraUnmapped('race.racialTraits[]', `${raceName} trait text (the sheet shows the SRD species traits instead)`);
+  }
+  sheet.features = featureRows.map(({ _rank, ...row }) => row);
+
+  /* ---- defenses and senses ------------------------------------------ */
+  const senseText = ['darkvision', 'blindsight', 'tremorsense', 'truesight']
+    .filter((key) => senseValues[key])
+    .map((key) => {
+      const entry = senseValues[key];
+      const value = Math.round(entry.base + entry.bonus);
+      return value > 0 ? `${entry.name} ${value} ft` : '';
+    })
+    .filter(Boolean);
+  sheet.defenses = {
+    resistances: resistances.join(', '),
+    immunities: immunities.join(', '),
+    vulnerabilities: vulnerabilities.join(', '),
+    conditions: conditionImmunities.join(', '),
+    senses: senseText.join(', '),
+  };
+
+  /* ---- everything left over ---------------------------------------- */
+  modifiers.forEach((m) => {
+    if (m._applied || m._inactive) return;
+    // A subclass marker only records which subclass was picked; the name is on the sheet.
+    if (typeOf(m) === 'set' && subtypeOf(m) === 'subclass') { m._applied = true; return; }
+    noteUnapplied(m, m._group);
+  });
+  const unmapped = ddbUnmappedEntries(source, extraUnmapped);
+  const modifiersNotApplied = [...notApplied.values()]
+    .sort((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label) || a.reason.localeCompare(b.reason));
+
+  /* ---- normalize and report ---------------------------------------- */
+  const finalSheet = normalize(mergeDefaults(defaultState(), sheet));
+  const abilitySnapshot = {};
+  ABILITIES.forEach((ability) => { abilitySnapshot[ability.key] = finalSheet.abilities[ability.key]; });
+  const report = {
+    fileName: String(options.fileName || ''),
+    edition,
+    editionLabel: RULESETS[edition].label,
+    editionReason: editionInfo.reason,
+    notes,
+    modifiersNotApplied,
+    modifiersNotAppliedTotal: modifiersNotApplied.reduce((sum, entry) => sum + entry.count, 0),
+    unmapped,
+    unmappedTotal: unmapped.reduce((sum, entry) => sum + entry.count, 0),
+    summary: {
+      name: finalSheet.meta.name || '',
+      className: finalSheet.meta.className,
+      level: finalSheet.meta.level,
+      subclass: finalSheet.meta.subclass,
+      species: finalSheet.meta.race,
+      speciesChoice: finalSheet.meta.speciesChoice,
+      background: finalSheet.meta.background,
+      alignment: finalSheet.meta.alignment,
+      xp: finalSheet.meta.xp,
+      abilities: abilitySnapshot,
+      saves: ABILITIES.filter((ability) => finalSheet.saveProfs[ability.key]).map((ability) => ability.short),
+      skills: SKILLS.filter((skill) => finalSheet.skillProfs[skill.key] > 0).map((skill) => `${skill.label}${finalSheet.skillProfs[skill.key] > 1 ? ' (expertise)' : ''}`),
+      maxHp: finalSheet.combat.maxHp,
+      curHp: finalSheet.combat.curHp,
+      tempHp: finalSheet.combat.tempHp,
+      ac: finalSheet.combat.ac,
+      acParts: { ...finalSheet.combat.acParts },
+      speed: finalSheet.combat.speed,
+      hitDie: finalSheet.combat.hitDie,
+      hitDiceTotal: finalSheet.combat.hitDiceTotal,
+      hitDiceUsed: finalSheet.combat.hitDiceUsed,
+      attacks: finalSheet.attacks.map((attack) => attack.name),
+      spells: finalSheet.spellcasting.spells.length,
+      features: finalSheet.features.length,
+      inventory: finalSheet.inventory.length,
+      slots: finalSheet.spellcasting.slots.map((slot) => slot.total),
+      pact: finalSheet.spellcasting.pact.total,
+    },
+  };
+  return { sheet: finalSheet, report };
+}
+
+/* ------------------------------------------------------------------ */
+/* Import result panel                                                */
+/* ------------------------------------------------------------------ */
+
+const importResultOverlay = document.createElement('div');
+importResultOverlay.className = 'history-overlay import-result-overlay';
+importResultOverlay.hidden = true;
+document.body.append(importResultOverlay);
+
+/** The result panel: what reached the sheet, what did not and why. */
+function importResultPanelHtml(report) {
+  if (!isObject(report)) return '';
+  const summary = isObject(report.summary) ? report.summary : {};
+  const notes = Array.isArray(report.notes) ? report.notes : [];
+  const modifiers = Array.isArray(report.modifiersNotApplied) ? report.modifiersNotApplied : [];
+  const unmapped = Array.isArray(report.unmapped) ? report.unmapped : [];
+  const abilities = isObject(summary.abilities) ? summary.abilities : {};
+  const abilityLine = ABILITIES.map((ability) => `${ability.short} ${num(abilities[ability.key], 10)}`).join(' · ');
+  const parts = isObject(summary.acParts) ? summary.acParts : null;
+  const acLine = parts
+    ? `${num(summary.ac)} (armor ${num(parts.armor)} + shield ${num(parts.shield)} + Dex ${num(parts.dex)} + other ${num(parts.other)})`
+    : String(num(summary.ac));
+  const slotTotals = Array.isArray(summary.slots) ? summary.slots : [];
+  const slotLine = slotTotals.map((count, index) => (num(count) > 0 ? `${index + 1}:${num(count)}` : '')).filter(Boolean).join(' ');
+  const rows = [
+    ['Character', summary.name || '—'],
+    ['Class and level', `${summary.className || '—'} ${num(summary.level, 1)}${summary.subclass ? ` · ${summary.subclass}` : ''}`],
+    ['Species', `${summary.species || '—'}${summary.speciesChoice ? ` · ${summary.speciesChoice}` : ''}`],
+    ['Background', summary.background || '—'],
+    ['Alignment', summary.alignment || '—'],
+    ['Experience', String(num(summary.xp))],
+    ['Ability scores', abilityLine],
+    ['Saving throws', (Array.isArray(summary.saves) ? summary.saves : []).join(', ') || '—'],
+    ['Skills', (Array.isArray(summary.skills) ? summary.skills : []).join(', ') || '—'],
+    ['Hit points', `${num(summary.curHp)} / ${num(summary.maxHp)}${num(summary.tempHp) ? ` (+${num(summary.tempHp)} temp)` : ''}`],
+    ['Hit dice', `${num(summary.hitDiceTotal)}${summary.hitDie || ''} · ${num(summary.hitDiceUsed)} spent`],
+    ['Armor Class', acLine],
+    ['Speed', `${num(summary.speed, 30)} ft`],
+    ['Attacks', (Array.isArray(summary.attacks) ? summary.attacks : []).join(', ') || '—'],
+    ['Spells', `${num(summary.spells)}${slotLine ? ` · slots ${slotLine}` : ''}${num(summary.pact) ? ` · Pact ${num(summary.pact)}` : ''}`],
+    ['Features', String(num(summary.features))],
+    ['Inventory', `${num(summary.inventory)} items`],
+  ];
+  const modifierList = modifiers.length
+    ? `<ul class="import-result-list">${modifiers.map((item) => `<li><code>${esc(item.group)}</code> ${esc(item.label)}${item.count > 1 ? ` ×${item.count}` : ''}${item.reason ? ` — ${esc(item.reason)}` : ''}</li>`).join('')}</ul>`
+    : '<p class="hint">Every modifier in the file was applied or noted above.</p>';
+  const unmappedList = unmapped.length
+    ? `<ul class="import-result-list import-result-unmapped">${unmapped.map((item) => `<li><code>${esc(item.path)}</code>${item.label ? ` — ${esc(item.label)}` : ''}${item.count > 1 ? ` ×${item.count}` : ''}</li>`).join('')}</ul>`
+    : '<p class="hint">Nothing was left out.</p>';
+  return `
+    <div class="history-panel import-result-panel" role="dialog" aria-modal="true" aria-labelledby="import-result-title">
+      <div class="history-head">
+        <div>
+          <h2 id="import-result-title">Imported from D&amp;D Beyond</h2>
+          <p class="hint">${esc(report.fileName || 'character file')} · ${esc(report.editionLabel || report.edition || '')}: ${esc(report.editionReason || '')}</p>
+        </div>
+        <button type="button" class="icon-btn" data-import-result-action="close" aria-label="Close import result">×</button>
+      </div>
+      ${notes.length ? `<section class="import-result-section" aria-label="Import notes">
+        <h3>How fields were read</h3>
+        <ul class="import-result-notes">${notes.map((note) => `<li>${esc(note)}</li>`).join('')}</ul>
+      </section>` : ''}
+      <section class="import-result-section" aria-label="Fields mapped">
+        <h3>On the sheet</h3>
+        <dl class="import-result-grid">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+      </section>
+      <section class="import-result-section" aria-label="Modifiers not carried">
+        <h3>Modifiers not carried${modifiers.length ? ` (${report.modifiersNotAppliedTotal || modifiers.length})` : ''}</h3>
+        ${modifierList}
+      </section>
+      <section class="import-result-section" aria-label="Fields not mapped">
+        <h3>Fields not mapped${unmapped.length ? ` (${unmapped.length})` : ''}</h3>
+        ${unmappedList}
+      </section>
+      <div class="import-result-actions">
+        <button type="button" class="btn" data-import-result-action="close">Close</button>
+      </div>
+    </div>`;
+}
+
+function openImportResult(report) {
+  importResultOverlay.innerHTML = importResultPanelHtml(report);
+  importResultOverlay.hidden = false;
+  document.body.style.overflow = 'hidden';
+  const close = importResultOverlay.querySelector('[data-import-result-action="close"]');
+  if (close) close.focus();
+}
+
+function closeImportResult() {
+  if (importResultOverlay.hidden) return;
+  importResultOverlay.hidden = true;
+  document.body.style.overflow = '';
+}
+
+importResultOverlay.addEventListener('click', (event) => {
+  if (event.target.closest('[data-import-result-action="close"]') || event.target === importResultOverlay) closeImportResult();
+});
+
+/** Read one D&D Beyond file into a new sheet and open its report. */
+async function importDdbFile(parsed, fileName) {
+  const character = ddbCharacterData(parsed);
+  if (!character) return false;
+  const edition = ddbDetectEdition(character).edition;
+  await loadSrdData(edition).catch(() => {});
+  const data = (window.SRD && window.SRD[edition]) || null;
+  const { sheet: imported, report } = ddbToSheet(character, { data, fileName });
+  const who = imported.meta.name || fileName;
+  adoptSavedCharacter();
+  const confirmed = hasCharacter
+    ? window.confirm(`Import ${who} from D&D Beyond? Your current sheet is kept under History.`)
+    : window.confirm(`Import ${who} from D&D Beyond?`);
+  if (!confirmed) return false;
+  if (hasCharacter) pushRestorePoint('Before import', state);
+  lastEditAt = Date.now();
+  state = imported;
+  clearUndo();
+  hasCharacter = true;
+  startPrompt = false;
+  commit();
+  toast('D&D Beyond character imported', `${report.unmapped.length} field${report.unmapped.length === 1 ? '' : 's'} not mapped · ${report.modifiersNotApplied.length} modifier${report.modifiersNotApplied.length === 1 ? '' : 's'} not carried`);
+  openImportResult(report);
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -9984,6 +11493,7 @@ function renderSpells() {
             </div>
           </div>
           ${stat ? `<p class="spell-detail" title="${esc(known.desc || '')}">${esc(stat)}</p>` : ''}
+          ${entry.notes ? `<details class="item-detail spell-note"><summary>Description</summary><p>${esc(entry.notes)}</p></details>` : ''}
           </div>`;
         }).join('') : `<p class="empty">${casting.spells.length ? 'No spells match these filters.' : 'No spells yet.'}</p>`}
       </div>
@@ -10175,6 +11685,7 @@ function renderPrintPack() {
                 <strong>${esc(entry.name || 'Spell')}</strong>
                 <span class="print-pack-meta">${num(entry.level) === 0 ? 'Cantrip' : `Level ${num(entry.level)}`}${entry.prepared ? ' · prepared' : ''}</span>
                 ${known ? `<span class="print-pack-note">${esc(spellStatLine(known))}</span>` : ''}
+                ${entry.notes ? `<span class="print-pack-note">${esc(entry.notes)}</span>` : ''}
               </li>`;
             }).join('')}
           </ul>
@@ -10369,7 +11880,7 @@ function startView() {
           </button>
           <button type="button" class="start-path" data-action="start-import">
             <span class="start-path-head"><strong>Import a sheet</strong></span>
-            <span>A JSON backup or a CSV from this sheet. Rows a CSV does not mention are kept.</span>
+            <span>A JSON backup, a saved D&D Beyond character (v5), or a CSV from this sheet. Rows a CSV does not mention are kept.</span>
           </button>
         </div>
       </section>
@@ -10417,7 +11928,7 @@ function view() {
         <button type="button" class="btn small" data-action="homebrew"
           title="Import or export homebrew spells, weapons, armour, items, class features, species and subclasses">Homebrew</button>
         <button type="button" class="btn small" data-action="import"
-          title="Import a JSON backup, or a CSV of inventory, attacks, spells, tools and languages">Import</button>
+          title="Import a JSON backup, a saved D&D Beyond character, or a CSV of inventory, attacks, spells, tools and languages">Import</button>
         <button type="button" class="btn small" data-action="new-character" title="Start a new character: guided build, blank sheet or import">New character</button>
       </div>
     </header>
@@ -11144,6 +12655,10 @@ document.addEventListener('change', (event) => {
       parsed = JSON.parse(text);
     } catch (error) {
       toast('Import failed', 'That file is not valid JSON.');
+      return;
+    }
+    if (ddbCharacterData(parsed)) {
+      importDdbFile(parsed, file.name).catch(() => toast('Import failed', 'The D&D Beyond file could not be read.'));
       return;
     }
     if (!looksLikeSheet(parsed)) {
